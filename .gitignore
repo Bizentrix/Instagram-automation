@@ -1,0 +1,36 @@
+# Python / Virtual Environment
+backend_venv/
+venv/
+env/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.sqlite3
+
+# Environment Variables & Secrets
+.env
+backend/.env
+*.local
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+.npm
+
+# Media / Uploads / Logs
+media/
+backend/media/
+*.log
+.coverage
+htmlcov/
+.pytest_cache/
+
+# OS / Editor Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+

@@ -1,0 +1,94 @@
+import React from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import { SocialAccountsProvider } from './context/SocialAccountsContext';
+
+// Layout
+import AppLayout from './components/layout/AppLayout';
+
+// Pages
+import LoginSignup from './pages/authentication/LoginSignup';
+import Dashboard from './pages/dashboard/Dashboard';
+import SocialAccounts from './pages/social-accounts/SocialAccounts';
+import ContentLibrary from './pages/content-library/ContentLibrary';
+import CreatePost from './pages/create-post/CreatePost';
+import AiCaptionGenerator from './pages/ai-caption/AiCaptionGenerator';
+import ContentCalendar from './pages/calendar/ContentCalendar';
+import SchedulePost from './pages/scheduling/SchedulePost';
+import BestTimeToPost from './pages/analytics/BestTimeToPost';
+import PostAnalytics from './pages/analytics/PostAnalytics';
+import AccountAnalytics from './pages/analytics/AccountAnalytics';
+import AiInsights from './pages/ai-insights/AiInsights';
+import CommentsInbox from './pages/comments/CommentsInbox';
+import AiCommentAssistant from './pages/comments/AiCommentAssistant';
+import WorkflowAutomation from './pages/automation/WorkflowAutomation';
+import Reports from './pages/reports/Reports';
+import Notifications from './pages/notifications/Notifications';
+import SettingsProfile from './pages/settings/SettingsProfile';
+
+// Protected Route Guard
+function ProtectedRoute() {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background text-on-surface">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin"></div>
+          <span className="font-label-md text-label-md text-on-surface-variant font-medium">Authenticating...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  return <AppLayout />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <ToastProvider>
+        <SocialAccountsProvider>
+          <BrowserRouter>
+          <Routes>
+            {/* Public Auth Routes */}
+            <Route path="/login" element={<LoginSignup />} />
+            <Route path="/signup" element={<LoginSignup />} />
+
+            {/* Authenticated Application Shell protected by Route Guard */}
+            <Route element={<ProtectedRoute />}>
+              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/social-accounts" element={<SocialAccounts />} />
+              <Route path="/content-library" element={<ContentLibrary />} />
+              <Route path="/create-post" element={<CreatePost />} />
+              <Route path="/ai-caption-generator" element={<AiCaptionGenerator />} />
+              <Route path="/calendar" element={<ContentCalendar />} />
+              <Route path="/schedule-post" element={<SchedulePost />} />
+              <Route path="/best-time-to-post" element={<BestTimeToPost />} />
+              <Route path="/post-analytics" element={<PostAnalytics />} />
+              <Route path="/account-analytics" element={<AccountAnalytics />} />
+              <Route path="/ai-insights" element={<AiInsights />} />
+              <Route path="/comments-inbox" element={<CommentsInbox />} />
+              <Route path="/ai-comment-assistant" element={<AiCommentAssistant />} />
+              <Route path="/automation" element={<WorkflowAutomation />} />
+              <Route path="/reports" element={<Reports />} />
+              <Route path="/notifications" element={<Notifications />} />
+              <Route path="/settings-profile" element={<SettingsProfile />} />
+            </Route>
+
+            {/* Fallback */}
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </BrowserRouter>
+        </SocialAccountsProvider>
+      </ToastProvider>
+    </AuthProvider>
+  );
+}

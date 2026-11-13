@@ -1,0 +1,1333 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+import aiService, { formatAiError } from '../../services/aiService';
+import contentService, { formatMediaError, normalizeMediaAsset } from '../../services/contentService';
+import schedulingService from '../../services/schedulingService';
+import { useSocialAccounts } from '../../context/SocialAccountsContext';
+import { useToast } from '../../context/ToastContext';
+import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
+import logo from '../../assets/logo.png';
+
+const AI_TONES = ['Viral Hook', 'Educational', 'Minimalist', 'Professional', 'Casual'];
+
+export default function CreatePost() {
+  const {
+    selectedAccount,
+    accounts,
+    fetchAccounts,
+    fetchHomeSummary,
+    openConnectChannelModal,
+  } = useSocialAccounts();
+  const { showToast } = useToast();
+  const [caption, setCaption] = useState('');
+  const [customizePerNetwork, setCustomizePerNetwork] = useState(false);
+  const [perChannelCaptions, setPerChannelCaptions] = useState({});
+  const [activeNetworkAccountId, setActiveNetworkAccountId] = useState(null);
+  const [selectedPlatforms, setSelectedPlatforms] = useState([]);
+  const [activePreviewAccountId, setActivePreviewAccountId] = useState(null);
+  const [mobileTab, setMobileTab] = useState('edit'); // 'edit' or 'preview'
+  const [mediaId, setMediaId] = useState(null);
+  const [mediaType, setMediaType] = useState('image');
+  const [mediaName, setMediaName] = useState('');
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaThumbnail, setMediaThumbnail] = useState('');
+  const [mediaFrames, setMediaFrames] = useState([]);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [mediaUploadError, setMediaUploadError] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [aiTone, setAiTone] = useState(AI_TONES[0]);
+  const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
+  const [aiCaptionError, setAiCaptionError] = useState('');
+  const [aiCaptionMeta, setAiCaptionMeta] = useState(null);
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
+  const [libraryAssets, setLibraryAssets] = useState([]);
+  const [loadingLibrary, setLoadingLibrary] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState('4:5');
+  const [locationTag, setLocationTag] = useState('');
+  const [showCustomSchedule, setShowCustomSchedule] = useState(false);
+  const [customDate, setCustomDate] = useState(
+    new Date(Date.now() + 86400000).toISOString().split('T')[0]
+  );
+  const [customTime, setCustomTime] = useState('18:00');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [publishedResult, setPublishedResult] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const captionRef = useRef(caption);
+  const fileInputRef = useRef(null);
+  const location = useLocation();
+
+  useEffect(() => {
+    captionRef.current = caption;
+  }, [caption]);
+
+  const applySelectedMediaAsset = (rawAsset) => {
+    const normalized = normalizeMediaAsset(rawAsset);
+    if (!normalized) return null;
+    setMediaId(normalized.id);
+    setMediaType(normalized.fileType);
+    setMediaName(normalized.filename);
+    setMediaUrl(normalized.fileUrl);
+    setMediaThumbnail(normalized.thumbnailUrl);
+    setMediaFrames(normalized.frameUrls);
+    setMediaUploadError('');
+    if (normalized.fileType === 'video') {
+      setAspectRatio('9:16');
+    }
+    return normalized;
+  };
+
+  // Pre-fill composer when launched from "+ New -> Idea", Calendar dashed slot, Content Library, or AI Studio
+  useEffect(() => {
+    const stateCaption = location.state?.ideaCaption;
+    const stateLocation = location.state?.ideaLocation;
+    const prefillDate = location.state?.prefillDate;
+    const prefillTime = location.state?.prefillTime;
+    const stateMediaAsset =
+      location.state?.mediaAsset ||
+      (Array.isArray(location.state?.mediaAssets) ? location.state.mediaAssets[0] : null);
+
+    if (prefillDate) {
+      setCustomDate(prefillDate);
+      if (prefillTime) setCustomTime(prefillTime);
+      setShowCustomSchedule(true);
+    }
+
+    if (stateMediaAsset) {
+      applySelectedMediaAsset(stateMediaAsset);
+    }
+
+    if (stateCaption) {
+      setCaption(stateCaption);
+      if (stateLocation) setLocationTag(stateLocation);
+      try {
+        sessionStorage.removeItem('socialsync_idea_draft');
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+    try {
+      const rawDraft = sessionStorage.getItem('socialsync_idea_draft');
+      if (rawDraft) {
+        const parsed = JSON.parse(rawDraft);
+        if (parsed?.caption) setCaption(parsed.caption);
+        if (parsed?.location) setLocationTag(parsed.location);
+        sessionStorage.removeItem('socialsync_idea_draft');
+      }
+    } catch {
+      // ignore storage parse errors
+    }
+  }, [location.state]);
+
+  // Deduplicate accounts by platform + account_id/username
+  const uniqueAccounts = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          accounts.map((a) => [
+            `${a.platform}:${(a.account_id || a.name || a.username || '').toLowerCase()}`,
+            a,
+          ])
+        ).values()
+      ),
+    [accounts]
+  );
+
+  // Build publishing targets for all connected channels across all 9 Buffer networks
+  const publishingTargets = useMemo(
+    () =>
+      uniqueAccounts.flatMap((acc) => {
+        const cfg = getChannelConfig(acc.platform);
+        const label = acc.name || acc.username;
+        if (acc.platform === 'instagram') {
+          return [
+            {
+              id: `ig_${acc.id}_feed`,
+              name: `${label} Feed`,
+              badge: 'IG Feed',
+              handle: label,
+              platform: 'instagram',
+              account: acc,
+            },
+            {
+              id: `ig_${acc.id}_reel`,
+              name: `${label} Reel`,
+              badge: 'IG Reel',
+              handle: label,
+              platform: 'instagram',
+              account: acc,
+            },
+          ];
+        }
+        return [
+          {
+            id: `${acc.platform}_${acc.id}_post`,
+            name: label,
+            badge: cfg.name,
+            handle: label,
+            platform: acc.platform,
+            account: acc,
+          },
+        ];
+      }),
+    [uniqueAccounts]
+  );
+
+  // Automatically pre-select primary active target when accounts load
+  useEffect(() => {
+    const prefillAccountId = location.state?.prefillAccountId;
+    if (prefillAccountId && publishingTargets.length > 0) {
+      const prefillMatch = publishingTargets.find(
+        (t) => String(t.account.id) === String(prefillAccountId)
+      );
+      if (prefillMatch) {
+        setSelectedPlatforms([prefillMatch.id]);
+        setActivePreviewAccountId(prefillMatch.account.id);
+        setActiveNetworkAccountId(prefillMatch.account.id);
+        return;
+      }
+    }
+    if (selectedPlatforms.length === 0 && uniqueAccounts.length > 0 && publishingTargets.length > 0) {
+      const targetAcc = selectedAccount || uniqueAccounts[0];
+      const match = publishingTargets.find((t) => t.account.id === targetAcc.id) || publishingTargets[0];
+      if (match) {
+        setSelectedPlatforms([match.id]);
+        setActivePreviewAccountId(targetAcc.id);
+        setActiveNetworkAccountId(targetAcc.id);
+      }
+    }
+  }, [
+    location.state?.prefillAccountId,
+    uniqueAccounts,
+    selectedAccount,
+    publishingTargets,
+    selectedPlatforms.length,
+  ]);
+
+  const selectedTargets = useMemo(
+    () => publishingTargets.filter((t) => selectedPlatforms.includes(t.id)),
+    [publishingTargets, selectedPlatforms]
+  );
+
+  const selectedChannelAccounts = useMemo(
+    () =>
+      Array.from(
+        new Map(selectedTargets.map((t) => [t.account.id, t.account])).values()
+      ),
+    [selectedTargets]
+  );
+
+  useEffect(() => {
+    if (selectedChannelAccounts.length > 0) {
+      if (!activeNetworkAccountId || !selectedChannelAccounts.some((a) => a.id === activeNetworkAccountId)) {
+        setActiveNetworkAccountId(selectedChannelAccounts[0].id);
+      }
+      if (!activePreviewAccountId || !selectedChannelAccounts.some((a) => a.id === activePreviewAccountId)) {
+        setActivePreviewAccountId(selectedChannelAccounts[0].id);
+      }
+    }
+  }, [selectedChannelAccounts, activeNetworkAccountId, activePreviewAccountId]);
+
+  const togglePlatform = (id) => {
+    setSelectedPlatforms((prev) =>
+      prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllTargets = () => {
+    if (selectedPlatforms.length === publishingTargets.length) {
+      setSelectedPlatforms([]);
+    } else {
+      setSelectedPlatforms(publishingTargets.map((t) => t.id));
+    }
+  };
+
+  const runAiCaption = async ({
+    assetId = mediaId,
+    assetUrl = mediaUrl,
+    tone = aiTone,
+    isAutoFill = false,
+  } = {}) => {
+    const activePlatformName = activePreviewAccountId
+      ? getChannelConfig(uniqueAccounts.find((a) => a.id === activePreviewAccountId)?.platform)?.name
+      : selectedChannelAccounts[0]
+        ? getChannelConfig(selectedChannelAccounts[0].platform)?.name
+        : 'Instagram Reel';
+    const currentText = captionRef.current.trim();
+
+    if (!assetId && !assetUrl && !currentText && !locationTag.trim()) {
+      setAiCaptionError('Upload media or enter a caption prompt first so Gemini has context.');
+      showToast('Upload media or enter a caption topic first.', 'info');
+      return;
+    }
+
+    setIsGeneratingCaption(true);
+    setAiCaptionError('');
+    try {
+      const data = await aiService.generateCaption({
+        media_id: assetId,
+        media_url: !assetId ? assetUrl : null,
+        topic: isAutoFill ? locationTag.trim() : currentText || locationTag.trim(),
+        tone,
+        platform: activePlatformName || 'Instagram Reel',
+      });
+      const tags = Array.isArray(data?.hashtags) ? data.hashtags : [];
+      const fullCopy = tags.length > 0 ? `${data.caption}\n\n${tags.join(' ')}` : (data?.caption || '');
+      if (fullCopy) {
+        if (!isAutoFill || !captionRef.current.trim()) {
+          if (customizePerNetwork && activeNetworkAccountId && !isAutoFill) {
+            setPerChannelCaptions((prev) => ({
+              ...prev,
+              [String(activeNetworkAccountId)]: fullCopy,
+            }));
+          } else {
+            setCaption(fullCopy);
+          }
+        }
+      }
+      setAiCaptionMeta({
+        viralScore: data?.viral_score ?? data?.engagement_score ?? null,
+        tone,
+        framesAnalyzed: data?.media_frames_analyzed || 0,
+        brandVoiceApplied: Boolean(data?.brand_voice_applied),
+      });
+      showToast(
+        isAutoFill ? 'AI caption & hashtags auto-filled from media!' : 'AI caption generated via Gemini!',
+        'success'
+      );
+    } catch (err) {
+      const msg = formatAiError(err);
+      setAiCaptionError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsGeneratingCaption(false);
+    }
+  };
+
+  const handleMediaFile = async (file) => {
+    if (!file) return;
+    setIsUploadingMedia(true);
+    setUploadProgress(10);
+    setMediaUploadError('');
+    setAiCaptionError('');
+
+    try {
+      const data = await contentService.uploadMedia(file, file.name, 'composer', (evt) => {
+        if (evt.total) {
+          setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
+        }
+      });
+      const normalized = applySelectedMediaAsset(data);
+      showToast(`Uploaded ${file.name}`, 'success');
+      if (normalized?.id) {
+        await runAiCaption({
+          assetId: normalized.id,
+          assetUrl: normalized.fileUrl,
+          tone: aiTone,
+          isAutoFill: true,
+        });
+      }
+    } catch (err) {
+      const errMsg = formatMediaError(err);
+      setMediaUploadError(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setIsUploadingMedia(false);
+      setUploadProgress(null);
+    }
+  };
+
+  const handleImageUpload = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      handleMediaFile(file);
+    }
+  };
+
+  const handleOpenLibraryPicker = async () => {
+    const nextState = !libraryPickerOpen;
+    setLibraryPickerOpen(nextState);
+    if (!nextState) return;
+    setLoadingLibrary(true);
+    try {
+      const assets = await contentService.getMediaFiles();
+      setLibraryAssets(Array.isArray(assets) ? assets.slice(0, 12) : []);
+    } catch (err) {
+      showToast(formatMediaError(err), 'error');
+      setLibraryAssets([]);
+    } finally {
+      setLoadingLibrary(false);
+    }
+  };
+
+  const getCaptionForAccount = (accountId) => {
+    if (customizePerNetwork && accountId && perChannelCaptions[String(accountId)] !== undefined) {
+      return perChannelCaptions[String(accountId)];
+    }
+    return caption;
+  };
+
+  // Validate per-network constraints (e.g. Threads 500, Bluesky 300, IG media)
+  const networkValidations = useMemo(() => {
+    return selectedChannelAccounts.map((acc) => {
+      const cfg = getChannelConfig(acc.platform);
+      const text = getCaptionForAccount(acc.id) || '';
+      const maxChars = cfg.constraints?.maxChars || 2200;
+      const overLimit = text.length > maxChars;
+      const missingMedia = cfg.constraints?.requiresMedia && !mediaUrl;
+      return {
+        account: acc,
+        config: cfg,
+        length: text.length,
+        maxChars,
+        overLimit,
+        missingMedia,
+        valid: !overLimit && !missingMedia,
+      };
+    });
+  }, [selectedChannelAccounts, customizePerNetwork, perChannelCaptions, caption, mediaUrl]);
+
+  const handleDispatch = async (dispatchType) => {
+    if (selectedPlatforms.length === 0) {
+      showToast('Please select at least one social media publishing target.', 'error');
+      return;
+    }
+
+    const invalidNetwork = networkValidations.find((v) => v.overLimit);
+    if (invalidNetwork) {
+      showToast(
+        `${invalidNetwork.config.name} (${invalidNetwork.account.username}) exceeds ${invalidNetwork.maxChars} character limit (${invalidNetwork.length}).`,
+        'error'
+      );
+      return;
+    }
+
+    const targetAccountIds = Array.from(new Set(selectedTargets.map((t) => t.account.id)));
+    const targetNames = Array.from(new Set(selectedTargets.map((t) => t.handle)));
+    const hasReel = selectedTargets.some((t) => t.id.includes('_reel'));
+    const formatType = hasReel ? 'reel' : 'feed';
+    const resolvedPerChannel = {};
+    if (customizePerNetwork) {
+      targetAccountIds.forEach((aid) => {
+        resolvedPerChannel[String(aid)] = getCaptionForAccount(aid);
+      });
+    }
+
+    setIsSubmitting(true);
+    setPublishedResult(null);
+
+    const postMode = dispatchType === 'now' ? 'now' : 'schedule';
+    if (dispatchType === 'now') {
+      setStatusMessage('Dispatching post across selected channels...');
+    }
+
+    try {
+      const scheduledIso =
+        dispatchType === 'custom'
+          ? new Date(`${customDate}T${customTime || '18:00'}:00`).toISOString()
+          : undefined;
+
+      const res = await schedulingService.createPost({
+        mode: postMode,
+        title: (caption || getCaptionForAccount(targetAccountIds[0])).slice(0, 60) || 'SocialSync Post',
+        caption,
+        location: locationTag,
+        media_id: mediaId,
+        media_url: mediaUrl,
+        format_type: formatType,
+        account_ids: targetAccountIds,
+        dispatch_type: dispatchType,
+        scheduled_time: scheduledIso,
+        per_channel_captions: resolvedPerChannel,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      });
+
+      if (dispatchType === 'now') {
+        const firstResult = res?.results?.[0];
+        setPublishedResult({
+          targets: targetNames.join(', '),
+          permalink: firstResult?.permalink,
+          postCount: res?.results?.length || targetAccountIds.length,
+          summary: res?.message,
+        });
+        setStatusMessage(res?.message || `Published to ${targetNames.join(', ')}!`);
+        showToast(res?.message || `Published to ${targetNames.join(', ')}!`, 'success');
+      } else {
+        const confirmMsg =
+          res?.confirmation?.confirmation_message ||
+          `Scheduled across ${targetNames.join(', ')}.`;
+        setStatusMessage(confirmMsg);
+        showToast(confirmMsg, 'success');
+        setShowCustomSchedule(false);
+      }
+
+      await fetchAccounts();
+      await fetchHomeSummary();
+    } catch (err) {
+      const errMsg = err?.response?.data?.error || 'Could not dispatch post.';
+      setStatusMessage(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    const clean = caption.trim();
+    if (!clean && !mediaId && !mediaUrl) {
+      showToast('Write a caption or attach media before saving a draft.', 'info');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await schedulingService.createPost({
+        mode: 'draft',
+        title: (clean.split('\n')[0] || mediaName || 'Draft Post').slice(0, 60),
+        caption: clean,
+        location: locationTag,
+        media_id: mediaId,
+        media_url: mediaUrl,
+        account_ids: selectedChannelAccounts.map((a) => a.id),
+      });
+      setStatusMessage('Draft saved to PostgreSQL. Find it anytime in Content Library or Calendar.');
+      showToast('Draft saved to Content Library!', 'success');
+      await fetchHomeSummary();
+    } catch (err) {
+      const errMsg = err?.response?.data?.error || 'Failed to save draft.';
+      setStatusMessage(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col w-full space-y-space-lg">
+      {/* Mobile Tab Switcher */}
+      <div className="lg:hidden sticky top-16 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 bg-surface-container-lowest/95 backdrop-blur border-b border-outline-variant/20 flex items-center justify-between">
+        <div className="grid grid-cols-2 p-1 bg-surface-container rounded-xl w-full">
+          <button
+            onClick={() => setMobileTab('edit')}
+            className={`py-1.5 px-3 rounded-lg font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-all ${
+              mobileTab === 'edit' ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px] text-primary">edit_note</span>
+            <span>Edit Content</span>
+          </button>
+          <button
+            onClick={() => setMobileTab('preview')}
+            className={`py-1.5 px-3 rounded-lg font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-all ${
+              mobileTab === 'preview' ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px] text-primary">smartphone</span>
+            <span>Live Device Preview</span>
+          </button>
+        </div>
+      </div>
+
+      {statusMessage && (
+        <div className="p-3 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed font-label-md text-label-md flex items-center gap-2 shadow-xs">
+          <span className="material-symbols-outlined text-[18px]">check_circle</span>
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {/* Main 12-Column Split Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+        {/* LEFT COLUMN: Composer Form (7 cols) */}
+        <div className={`lg:col-span-7 flex flex-col space-y-space-lg ${mobileTab === 'preview' ? 'hidden lg:flex' : 'flex'}`}>
+          {/* Header */}
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="font-headline-xl text-headline-xl text-on-surface font-bold">Create Post</h1>
+              <p className="font-body-md text-body-md text-on-surface-variant">
+                Craft, preview, and deploy high-impact visual posts across Instagram &amp; Facebook.
+              </p>
+            </div>
+
+            <NavLink
+              to="/ai-caption-generator"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container text-primary font-label-md text-label-md font-semibold transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
+              <span>Open AI Caption Studio</span>
+            </NavLink>
+          </div>
+
+          {/* Publishing Targets Card */}
+          <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
+                Publishing Targets
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSelectAllTargets}
+                  className="font-caption text-caption text-primary hover:underline font-semibold cursor-pointer"
+                >
+                  {selectedPlatforms.length === publishingTargets.length ? 'Deselect All' : 'Select All'}
+                </button>
+                <span className="font-caption text-caption text-tertiary font-semibold flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                  {selectedPlatforms.length} Channels Selected
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto p-0.5">
+              {publishingTargets.length === 0 ? (
+                <div className="col-span-full p-4 rounded-xl border border-dashed border-outline-variant/40 text-center space-y-2">
+                  <p className="text-xs text-on-surface-variant">
+                    No channels connected yet. Connect any of your channels to queue or publish posts.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openConnectChannelModal(null)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">add_circle</span>
+                    <span>Connect a New Channel</span>
+                  </button>
+                </div>
+              ) : (
+                publishingTargets.map((target) => {
+                  const isChecked = selectedPlatforms.includes(target.id);
+                  const isReminder = target.account.publishing_mode === 'notification';
+                  return (
+                    <label
+                      key={target.id}
+                      onClick={() => togglePlatform(target.id)}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all ${
+                        isChecked
+                          ? 'border-primary-container bg-primary-fixed/20 shadow-xs'
+                          : 'border-outline-variant/30 hover:bg-surface-container-low'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => {}}
+                        className="w-4 h-4 rounded text-primary focus:ring-primary flex-shrink-0"
+                      />
+                      <ChannelBrandIcon platform={target.platform} size={22} rounded="rounded-md" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-label-md text-label-md text-on-surface font-bold truncate">
+                            {target.handle}
+                          </p>
+                          <span
+                            className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                              isReminder ? 'bg-amber-500/15 text-amber-800' : 'bg-emerald-500/15 text-emerald-700'
+                            }`}
+                          >
+                            {target.badge}
+                          </span>
+                        </div>
+                        <p className="font-caption text-[11px] text-on-surface-variant truncate">
+                          {isReminder ? 'Reminder Mode' : 'Auto-Publish'}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Media Canvas Card */}
+          <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
+                  Media Creative
+                </span>
+                {isUploadingMedia && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold">
+                    <span className="material-symbols-outlined text-[13px] animate-spin">progress_activity</span>
+                    <span>Uploading {uploadProgress ?? 0}%</span>
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                {['1:1', '4:5', '9:16'].map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() => setAspectRatio(ratio)}
+                    className={`px-2 py-0.5 rounded text-caption font-semibold cursor-pointer ${
+                      aspectRatio === ratio
+                        ? 'bg-primary-container text-on-primary'
+                        : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {ratio}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {mediaUploadError && (
+              <div className="p-2.5 rounded-xl bg-error-container/30 border border-error/30 text-xs text-error flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="material-symbols-outlined text-[16px] flex-shrink-0">error</span>
+                  <span className="truncate">{mediaUploadError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMediaUploadError('')}
+                  className="text-xs font-bold hover:underline cursor-pointer flex-shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const dropped = e.dataTransfer.files?.[0];
+                if (dropped) handleMediaFile(dropped);
+              }}
+              className={`relative group rounded-xl overflow-hidden border transition-colors bg-surface-container min-h-56 max-h-80 flex items-center justify-center ${
+                isDragging ? 'border-primary ring-2 ring-primary/25 bg-primary/5' : 'border-outline-variant/30'
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                onChange={handleImageUpload}
+                accept="image/*,video/*"
+                className="hidden"
+              />
+
+              {mediaUrl ? (
+                <>
+                  {mediaType === 'video' ? (
+                    <video
+                      src={mediaUrl}
+                      poster={mediaThumbnail || undefined}
+                      controls
+                      className="w-full h-full object-cover max-h-80"
+                    />
+                  ) : (
+                    <img
+                      alt={mediaName || 'Creative preview'}
+                      className="w-full h-full object-cover max-h-80"
+                      src={mediaUrl}
+                    />
+                  )}
+                  <div className="absolute top-2.5 right-2.5 flex items-center gap-2 opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-lg bg-white/95 text-on-surface font-label-md text-label-md font-semibold cursor-pointer hover:bg-white shadow-sm transition-colors"
+                    >
+                      Replace Media
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenLibraryPicker}
+                      className="px-3 py-1.5 rounded-lg bg-white/95 text-on-surface font-label-md text-label-md font-semibold cursor-pointer hover:bg-white shadow-sm transition-colors"
+                    >
+                      From Library
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMediaId(null);
+                        setMediaUrl('');
+                        setMediaThumbnail('');
+                        setMediaFrames([]);
+                        setMediaName('');
+                        setMediaType('image');
+                      }}
+                      title="Remove media"
+                      className="p-1.5 rounded-lg bg-white/95 text-error hover:bg-white shadow-sm cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">delete</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="w-full p-6 flex flex-col items-center justify-center text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
+                    <span className="material-symbols-outlined text-[24px]">
+                      {isUploadingMedia ? 'hourglass_top' : 'cloud_upload'}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-label-md text-sm font-bold text-on-surface">
+                      {isDragging ? 'Drop media to upload & auto-caption' : 'Drag & drop an image or video (Reel / Feed)'}
+                    </p>
+                    <p className="text-xs text-on-surface-variant">
+                      Supports JPG, PNG, WEBP (up to 15 MB) &amp; MP4, MOV, WEBM (up to 100 MB). Gemini auto-fills a caption on drop.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isUploadingMedia}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-3.5 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-xs font-semibold hover:bg-primary transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Browse File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenLibraryPicker}
+                      className="px-3.5 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-on-surface font-label-md text-xs font-semibold hover:bg-surface-container transition-colors cursor-pointer"
+                    >
+                      Choose from Library
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {mediaType === 'video' && mediaFrames.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-on-surface-variant">
+                  <span className="font-semibold text-on-surface">Extracted Video Frames (ffmpeg)</span>
+                  <span>{mediaFrames.length} frames ready for Gemini AI</span>
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                  {mediaFrames.map((frameUrl, idx) => (
+                    <img
+                      key={`${frameUrl}-${idx}`}
+                      src={frameUrl}
+                      alt={`Extracted frame ${idx + 1}`}
+                      className="aspect-video w-full rounded-lg object-cover border border-outline-variant/30 bg-surface-container"
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {libraryPickerOpen && (
+              <div className="p-3 rounded-xl bg-surface-container-low/70 border border-outline-variant/40 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-on-surface">Select from Media Vault</span>
+                  <div className="flex items-center gap-3">
+                    <NavLink to="/content-library" className="text-[11px] font-semibold text-primary hover:underline">
+                      Open Full Library
+                    </NavLink>
+                    <button
+                      type="button"
+                      onClick={() => setLibraryPickerOpen(false)}
+                      className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                {loadingLibrary ? (
+                  <p className="text-xs text-on-surface-variant">Loading media assets...</p>
+                ) : libraryAssets.length === 0 ? (
+                  <p className="text-xs text-on-surface-variant">No uploaded media files in your organization yet.</p>
+                ) : (
+                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                    {libraryAssets.map((item) => {
+                      const norm = normalizeMediaAsset(item);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            const selected = applySelectedMediaAsset(item);
+                            setLibraryPickerOpen(false);
+                            if (selected?.id && !captionRef.current.trim()) {
+                              runAiCaption({ assetId: selected.id, assetUrl: selected.fileUrl, tone: aiTone, isAutoFill: true });
+                            }
+                          }}
+                          className="relative aspect-square rounded-lg overflow-hidden border border-outline-variant/40 hover:border-primary cursor-pointer bg-surface-container"
+                          title={norm.filename}
+                        >
+                          <img
+                            src={norm.thumbnailUrl || norm.fileUrl}
+                            alt={norm.filename}
+                            className="w-full h-full object-cover"
+                          />
+                          {norm.fileType === 'video' && (
+                            <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/65 text-white text-[9px] font-bold">
+                              VIDEO
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Caption Editor Card + Buffer "Customize for each network" */}
+          <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
+                Caption &amp; Copy
+              </span>
+              <div className="flex items-center gap-3 flex-wrap">
+                {selectedChannelAccounts.length > 0 && (
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={customizePerNetwork}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setCustomizePerNetwork(checked);
+                        if (checked) {
+                          const initMap = {};
+                          selectedChannelAccounts.forEach((acc) => {
+                            if (perChannelCaptions[String(acc.id)] === undefined) {
+                              initMap[String(acc.id)] = caption;
+                            }
+                          });
+                          setPerChannelCaptions((prev) => ({ ...initMap, ...prev }));
+                        }
+                      }}
+                      className="rounded text-primary"
+                    />
+                    <span>Customize for each network</span>
+                  </label>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const hook = " Drop a 'YES' below if you want the full step-by-step blueprint!";
+                    if (customizePerNetwork && activeNetworkAccountId) {
+                      setPerChannelCaptions((prev) => ({
+                        ...prev,
+                        [String(activeNetworkAccountId)]: `${getCaptionForAccount(activeNetworkAccountId)}${hook}`,
+                      }));
+                    } else {
+                      setCaption((prev) => `${prev}${hook}`);
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded bg-surface-container text-primary font-caption text-[11px] font-semibold hover:bg-surface-container-high transition-colors cursor-pointer"
+                >
+                  + Add Hook CTA
+                </button>
+              </div>
+            </div>
+
+            {/* AI Caption Bar (Tone + Generate + Viral Score / Graceful Error) */}
+            <div className="p-2.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold text-on-surface flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[15px] text-primary">auto_awesome</span>
+                  <span>Gemini Tone:</span>
+                </span>
+                <select
+                  value={aiTone}
+                  onChange={(e) => setAiTone(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-xs text-on-surface focus:outline-none focus:border-primary"
+                >
+                  {AI_TONES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                {aiCaptionMeta?.viralScore !== null && aiCaptionMeta?.viralScore !== undefined && (
+                  <span className="px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary text-[11px] font-bold">
+                    Viral Score: {aiCaptionMeta.viralScore}/100
+                  </span>
+                )}
+                {aiCaptionMeta?.brandVoiceApplied && (
+                  <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold">
+                    Brand Voice Applied
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={isGeneratingCaption}
+                onClick={() => runAiCaption({ assetId: mediaId, assetUrl: mediaUrl, tone: aiTone, isAutoFill: false })}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary-container text-on-primary text-xs font-semibold hover:bg-primary transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isGeneratingCaption ? (
+                  <>
+                    <span className="material-symbols-outlined text-[14px] animate-spin">progress_activity</span>
+                    <span>Analyzing Media...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
+                    <span>Generate AI Caption</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {aiCaptionError && (
+              <div className="p-2.5 rounded-xl bg-error-container/30 border border-error/30 text-xs text-error flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="material-symbols-outlined text-[16px] flex-shrink-0">warning</span>
+                  <span className="truncate">{aiCaptionError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => runAiCaption({ assetId: mediaId, assetUrl: mediaUrl, tone: aiTone, isAutoFill: false })}
+                  className="text-xs font-bold hover:underline cursor-pointer flex-shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {customizePerNetwork && selectedChannelAccounts.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap pb-1">
+                {selectedChannelAccounts.map((acc) => {
+                  const cfg = getChannelConfig(acc.platform);
+                  const active = activeNetworkAccountId === acc.id;
+                  const len = (getCaptionForAccount(acc.id) || '').length;
+                  const maxC = cfg.constraints?.maxChars || 2200;
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveNetworkAccountId(acc.id);
+                        setActivePreviewAccountId(acc.id);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-outline-variant/40 text-on-surface-variant hover:bg-surface-container'
+                      }`}
+                    >
+                      <ChannelBrandIcon platform={acc.platform} size={14} rounded="rounded" />
+                      <span className="truncate max-w-[110px]">{acc.username}</span>
+                      <span className={len > maxC ? 'text-error font-bold' : 'opacity-70'}>
+                        {len}/{maxC}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <textarea
+              rows={6}
+              value={
+                customizePerNetwork && activeNetworkAccountId
+                  ? getCaptionForAccount(activeNetworkAccountId)
+                  : caption
+              }
+              onChange={(e) => {
+                const val = e.target.value;
+                if (customizePerNetwork && activeNetworkAccountId) {
+                  setPerChannelCaptions((prev) => ({
+                    ...prev,
+                    [String(activeNetworkAccountId)]: val,
+                  }));
+                } else {
+                  setCaption(val);
+                }
+              }}
+              className="w-full p-3.5 rounded-xl border border-outline-variant/30 bg-surface-container-low/40 text-on-surface placeholder:text-outline font-body-md text-body-md focus:outline-none focus:border-primary focus:bg-surface-container-lowest"
+              placeholder="Write your post caption here or customize per channel..."
+            />
+
+            {/* Per-Network Validation Pills */}
+            {networkValidations.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {networkValidations.map((v) => (
+                  <span
+                    key={v.account.id}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1 ${
+                      v.valid
+                        ? 'bg-surface-container text-on-surface-variant'
+                        : 'bg-red-500/10 text-red-700 font-semibold'
+                    }`}
+                  >
+                    <ChannelBrandIcon platform={v.account.platform} size={12} rounded="rounded-xs" />
+                    <span>{v.config.name}: {v.length}/{v.maxChars} chars</span>
+                    {v.overLimit && <span>(Too long)</span>}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Location Tag */}
+            <div className="flex items-center gap-2 pt-1">
+              <span className="material-symbols-outlined text-[18px] text-outline">location_on</span>
+              <input
+                type="text"
+                value={locationTag}
+                onChange={(e) => setLocationTag(e.target.value)}
+                placeholder="Add location tag..."
+                className="flex-1 py-1 px-2 rounded-lg bg-surface-container-low text-body-sm text-body-sm border border-outline-variant/20 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Post-publish status & link banner */}
+          {publishedResult && (
+            <div className="p-4 rounded-xl bg-tertiary-fixed/30 border border-tertiary/40 flex items-center justify-between gap-3 shadow-xs animate-in fade-in duration-200">
+              <div className="flex items-center gap-3">
+                <span className="material-symbols-outlined text-tertiary text-[24px]">verified</span>
+                <div>
+                  <p className="font-label-md text-label-md font-bold text-on-surface">
+                    Dispatched to {publishedResult.targets}
+                  </p>
+                  <p className="font-caption text-caption text-on-surface-variant">
+                    {publishedResult.summary || `${publishedResult.postCount} channel(s) processed`}
+                  </p>
+                </div>
+              </div>
+              {publishedResult.permalink && (
+                <a
+                  href={publishedResult.permalink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-surface-container-lowest text-primary border border-primary/30 hover:bg-primary/10 font-label-sm text-label-sm font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <span>View Post</span>
+                  <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                </a>
+              )}
+            </div>
+          )}
+
+          {statusMessage && !publishedResult && (
+            <div className="p-3 rounded-xl bg-surface-container text-body-sm text-on-surface flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">info</span>
+              <span>{statusMessage}</span>
+            </div>
+          )}
+
+          {/* Inline Custom Schedule Picker (when Schedule Post clicked) */}
+          {showCustomSchedule && (
+            <div className="p-4 rounded-xl bg-surface-container-lowest border border-primary/35 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-on-surface">Choose Custom Date &amp; Time</span>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomSchedule(false)}
+                  className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="date"
+                  value={customDate}
+                  onChange={(e) => setCustomDate(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-sm"
+                />
+                <input
+                  type="time"
+                  value={customTime}
+                  onChange={(e) => setCustomTime(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => handleDispatch('custom')}
+                  className="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:opacity-95 cursor-pointer disabled:opacity-50"
+                >
+                  Confirm Schedule
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Buffer 4-Action Dispatch Bar */}
+          <div className="p-4 rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={handleSaveDraft}
+              className="px-3.5 py-2 rounded-lg border border-outline-variant/40 hover:bg-surface-container text-on-surface font-label-md text-label-md font-semibold transition-colors cursor-pointer"
+            >
+              Save Draft
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => handleDispatch('queue')}
+                className="px-3.5 py-2 rounded-lg bg-primary/12 text-primary hover:bg-primary/20 font-label-md text-label-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Schedule into next available channel time slot"
+              >
+                <span className="material-symbols-outlined text-[17px]">layers</span>
+                <span>Add to Queue</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => handleDispatch('next')}
+                className="px-3.5 py-2 rounded-lg border border-primary/40 text-primary hover:bg-primary/10 font-label-md text-label-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Place at front of queue, shifting existing queued posts"
+              >
+                <span className="material-symbols-outlined text-[17px]">fast_forward</span>
+                <span>Share Next</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setShowCustomSchedule((v) => !v)}
+                className="px-3.5 py-2 rounded-lg bg-surface-container-high hover:bg-surface-container text-on-surface font-label-md text-label-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[17px]">schedule_send</span>
+                <span>Schedule</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDispatch('now')}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isSubmitting && <span className="material-symbols-outlined text-[17px] animate-spin">progress_activity</span>}
+                <span>Share Now</span>
+                <span className="material-symbols-outlined text-[17px]">send</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: Pixel-Accurate Device Preview Simulator (5 cols) */}
+        <div className={`lg:col-span-5 flex flex-col items-center space-y-4 ${mobileTab === 'edit' ? 'hidden lg:flex' : 'flex'}`}>
+          {/* Dynamic Channel Preview Tab Switcher */}
+          <div className="flex items-center gap-1.5 flex-wrap justify-center p-1 bg-surface-container-low rounded-xl max-w-full">
+            {(selectedChannelAccounts.length > 0 ? selectedChannelAccounts : uniqueAccounts).slice(0, 4).map((acc) => {
+              const cfg = getChannelConfig(acc.platform);
+              const isActive = (activePreviewAccountId || selectedAccount?.id) === acc.id;
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  onClick={() => setActivePreviewAccountId(acc.id)}
+                  className={`px-2.5 py-1.5 rounded-lg font-label-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    isActive
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-on-surface-variant'
+                  }`}
+                >
+                  <ChannelBrandIcon platform={acc.platform} size={14} rounded="rounded" />
+                  <span>{cfg.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const previewAcc =
+              uniqueAccounts.find((a) => a.id === activePreviewAccountId) ||
+              selectedChannelAccounts[0] ||
+              selectedAccount ||
+              uniqueAccounts[0] ||
+              null;
+            const previewCaption = previewAcc ? getCaptionForAccount(previewAcc.id) : caption;
+            const previewAvatar = previewAcc?.avatar || previewAcc?.profile_picture_url || logo;
+            const previewHandle = previewAcc
+              ? (previewAcc.name || previewAcc.username || '').replace(/^@/, '')
+              : 'No Channel Connected';
+
+            return (
+              <div className="w-full max-w-[360px] bg-surface-container-lowest rounded-[36px] p-3 shadow-2xl border-[6px] border-outline-variant/30 overflow-hidden relative">
+                <div className="w-24 h-4 bg-outline-variant/40 rounded-full mx-auto mb-2 flex items-center justify-center">
+                  <div className="w-2.5 h-2.5 rounded-full bg-outline-variant/80"></div>
+                </div>
+
+                {/* Account Header */}
+                <div className="flex items-center justify-between px-2 py-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img
+                      alt="Profile"
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 rounded-full object-cover ring-1 ring-primary-container bg-surface-container flex-shrink-0"
+                      src={previewAvatar}
+                      onError={(e) => {
+                        e.currentTarget.src = logo;
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <p className="font-label-sm text-[12px] font-bold text-on-surface leading-none truncate">
+                        {previewHandle}
+                      </p>
+                      <p className="font-caption text-[10px] text-on-surface-variant leading-none mt-0.5 truncate">
+                        {locationTag || (previewAcc ? getChannelConfig(previewAcc.platform).name : 'SocialSync')}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="material-symbols-outlined text-[18px] text-on-surface-variant">more_horiz</span>
+                </div>
+
+                {/* Creative Canvas */}
+                {mediaUrl ? (
+                  <div
+                    className={`${
+                      aspectRatio === '1:1'
+                        ? 'aspect-square'
+                        : aspectRatio === '9:16'
+                          ? 'aspect-[9/16] max-h-96'
+                          : 'aspect-[4/5]'
+                    } bg-surface-container overflow-hidden rounded-md my-1 mx-auto`}
+                  >
+                    {mediaType === 'video' ? (
+                      <video
+                        src={mediaUrl}
+                        poster={mediaThumbnail || undefined}
+                        controls
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <img alt="Post feed asset" className="w-full h-full object-cover" src={mediaUrl} />
+                    )}
+                  </div>
+                ) : (
+                  <div className="aspect-[4/5] bg-surface-container/60 rounded-md my-1 flex flex-col items-center justify-center text-on-surface-variant p-4 text-center">
+                    <span className="material-symbols-outlined text-[28px] opacity-50">perm_media</span>
+                    <span className="text-[11px] mt-1">Upload or drop media on the left</span>
+                  </div>
+                )}
+
+                {/* Engagement Action Bar */}
+                <div className="flex items-center justify-between px-2 py-1 text-on-surface">
+                  <div className="flex items-center gap-3">
+                    <span className="material-symbols-outlined text-[20px] text-rose-500">favorite</span>
+                    <span className="material-symbols-outlined text-[20px]">chat_bubble_outline</span>
+                    <span className="material-symbols-outlined text-[20px]">send</span>
+                  </div>
+                  <span className="material-symbols-outlined text-[20px]">bookmark_border</span>
+                </div>
+
+                {/* Live Caption */}
+                <div className="px-2 pb-2 space-y-1">
+                  <p className="font-body-sm text-[12px] text-on-surface line-clamp-4 leading-relaxed">
+                    <span className="font-bold mr-1.5">{previewHandle}</span>
+                    {previewCaption || 'Start typing your caption on the left...'}
+                  </p>
+                  <p className="font-caption text-[10px] text-on-surface-variant uppercase tracking-wider pt-0.5">
+                    {previewAcc?.publishing_mode === 'notification' ? 'Queue & Reminder Mode' : 'Automatic Publishing Preview'}
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      </div>
+    </div>
+  );
+}
+

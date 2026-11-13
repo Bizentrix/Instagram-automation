@@ -1,0 +1,51 @@
+/* Theme FullCalendar cleanly using SocialSync Material surface & primary tokens */
+.socialsync-fc-wrapper .fc {
+  font-family: inherit;
+  --fc-border-color: rgba(120, 118, 138, 0.22);
+  --fc-page-bg-color: transparent;
+  --fc-neutral-bg-color: rgba(240, 238, 250, 0.45);
+  --fc-today-bg-color: rgba(74, 63, 209, 0.045);
+  --fc-event-border-color: transparent;
+  --fc-event-bg-color: transparent;
+}
+
+.socialsync-fc-wrapper .fc-theme-standard td,
+.socialsync-fc-wrapper .fc-theme-standard th,
+.socialsync-fc-wrapper .fc-scrollgrid {
+  border-color: rgba(120, 118, 138, 0.22);
+}
+
+.socialsync-fc-wrapper .fc-col-header-cell {
+  background-color: rgba(244, 241, 252, 0.55);
+  padding: 6px 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.socialsync-fc-wrapper .fc-timegrid-slot {
+  height: 54px;
+}
+
+.socialsync-fc-wrapper .fc-timegrid-slot-label-cushion {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: #6b6b80;
+}
+
+.socialsync-fc-wrapper .fc-event {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+.socialsync-fc-wrapper .fc-timegrid-event .fc-event-main {
+  padding: 1px 2px;
+}
+
+.socialsync-fc-wrapper .fc-daygrid-day-number {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 6px 8px;
+}
+

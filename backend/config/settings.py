@@ -1,0 +1,228 @@
+import os
+from pathlib import Path
+from datetime import timedelta
+from urllib.parse import urlparse, unquote
+import dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load .env file
+dotenv.load_dotenv(BASE_DIR / '.env', override=True)
+
+SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-socialsync-key-claryth-2026')
+DEBUG = os.getenv('DEBUG', 'True') == 'True'
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '*').split(',') if h.strip()] or ['*']
+FERNET_KEY = os.getenv('FERNET_KEY', '')
+
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+
+    # Third-party apps
+    'rest_framework',
+    'rest_framework_simplejwt',
+    'corsheaders',
+
+    # Local SocialSync apps
+    'apps.accounts.apps.AccountsConfig',
+    'apps.social_accounts.apps.SocialAccountsConfig',
+    'apps.content.apps.ContentConfig',
+    'apps.scheduling.apps.SchedulingConfig',
+    'apps.analytics.apps.AnalyticsConfig',
+    'apps.ai_assistant.apps.AiAssistantConfig',
+    'apps.comments.apps.CommentsConfig',
+    'apps.automation.apps.AutomationConfig',
+    'apps.reports.apps.ReportsConfig',
+    'apps.notifications.apps.NotificationsConfig',
+]
+
+MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+]
+
+ROOT_URLCONF = 'config.urls'
+
+TEMPLATES = [
+    {
+        'BACKEND': 'django.template.backends.django.DjangoTemplates',
+        'DIRS': [BASE_DIR / 'templates'],
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'context_processors': [
+                'django.template.context_processors.request',
+                'django.contrib.auth.context_processors.auth',
+                'django.contrib.messages.context_processors.messages',
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = 'config.wsgi.application'
+
+# PostgreSQL Database Configuration
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
+if DATABASE_URL:
+    _parsed_db = urlparse(DATABASE_URL)
+    DB_NAME = _parsed_db.path.lstrip('/') or os.getenv('DB_NAME', 'socialsync_db')
+    DB_USER = unquote(_parsed_db.username or os.getenv('DB_USER', 'postgres'))
+    DB_PASSWORD = unquote(_parsed_db.password or os.getenv('DB_PASSWORD', ''))
+    DB_HOST = _parsed_db.hostname or os.getenv('DB_HOST', 'localhost')
+    DB_PORT = str(_parsed_db.port or os.getenv('DB_PORT', '5432'))
+else:
+    DB_NAME = os.getenv('DB_NAME', 'socialsync_db')
+    DB_USER = os.getenv('DB_USER', 'postgres')
+    DB_PASSWORD = os.getenv('DB_PASSWORD', 'Billgates@123')
+    DB_HOST = os.getenv('DB_HOST', 'localhost')
+    DB_PORT = os.getenv('DB_PORT', '5432')
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': DB_NAME,
+        'USER': DB_USER,
+        'PASSWORD': DB_PASSWORD,
+        'HOST': DB_HOST,
+        'PORT': DB_PORT,
+    }
+}
+
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
+
+LANGUAGE_CODE = 'en-us'
+TIME_ZONE = 'UTC'
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STATICFILES_DIRS = []
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_STORAGE_BACKEND = os.getenv('MEDIA_STORAGE_BACKEND', 'local').strip().lower()
+MEDIA_MAX_IMAGE_BYTES = int(os.getenv('MEDIA_MAX_IMAGE_BYTES', 15 * 1024 * 1024))
+MEDIA_MAX_VIDEO_BYTES = int(os.getenv('MEDIA_MAX_VIDEO_BYTES', 100 * 1024 * 1024))
+
+if MEDIA_STORAGE_BACKEND == 's3' and os.getenv('AWS_STORAGE_BUCKET_NAME'):
+    AWS_ACCESS_KEY_ID = os.getenv('AWS_ACCESS_KEY_ID', '')
+    AWS_SECRET_ACCESS_KEY = os.getenv('AWS_SECRET_ACCESS_KEY', '')
+    AWS_STORAGE_BUCKET_NAME = os.getenv('AWS_STORAGE_BUCKET_NAME', '')
+    AWS_S3_REGION_NAME = os.getenv('AWS_S3_REGION_NAME', 'us-east-1')
+    AWS_S3_ENDPOINT_URL = os.getenv('AWS_S3_ENDPOINT_URL', '') or None
+    AWS_DEFAULT_ACL = 'public-read'
+    STORAGES = {
+        'default': {'BACKEND': 'storages.backends.s3.S3Storage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
+elif MEDIA_STORAGE_BACKEND == 'cloudinary' and (os.getenv('CLOUDINARY_URL') or os.getenv('CLOUDINARY_CLOUD_NAME')):
+    CLOUDINARY_STORAGE = {
+        'CLOUD_NAME': os.getenv('CLOUDINARY_CLOUD_NAME', ''),
+        'API_KEY': os.getenv('CLOUDINARY_API_KEY', ''),
+        'API_SECRET': os.getenv('CLOUDINARY_API_SECRET', ''),
+    }
+    STORAGES = {
+        'default': {'BACKEND': 'cloudinary_storage.storage.MediaCloudinaryStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
+else:
+    MEDIA_STORAGE_BACKEND = 'local'
+    STORAGES = {
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
+
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Django REST Framework Settings
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ),
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
+    ),
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 20,
+}
+
+# SimpleJWT Settings
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
+    'ROTATE_REFRESH_TOKENS': False,
+    'BLACKLIST_AFTER_ROTATION': False,
+    'AUTH_HEADER_TYPES': ('Bearer',),
+}
+
+# CORS Settings
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOWED_ORIGINS = [
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'http://127.0.0.1:5173',
+]
+
+# Celery Configuration
+CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = 'UTC'
+CELERY_TASK_ALWAYS_EAGER = os.getenv('CELERY_ALWAYS_EAGER', 'True') == 'True'
+
+# Google Gemini API Settings
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
+
+# Meta Graph API Settings
+META_APP_ID = os.getenv('META_APP_ID', '')
+META_APP_SECRET = os.getenv('META_APP_SECRET', '')
+META_REDIRECT_URI = os.getenv('META_REDIRECT_URI', 'http://localhost:5173/social-accounts')
+META_PUBLIC_MEDIA_BASE_URL = os.getenv('META_PUBLIC_MEDIA_BASE_URL', '')
+META_WEBHOOK_VERIFY_TOKEN = os.getenv('META_WEBHOOK_VERIFY_TOKEN', '')
+AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR = int(os.getenv('AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR', 50))
+
+# Optional: Instagram Login with Instagram API (uses https://www.instagram.com/oauth/authorize)
+INSTAGRAM_APP_ID = os.getenv('INSTAGRAM_APP_ID', '')
+INSTAGRAM_APP_SECRET = os.getenv('INSTAGRAM_APP_SECRET', '')
+
+CELERY_BEAT_SCHEDULE = {
+    'process-due-scheduled-jobs': {
+        'task': 'apps.scheduling.tasks.process_due_scheduled_jobs_task',
+        'schedule': 60.0,
+    },
+    'sync-social-insights': {
+        'task': 'apps.analytics.tasks.sync_all_insights_task',
+        'schedule': 3600.0,
+    },
+    'sync-social-comments': {
+        'task': 'apps.comments.tasks.sync_all_comments_task',
+        'schedule': 300.0,
+    },
+    'sync-audience-activity': {
+        'task': 'apps.analytics.tasks.sync_audience_activity_task',
+        'schedule': 21600.0,
+    },
+    'token-refresh-check': {
+        'task': 'apps.social_accounts.tasks.check_and_refresh_tokens_task',
+        'schedule': 21600.0,
+    },
+}

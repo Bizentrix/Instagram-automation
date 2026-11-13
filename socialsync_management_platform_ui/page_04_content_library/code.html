@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"surface-container-low":"#f5f2ff","on-background":"#191a2d","secondary-fixed-dim":"#c7bfff","secondary-fixed":"#e5deff","on-surface-variant":"#464554","primary-container":"#635beb","surface-tint":"#5147d8","error":"#ba1a1a","on-surface":"#191a2d","on-error-container":"#93000a","on-secondary-container":"#2a0992","outline":"#777586","on-primary":"#ffffff","surface-dim":"#d9d8f3","surface":"#fbf8ff","on-tertiary-fixed-variant":"#005233","primary-fixed":"#e3dfff","primary-fixed-dim":"#c3c0ff","primary":"#4a3fd1","secondary-container":"#9485ff","on-secondary":"#ffffff","outline-variant":"#c7c4d7","surface-container":"#eeecff","surface-variant":"#e1e0fb","on-tertiary-container":"#d2ffe2","on-tertiary":"#ffffff","inverse-primary":"#c3c0ff","tertiary":"#006440","background":"#fbf8ff","surface-bright":"#fbf8ff","tertiary-fixed":"#86f9bc","inverse-on-surface":"#f1efff","tertiary-container":"#008052","on-secondary-fixed-variant":"#4330aa","secondary":"#5c4bc3","surface-container-lowest":"#ffffff","on-tertiary-fixed":"#002112","on-secondary-fixed":"#180065","inverse-surface":"#2e2f43","on-error":"#ffffff","on-primary-fixed-variant":"#3829c0","error-container":"#ffdad6","surface-container-highest":"#e1e0fb","surface-container-high":"#e7e6ff","on-primary-fixed":"#100069","on-primary-container":"#f7f3ff","tertiary-fixed-dim":"#69dca1"},borderRadius:{DEFAULT:"0.25rem",lg:"0.5rem",xl:"0.75rem",full:"9999px"},spacing:{"space-md":"0.75rem","margin-desktop":"2.5rem","space-2xs":"0.25rem",margin:"1rem","space-sm":"0.5rem","margin-tablet":"1.5rem","gutter-desktop":"1.5rem","space-xl":"1.5rem","space-xs":"0.375rem","space-lg":"1.25rem","space-base":"1rem","space-3xl":"3rem",gutter:"1.25rem","space-2xl":"2rem"},fontFamily:{"headline-md":["Inter"],caption:["Inter"],"body-md":["Inter"],"body-lg":["Inter"],"label-sm":["Inter"],"body-sm":["Inter"],"display-hero-mobile":["Inter"],"display-hero":["Inter"],"label-md":["Inter"],"headline-lg":["Inter"],"headline-xl":["Inter"]},fontSize:{"headline-md":["18px",{lineHeight:"24px",letterSpacing:"-0.01em",fontWeight:"600"}],caption:["12px",{lineHeight:"16px",letterSpacing:"0em",fontWeight:"400"}],"body-md":["14px",{lineHeight:"20px",letterSpacing:"0em",fontWeight:"400"}],"body-lg":["16px",{lineHeight:"24px",letterSpacing:"-0.005em",fontWeight:"400"}],"label-sm":["11px",{lineHeight:"14px",letterSpacing:"0.03em",fontWeight:"600"}],"body-sm":["13px",{lineHeight:"18px",letterSpacing:"0em",fontWeight:"400"}],"display-hero-mobile":["30px",{lineHeight:"36px",letterSpacing:"-0.025em",fontWeight:"600"}],"display-hero":["40px",{lineHeight:"48px",letterSpacing:"-0.03em",fontWeight:"600"}],"label-md":["13px",{lineHeight:"18px",letterSpacing:"0.005em",fontWeight:"500"}],"headline-lg":["22px",{lineHeight:"28px",letterSpacing:"-0.015em",fontWeight:"600"}],"headline-xl":["28px",{lineHeight:"34px",letterSpacing:"-0.02em",fontWeight:"600"}]}}}};</script></head><body class="bg-background font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-screen w-[260px] bg-surface-container-lowest z-50 flex flex-col border-r border-outline-variant/30 shadow-[0_1px_8px_rgba(0,0,0,0.03)]"><div class="h-16 px-space-lg flex items-center justify-between border-b border-outline-variant/20 flex-shrink-0"><div class="flex items-center gap-space-sm"><img alt="SocialSync Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1WqSxpZHy9Oskxy1BwZYCZBLcIXfbJny-T1HVIpxjzDiauzOIMp2loJiN50nmq3Dx_AnPpiMdfeY31tngERcfbXctkfOleyc0iNwIeFRRpw7qY9R28HD9JHgpFXCkd0KoFv560KBD8scx6rc1vY1S6hpxv7IpkrKw3Un7F0cEZbjqYlbFO9HXSvVA8NXNhWrhi11qoRmQ4KcNDTI5b43JprwlKQugDpWb37hSsw8g"/><span class="font-headline-md text-headline-md tracking-tight text-on-surface">SocialSync</span><span class="px-space-xs py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm uppercase">AI</span></div><button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded-lg hover:bg-surface-container-high"><span class="material-symbols-outlined text-[20px]">dock_to_right</span></button></div><div class="flex-1 overflow-y-auto px-space-sm py-space-md space-y-space-md"><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Main</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="dashboard" href="#"><span class="material-symbols-outlined text-[18px]">grid_view</span><span>Dashboard</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Accounts</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="social-accounts" href="#"><span class="material-symbols-outlined text-[18px]">hub</span><span>Social Accounts</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Content</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a aria-current="page" class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg transition-colors bg-primary-container text-on-primary font-label-md" data-path="content-library" href="#"><span class="material-symbols-outlined text-[18px]">photo_library</span><span>Content Library</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="create-post" href="#"><span class="material-symbols-outlined text-[18px]">post_add</span><span>Create Post</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="content-calendar" href="#"><span class="material-symbols-outlined text-[18px]">calendar_month</span><span>Content Calendar</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="schedule-post" href="#"><span class="material-symbols-outlined text-[18px]">schedule_send</span><span>Schedule Post</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">AI Tools</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="ai-caption-generator" href="#"><span class="material-symbols-outlined text-[18px]">auto_awesome</span><span>AI Caption Generator</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="ai-comment-assistant" href="#"><span class="material-symbols-outlined text-[18px]">smart_toy</span><span>AI Comment Assistant</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="ai-insights" href="#"><span class="material-symbols-outlined text-[18px]">psychology</span><span>AI Insights</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Performance</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="post-analytics" href="#"><span class="material-symbols-outlined text-[18px]">insights</span><span>Post Analytics</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="account-analytics" href="#"><span class="material-symbols-outlined text-[18px]">query_stats</span><span>Account Analytics</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="best-time-to-post" href="#"><span class="material-symbols-outlined text-[18px]">speed</span><span>Best Time to Post</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="reports" href="#"><span class="material-symbols-outlined text-[18px]">summarize</span><span>Reports</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Engagement</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="comments-inbox" href="#"><span class="material-symbols-outlined text-[18px]">chat</span><span>Comments &amp; Inbox</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="automation" href="#"><span class="material-symbols-outlined text-[18px]">cyclone</span><span>Automation</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Preferences</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="notifications" href="#"><span class="material-symbols-outlined text-[18px]">notifications</span><span>Notifications</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="settings-profile" href="#"><span class="material-symbols-outlined text-[18px]">settings</span><span>Settings &amp; Profile</span></a></nav></div><div class="p-space-sm border-t border-outline-variant/20 bg-surface-container-low/50 flex-shrink-0 space-y-space-xs"><div class="flex items-center justify-between px-space-sm py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/20 text-on-surface"><div class="flex items-center gap-space-xs"><span class="material-symbols-outlined text-[18px] text-primary">domain</span><span class="font-label-md text-label-md">Lumina Agency</span></div><span class="material-symbols-outlined text-[16px] text-outline">unfold_more</span></div><div class="flex items-center justify-between p-space-xs rounded-lg bg-surface-container-lowest border border-outline-variant/20"><div class="flex items-center gap-space-xs min-w-0"><img alt="Profile" class="w-8 h-8 rounded-full object-cover flex-shrink-0" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM"/><div class="min-w-0"><p class="font-label-md text-label-md text-on-surface truncate">Sarah Jenkins</p><p class="font-caption text-caption text-on-surface-variant truncate">Marketing Lead</p></div></div><button class="p-1 text-on-surface-variant hover:text-on-surface rounded"><span class="material-symbols-outlined text-[18px]">help</span></button></div></div></aside><div class="pl-[260px]"><header class="fixed top-0 left-[260px] right-0 h-16 bg-surface-container-lowest/90 backdrop-blur-xl border-b border-outline-variant/30 shadow-[0_1px_8px_rgba(0,0,0,0.03)] z-40 flex items-center justify-between px-space-xl"><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant"><span class="px-2 py-0.5 rounded bg-surface-container text-on-secondary-container font-label-sm">PAGE 02 / 18</span><span class="text-outline-variant">/</span><span class="font-label-md text-label-md text-on-surface">Dashboard</span></div></div><div class="flex-1 max-w-md mx-space-xl"><div class="relative flex items-center"><span class="material-symbols-outlined absolute left-3 text-outline text-[18px]">search</span><input class="w-full pl-9 pr-12 py-1.5 rounded-lg bg-surface-container-low text-on-surface placeholder:text-outline font-body-sm text-body-sm border border-outline-variant/30 focus:outline-none focus:border-primary-container" placeholder="Search posts, captions, analytics..." type="text"/><kbd class="absolute right-3 px-1.5 py-0.5 rounded bg-surface-container-highest text-on-surface-variant font-caption text-[10px]">⌘K</kbd></div></div><div class="flex items-center gap-space-md flex-shrink-0"><div class="flex items-center gap-space-xs px-2.5 py-1 rounded-lg bg-surface-container-low border border-outline-variant/30"><div class="flex -space-x-1.5"><span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-pink-100 text-pink-700 font-label-sm text-[10px] ring-1 ring-white">IG</span><span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-label-sm text-[10px] ring-1 ring-white">FB</span></div><span class="font-label-md text-label-md text-on-surface">@lumina_studio</span><span class="material-symbols-outlined text-[16px] text-outline">expand_more</span></div><div class="relative"><button class="w-9 h-9 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary-container"></span></button></div><a class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md hover:bg-primary transition-colors shadow-sm" data-path="create-post" href="#"><span class="material-symbols-outlined text-[18px]">add</span><span>Create</span></a><img alt="Profile" class="w-8 h-8 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM"/></div></header><main class="relative pt-16 bg-background min-h-screen px-space-xl py-space-lg"><div class="flex flex-col w-full space-y-space-xl">
+<!-- Header & Primary Action Toolbar -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-base bg-surface-container-lowest p-space-xl rounded-xl shadow-sm">
+<div class="space-y-space-2xs">
+<div class="flex items-center gap-space-xs text-primary font-label-sm text-label-sm tracking-wider uppercase">
+<span class="w-2 h-2 rounded-full bg-primary-container"></span>
+        Asset Vault
+      </div>
+<h1 class="font-headline-xl text-headline-xl text-on-surface tracking-tight">PAGE 04 / 18 – Content Library</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">Store, organize, and reuse media assets across your social channels.</p>
+</div>
+<div class="flex items-center gap-space-sm flex-wrap">
+<div class="px-space-md py-space-xs rounded-lg bg-surface-container-low text-on-surface-variant font-label-md text-label-md flex items-center gap-space-xs shadow-sm">
+<span class="material-symbols-outlined text-[18px] text-tertiary">cloud_done</span>
+<span>Storage: <strong class="text-on-surface font-label-md">28.4 GB</strong> / 100 GB</span>
+</div>
+<button class="flex items-center gap-space-xs px-space-md py-2.5 rounded-lg bg-surface-container-low text-on-surface hover:bg-surface-container transition-all font-label-md text-label-md shadow-sm">
+<span class="material-symbols-outlined text-[18px]">create_new_folder</span>
+<span>New Folder</span>
+</button>
+<button class="flex items-center gap-space-xs px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary hover:bg-primary transition-all font-label-md text-label-md shadow-sm group" id="triggerUploadBtn">
+<span class="material-symbols-outlined text-[18px] group-hover:-translate-y-0.5 transition-transform">cloud_upload</span>
+<span>Upload Media</span>
+</button>
+</div>
+</div>
+<!-- Drag & Drop Dropzone Banner -->
+<div class="relative group cursor-pointer rounded-xl bg-surface-container-low/70 hover:bg-surface-container-high/50 transition-all p-space-xl flex flex-col items-center justify-center text-center shadow-sm overflow-hidden" id="dropzoneContainer">
+<input accept="image/*,video/*" class="hidden" id="mediaFileInput" multiple="" type="file"/>
+<div class="w-14 h-14 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-space-sm group-hover:scale-110 transition-transform">
+<span class="material-symbols-outlined text-[28px]">upload_file</span>
+</div>
+<div class="max-w-xl space-y-1">
+<p class="font-headline-md text-headline-md text-on-surface">Drag and drop high-res images or videos here</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">JPEG, PNG, WebP or MP4, MOV up to 4GB per file. Instant automatic AI tagging &amp; metadata processing.</p>
+</div>
+<div class="mt-space-md flex items-center gap-space-sm">
+<span class="px-space-md py-1.5 rounded-full bg-surface-container-lowest shadow-sm text-primary font-label-sm text-label-sm uppercase tracking-wider flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">bolt</span> Fast Ingestion
+      </span>
+<span class="px-space-md py-1.5 rounded-full bg-surface-container-lowest shadow-sm text-outline font-label-sm text-label-sm">
+        Supports RAW &amp; 4K ProRes
+      </span>
+</div>
+</div>
+<!-- Filter & Utility Controls Bar -->
+<div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-md rounded-xl shadow-sm">
+<!-- Category Tabs -->
+<div class="flex items-center gap-space-2xs overflow-x-auto pb-1 lg:pb-0 scrollbar-none" id="filterTabs">
+<button class="filter-btn active px-space-md py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md whitespace-nowrap shadow-sm transition-all" data-filter="all">
+        All Media <span class="ml-1 opacity-80 text-label-sm">(124)</span>
+</button>
+<button class="filter-btn px-space-md py-2 rounded-lg bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-label-md text-label-md whitespace-nowrap transition-all" data-filter="images">
+        Uploaded Images <span class="ml-1 text-outline font-label-sm">(82)</span>
+</button>
+<button class="filter-btn px-space-md py-2 rounded-lg bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-label-md text-label-md whitespace-nowrap transition-all" data-filter="videos">
+        Uploaded Videos &amp; Reels <span class="ml-1 text-outline font-label-sm">(28)</span>
+</button>
+<button class="filter-btn px-space-md py-2 rounded-lg bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-label-md text-label-md whitespace-nowrap transition-all" data-filter="drafts">
+        Drafts <span class="ml-1 text-outline font-label-sm">(10)</span>
+</button>
+<button class="filter-btn px-space-md py-2 rounded-lg bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-label-md text-label-md whitespace-nowrap transition-all" data-filter="published">
+        Published <span class="ml-1 text-outline font-label-sm">(142)</span>
+</button>
+</div>
+<!-- Search & Sort Controls -->
+<div class="flex items-center gap-space-sm flex-shrink-0">
+<div class="relative flex-1 sm:w-64">
+<span class="material-symbols-outlined absolute left-3 top-2.5 text-outline text-[18px]">search</span>
+<input class="w-full pl-9 pr-3 py-2 rounded-lg bg-surface-container-low text-on-surface placeholder:text-outline font-body-sm text-body-sm shadow-inner focus:outline-none focus:bg-surface-container-lowest" id="assetSearchInput" placeholder="Search tag, name, caption..." type="text"/>
+</div>
+<div class="relative">
+<select class="appearance-none bg-surface-container-low text-on-surface font-label-md text-label-md pl-3 pr-8 py-2 rounded-lg shadow-sm focus:outline-none cursor-pointer" id="sortSelector">
+<option>Newest first</option>
+<option>Most used</option>
+<option>File size (Largest)</option>
+<option>Oldest first</option>
+</select>
+<span class="material-symbols-outlined absolute right-2.5 top-2.5 pointer-events-none text-outline text-[18px]">expand_more</span>
+</div>
+<div class="flex items-center bg-surface-container-low rounded-lg p-0.5 shadow-inner">
+<button class="p-1.5 rounded-md bg-surface-container-lowest text-on-surface shadow-sm" title="Grid View">
+<span class="material-symbols-outlined text-[18px]">grid_view</span>
+</button>
+<button class="p-1.5 rounded-md text-outline hover:text-on-surface transition-colors" title="List View">
+<span class="material-symbols-outlined text-[18px]">view_list</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Primary Workspace: Media Grid with Collapsible Inspector Drawer -->
+<div class="flex items-start gap-space-lg w-full relative">
+<!-- 4-Column Responsive Grid View -->
+<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-space-lg flex-1 min-w-0 transition-all duration-300" id="mediaGridContainer">
+<!-- Card 1 (Selected State Default) -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Serene warm morning sunlight casting shadows through architectural arches. Perfect for Scandinavian interior design promotions." data-date="May 14, 2024" data-id="1" data-ratio="4:5 (Portrait)" data-res="1080 x 1350 px" data-size="3.8 MB" data-tags="#Interior,#Minimalist,#Studio,#WarmLight" data-title="minimal_interior_08.webp" data-type="image" data-usage="Used in 3 posts">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Warm sunlight spilling through arched concrete doorways of a minimalist Scandinavian studio with oak furniture, neutral tones, muted shadows, high-end architectural photography" src="https://lh3.googleusercontent.com/aida-public/AB6AXuD--WJw6w5a8EWojbR0HXNT_PTyiDOBSh98cEny-ELMPvVKaBgyhGv9_dNNdhghREVPU28OzG2kKTDw3VTryMBxhZuBnwE0iWnu7bZx7ZRbe_ULy_eFD9GYc-ueoEFId5b866S8ZUL4lUPwZtHYihVcy8y_ByM3LmCSoSIAlzcO11ucgK8V4bEElYlO9eHWRH3MIG4yzT2RG28ZlJPg25WzEDCqQxQGz2yLLekP"/>
+<!-- Badges -->
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-lowest/90 backdrop-blur-md text-on-surface font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px] text-primary">image</span> Photo
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm shadow-sm">
+              Used in 3 posts
+            </span>
+</div>
+<!-- Hover Overlay Actions -->
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm transition-all" onclick="event.stopPropagation(); inspectCard('1');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm transition-all" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm transition-all" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">minimal_interior_08.webp</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>3.8 MB</span>
+<span>May 14</span>
+</div>
+</div>
+</div>
+<!-- Card 2 (Video Reel) -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Fast paced editorial cut featuring model in flowy linen outfits during golden hour on coastal cliffs with atmospheric ambient sound." data-date="May 13, 2024" data-id="2" data-ratio="9:16 (Vertical Reel)" data-res="1080 x 1920 px" data-size="42.1 MB" data-tags="#Summer,#FashionReel,#Cinematic,#GoldenHour" data-title="summer_solstice_reel.mp4" data-type="video" data-usage="Used in 1 post">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Cinematic still from vertical fashion reel: model in flowy ivory linen outfit against golden sunset ocean cliffs with deep terracotta light and motion blur" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1boeTUa9ewzyk8cvXvmAVGA61MsRe7J1eVIBrXXRuQ_cRkMAoNc5fU23ec5oCluQnMrPhRZst8w1xqOfctKZep8iZJAdkNaOkDzR1x8Yvnc_AZ3HUJ8Dn-e8xALrctVIuRHzXFSCmSgVGOB3RKp-RVTSafX1XVdR6cqTyIgdsuOQDAFirM3eIESYqqMwx4PPqceBVXae8SpPX2LlMh8MytoDwxtOk6RLxAbxy"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">videocam</span> Reel
+            </span>
+<span class="px-1.5 py-0.5 rounded-md bg-surface-container-lowest/90 font-label-sm text-label-sm text-on-surface shadow-sm">
+              0:45
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm shadow-sm">
+              Used in 1 post
+            </span>
+</div>
+<!-- Hover Overlay -->
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('2');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">summer_solstice_reel.mp4</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>42.1 MB</span>
+<span>May 13</span>
+</div>
+</div>
+</div>
+<!-- Card 3 -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Sculptural handcrafted ceramic stoneware vessels displayed on matte travertine plinth against dusty sage background." data-date="May 12, 2024" data-id="3" data-ratio="1:1 (Square)" data-res="1080 x 1080 px" data-size="2.4 MB" data-tags="#Artisan,#Ceramics,#Handmade,#StillLife" data-title="ceramic_vases_series_03.jpg" data-type="image" data-usage="Unused draft">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Editorial still life of sculptural beige clay vases and ceramic vessels set on textured stone blocks with soft directional window shadows" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDwTQYaxW_r6NQaNgvDUY1QegA-dT-zfg9gfWXc9PIEpnXto8ErDUN_ACj6bdUrFgrrKZfwWqPySn2drM9CtzKT_aflvBt347zrAv0QtoHsFxLzksmc6swWurVUGMgE84GNMp1omOB2IYYdlixlBykb65L3z4s3HOF_jsad1TyzhZmeR1IM4RzSnOtaheM3u5iFmAw-i2TsQRDxn5N0x09O49qJrBuRSR6CYAJD"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-lowest/90 backdrop-blur-md text-on-surface font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px] text-primary">image</span> Photo
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-outline font-label-sm text-label-sm shadow-sm">
+              Unused draft
+            </span>
+</div>
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('3');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">ceramic_vases_series_03.jpg</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>2.4 MB</span>
+<span>May 12</span>
+</div>
+</div>
+</div>
+<!-- Card 4 -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Minimal Swiss style typographic post featuring bold black typography over textured off-white paper canvas with subtle accent orange details." data-date="May 11, 2024" data-id="4" data-ratio="4:5 (Portrait)" data-res="1080 x 1350 px" data-size="1.1 MB" data-tags="#Quote,#GraphicDesign,#Swiss,#Typography" data-title="typography_quote_bold.png" data-type="image" data-usage="Used in 5 posts">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="High contrast Swiss graphic design poster layout with bold oversized editorial typography, structured grid lines, warm ivory background and bright vermilion color accents" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDz4Rq5zF3C9_AtaIxnJzph_9CEOUYk0nSwP3bqjv37ECQU3s96Mxd8Apkdzjjm3-mq1Njy8jDNo0ar2jF5wsGFhU4yZ-TOMar8AHcM6Jar27P4i-qJSFKI1lFR0qipj5K9wypOkjN4-rqbAXe0wrooU_36tBo-wwLdvbFbjn59oNYkCv4JRpD7gnget_qNEINhIZGy27J2zmxVQ14A2ggg-Ag0xiG2glOH8Git"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-lowest/90 backdrop-blur-md text-on-surface font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px] text-primary">image</span> Graphic
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm shadow-sm">
+              Used in 5 posts
+            </span>
+</div>
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('4');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">typography_quote_bold.png</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>1.1 MB</span>
+<span>May 11</span>
+</div>
+</div>
+</div>
+<!-- Card 5 (Video / Reel) -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Raw studio footage showing high-key softbox illumination placement, mirror reflectors, and color grading setup for commercial product shoot." data-date="May 10, 2024" data-id="5" data-ratio="9:16 (Vertical Reel)" data-res="1080 x 1920 px" data-size="64.8 MB" data-tags="#BehindTheScenes,#StudioLife,#Lighting,#Creator" data-title="studio_bts_lighting_setup.mov" data-type="video" data-usage="Unused draft">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Behind the scenes film crew set in clean photography studio with large diffused octabox light, cinema camera rig on c-stand, modern ambient aesthetic" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCqilkai6fG4FEajs3_DkwMEt5CnP5bWuYqptXqqZTjIXZlMSVcAtrZ_3zwuki4D09zkUrzZxXg14nplX1Turk3aA2pjd7edt5FvReoKCob_PzEH7A1fusdBF_jbuuDpjDCOaB-JtYm_5oUff_Rvi6lmCeW7XflMCmQ6rLjIUwFQNQNjADgRWAJifLz_gBnSBMEMM6DPRY4mY6bNXz1mb1MswbskiA-MJB_oZwz"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">videocam</span> Reel
+            </span>
+<span class="px-1.5 py-0.5 rounded-md bg-surface-container-lowest/90 font-label-sm text-label-sm text-on-surface shadow-sm">
+              0:28
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-outline font-label-sm text-label-sm shadow-sm">
+              Unused draft
+            </span>
+</div>
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('5');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">studio_bts_lighting_setup.mov</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>64.8 MB</span>
+<span>May 10</span>
+</div>
+</div>
+</div>
+<!-- Card 6 -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Sculptural brutalist concrete courtyard with dramatic geometric shadows cast across smooth polished aggregate ground under clear azure sky." data-date="May 09, 2024" data-id="6" data-ratio="4:5 (Portrait)" data-res="1080 x 1350 px" data-size="5.2 MB" data-tags="#Architecture,#Brutalist,#ShadowPlay,#Modern" data-title="concrete_arch_monolith.jpg" data-type="image" data-usage="Used in 2 posts">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Modernist architectural pavilion of raw textured concrete curves casting clean geometric shadows under a cloudless sky, high architectural photography" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBiWWz2Ugk543bTYE-v7auNv3u0smqe2wJ5h0FCexr-cBSOefn5-A9QeCIwGciDdjn14CCYkqCiAdlcI77TKZ-203ta0NA5ohB1X8rRTF59wdupJMQR73EOqsOTl4xsRFZVbhEmgIXgUbALybyC-cVJisTnK7jwT-cNle80JMfZZKgKL907JyaTnxbOw_IMyR4B3hawzy9QVOxsw8bYmD6Q33exIx4zQaW_3PJm"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-lowest/90 backdrop-blur-md text-on-surface font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px] text-primary">image</span> Photo
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm shadow-sm">
+              Used in 2 posts
+            </span>
+</div>
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('6');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">concrete_arch_monolith.jpg</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>5.2 MB</span>
+<span>May 09</span>
+</div>
+</div>
+</div>
+<!-- Card 7 -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="Macro texture photograph of woven natural oatmeal linen with soft organic creases and gentle ambient lighting." data-date="May 07, 2024" data-id="7" data-ratio="1:1 (Square)" data-res="1080 x 1080 px" data-size="1.9 MB" data-tags="#Texture,#Linen,#Organic,#NeutralPalette" data-title="linen_texture_macro.webp" data-type="image" data-usage="Used in 4 posts">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Macro detail texture of heavy natural woven linen textile in warm ecru and wheat tones with soft organic folds and fine depth of field" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB_JAcPb9qK7epiK_oWTfa4OUT-IqjN76Jz_pH9eOmvoYh2XMME49aDII2vIDCSFeTbWV7NrJyU2FLX5cHUkB__4MYefIntBydKDEAnO17b30jr6UpOVvBAMowBPht1hJM0BocyE4YhO0pJ7R-zH1vGnXMHgcQPfbq92a5M15eQ2rT2wFtSc4Fd8s4PtKrifWuqV_V06OXlgmTD8fArWbrmRH8etPd8HNrY2fPA"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-lowest/90 backdrop-blur-md text-on-surface font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px] text-primary">image</span> Photo
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm shadow-sm">
+              Used in 4 posts
+            </span>
+</div>
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('7');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">linen_texture_macro.webp</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>1.9 MB</span>
+<span>May 07</span>
+</div>
+</div>
+</div>
+<!-- Card 8 (Video / Reel) -->
+<div class="media-card group relative bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden cursor-pointer" data-caption="120fps slow motion pour-over drip coffee into a ribbed glass carafe with steam rising in morning backlight." data-date="May 05, 2024" data-id="8" data-ratio="9:16 (Vertical Reel)" data-res="1080 x 1920 px" data-size="31.2 MB" data-tags="#Coffee,#Lifestyle,#MorningRoutine,#SlowMo" data-title="coffee_pour_slowmotion.mp4" data-type="video" data-usage="Used in 1 post">
+<div class="relative w-full aspect-[4/5] bg-surface-container overflow-hidden">
+<img class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" data-alt="Slow motion food video frame of artisan hand-drip coffee pouring into fluted clear glass carafe with morning sun rays through gentle rising steam" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBMsgGDmk8kwWA3NLYcrMFBLzOk9lYohNc0FWDPUrDfRRXFHVa3aNoKfTdT0Uy5k20sL2CuZVX-JlSwMg2XpQgHgSW-nWaXVC_tFwD5kzxwBJRo4kaPjw4jqjYJ0YbWZrR6wcBfqI3Q5FaRej0jKBgqVX8AVwuxNgo2hdOQPwYgubxXNYB05OsbPzjR8EuIpyNvzWhGutbIiBGe2GzenvDuJD6Xcnob5ND1S9X7"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1 z-10">
+<span class="px-2 py-0.5 rounded-md bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">videocam</span> Reel
+            </span>
+<span class="px-1.5 py-0.5 rounded-md bg-surface-container-lowest/90 font-label-sm text-label-sm text-on-surface shadow-sm">
+              0:15
+            </span>
+</div>
+<div class="absolute top-2.5 right-2.5 z-10">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm shadow-sm">
+              Used in 1 post
+            </span>
+</div>
+<div class="absolute inset-0 bg-inverse-surface/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-space-md backdrop-blur-[2px]">
+<div class="flex justify-end gap-1.5">
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation(); inspectCard('8');" title="Preview">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</button>
+<button class="p-2 rounded-lg bg-surface-container-lowest/90 text-on-surface hover:bg-surface-container-lowest shadow-sm" onclick="event.stopPropagation();" title="Download">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg bg-error-container text-on-error-container hover:bg-error hover:text-on-error shadow-sm" onclick="event.stopPropagation();" title="Delete">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-md" onclick="event.stopPropagation();">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+</div>
+</div>
+<div class="p-space-md space-y-1">
+<p class="font-label-md text-label-md text-on-surface truncate">coffee_pour_slowmotion.mp4</p>
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>31.2 MB</span>
+<span>May 05</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Selected Asset Side Drawer / Quick Preview Panel -->
+<aside class="w-80 lg:w-96 flex-shrink-0 bg-surface-container-lowest rounded-xl shadow-md p-space-lg flex flex-col space-y-space-md sticky top-20 transition-all duration-300" id="assetInspector">
+<!-- Drawer Header -->
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs text-on-surface font-headline-md text-headline-md">
+<span class="material-symbols-outlined text-primary text-[22px]">info</span>
+<span>Asset Details</span>
+</div>
+<button class="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container transition-colors" id="closeInspectorBtn" title="Close Panel">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<!-- Preview Image Thumbnail in Inspector -->
+<div class="relative w-full aspect-[4/3] rounded-lg overflow-hidden bg-surface-container shadow-inner">
+<img class="w-full h-full object-cover" data-alt="Minimalist interior architecture showcase detail with warm natural sun shadows" id="inspectorImage" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDHSwbi0iJB-3UnhZsLw5oZ8uVjXG57LAOYe0j1u8qEZjZ1D36Xktrk61wGjsutXjuscn45WButtYe7zf6WvlttByC-yGDevdZ8HXfQPK-YwHQGGav-u6dr8tpFHqe0Gl7vY1cFel2xiLdvT_og8cxH9tEPD4gYlL7OqhCmuAYAJdP88nv6jbse7y8oama_jToVOqQ-SNN5k4jHF_-sMCiBSCZjJGfkKP9yVj5Y"/>
+<span class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-surface-container-lowest/90 backdrop-blur-md text-on-surface font-label-sm text-label-sm shadow-sm flex items-center gap-1" id="inspectorTypeBadge">
+<span class="material-symbols-outlined text-[12px] text-primary">image</span> Image
+        </span>
+</div>
+<!-- File Name & Meta Header -->
+<div class="space-y-1">
+<h3 class="font-headline-md text-headline-md text-on-surface break-all" id="inspectorTitle">minimal_interior_08.webp</h3>
+<p class="font-label-sm text-label-sm text-tertiary flex items-center gap-1" id="inspectorStatus">
+<span class="material-symbols-outlined text-[14px]">check_circle</span> Used in 3 posts
+        </p>
+</div>
+<!-- Technical Specifications Bento Group -->
+<div class="grid grid-cols-2 gap-space-xs bg-surface-container-low p-space-sm rounded-lg text-on-surface">
+<div class="space-y-0.5">
+<span class="font-caption text-caption text-outline">Resolution</span>
+<p class="font-label-md text-label-md font-semibold text-on-surface" id="inspectorRes">1080 x 1350 px</p>
+</div>
+<div class="space-y-0.5">
+<span class="font-caption text-caption text-outline">Aspect Ratio</span>
+<p class="font-label-md text-label-md font-semibold text-on-surface" id="inspectorRatio">4:5 (Portrait)</p>
+</div>
+<div class="space-y-0.5">
+<span class="font-caption text-caption text-outline">File Size</span>
+<p class="font-label-md text-label-md font-semibold text-on-surface" id="inspectorSize">3.8 MB</p>
+</div>
+<div class="space-y-0.5">
+<span class="font-caption text-caption text-outline">Added On</span>
+<p class="font-label-md text-label-md font-semibold text-on-surface" id="inspectorDate">May 14, 2024</p>
+</div>
+</div>
+<!-- Auto-Extracted AI Tags -->
+<div class="space-y-space-xs">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-primary">auto_awesome</span> Auto-Extracted AI Tags
+          </span>
+<button class="text-primary font-caption text-caption hover:underline">+ Add Tag</button>
+</div>
+<div class="flex flex-wrap gap-1.5" id="inspectorTagsContainer">
+<span class="px-2.5 py-1 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm">#Interior</span>
+<span class="px-2.5 py-1 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm">#Minimalist</span>
+<span class="px-2.5 py-1 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm">#Studio</span>
+<span class="px-2.5 py-1 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm">#WarmLight</span>
+</div>
+</div>
+<!-- AI Semantic Description / Alt Context -->
+<div class="space-y-1 bg-surface-container-low p-space-sm rounded-lg">
+<span class="font-label-sm text-label-sm text-outline uppercase tracking-wider">AI Content Description</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant italic" id="inspectorCaption">
+          "Serene warm morning sunlight casting shadows through architectural arches. Perfect for Scandinavian interior design promotions."
+        </p>
+</div>
+<!-- Drawer Action Controls -->
+<div class="pt-space-xs space-y-space-xs">
+<button class="w-full py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary transition-all shadow-sm">
+<span class="material-symbols-outlined text-[18px]">post_add</span>
+<span>Create Post with Media</span>
+</button>
+<div class="grid grid-cols-2 gap-space-xs">
+<button class="py-2 px-space-sm rounded-lg bg-surface-container text-on-surface font-label-md text-label-md hover:bg-surface-container-high transition-colors flex items-center justify-center gap-1 shadow-sm">
+<span class="material-symbols-outlined text-[16px]">download</span> Download
+          </button>
+<button class="py-2 px-space-sm rounded-lg bg-surface-container text-error font-label-md text-label-md hover:bg-error-container hover:text-on-error-container transition-colors flex items-center justify-center gap-1 shadow-sm">
+<span class="material-symbols-outlined text-[16px]">delete</span> Delete
+          </button>
+</div>
+</div>
+</aside>
+</div>
+</div>
+<script>
+  // DOM Elements
+  const dropzoneContainer = document.getElementById('dropzoneContainer');
+  const mediaFileInput = document.getElementById('mediaFileInput');
+  const triggerUploadBtn = document.getElementById('triggerUploadBtn');
+  const inspector = document.getElementById('assetInspector');
+  const closeInspectorBtn = document.getElementById('closeInspectorBtn');
+  const mediaCards = document.querySelectorAll('.media-card');
+  const filterBtns = document.querySelectorAll('.filter-btn');
+  const searchInput = document.getElementById('assetSearchInput');
+
+  // Trigger file selection via banner or button
+  if (triggerUploadBtn && mediaFileInput) {
+    triggerUploadBtn.addEventListener('click', () => mediaFileInput.click());
+  }
+  if (dropzoneContainer && mediaFileInput) {
+    dropzoneContainer.addEventListener('click', () => mediaFileInput.click());
+    
+    // Drag & drop visual state
+    ['dragenter', 'dragover'].forEach(eventName => {
+      dropzoneContainer.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzoneContainer.classList.add('bg-primary/5', 'shadow-md');
+      }, false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+      dropzoneContainer.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzoneContainer.classList.remove('bg-primary/5', 'shadow-md');
+      }, false);
+    });
+
+    dropzoneContainer.addEventListener('drop', (e) => {
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        alert('Ingesting ' + e.dataTransfer.files.length + ' file(s) into Content Library...');
+      }
+    });
+  }
+
+  // Card Selection & Metadata Inspector Population
+  function inspectCard(cardId) {
+    const card = document.querySelector(`.media-card[data-id="${cardId}"]`);
+    if (!card) return;
+
+    // Remove active ring/state on all cards
+    mediaCards.forEach(c => {
+      c.classList.remove('ring-2', 'ring-primary-container', 'shadow-md');
+    });
+
+    // Highlight selected card
+    card.classList.add('ring-2', 'ring-primary-container', 'shadow-md');
+
+    // Populate Inspector Fields
+    document.getElementById('inspectorTitle').textContent = card.dataset.title;
+    document.getElementById('inspectorStatus').innerHTML = `
+      <span class="material-symbols-outlined text-[14px]">check_circle</span> ${card.dataset.usage}
+    `;
+    document.getElementById('inspectorRes').textContent = card.dataset.res;
+    document.getElementById('inspectorRatio').textContent = card.dataset.ratio;
+    document.getElementById('inspectorSize').textContent = card.dataset.size;
+    document.getElementById('inspectorDate').textContent = card.dataset.date;
+    document.getElementById('inspectorCaption').textContent = `"${card.dataset.caption}"`;
+    
+    // Badge
+    const typeBadge = document.getElementById('inspectorTypeBadge');
+    if (card.dataset.type === 'video') {
+      typeBadge.innerHTML = `<span class="material-symbols-outlined text-[12px] text-primary">videocam</span> Video / Reel`;
+    } else {
+      typeBadge.innerHTML = `<span class="material-symbols-outlined text-[12px] text-primary">image</span> Image`;
+    }
+
+    // Populate Tags
+    const tagsContainer = document.getElementById('inspectorTagsContainer');
+    tagsContainer.innerHTML = '';
+    const tags = card.dataset.tags.split(',');
+    tags.forEach(tag => {
+      const tagSpan = document.createElement('span');
+      tagSpan.className = 'px-2.5 py-1 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm';
+      tagSpan.textContent = tag.trim();
+      tagsContainer.appendChild(tagSpan);
+    });
+
+    // Update thumbnail image placeholder
+    const cardImg = card.querySelector('img');
+    const inspectorImg = document.getElementById('inspectorImage');
+    if (cardImg && inspectorImg) {
+      inspectorImg.setAttribute('data-alt', cardImg.getAttribute('data-alt') || 'Asset Preview');
+    }
+
+    // Ensure Inspector is visible
+    inspector.classList.remove('hidden');
+  }
+
+  // Click on any card opens inspector
+  mediaCards.forEach(card => {
+    card.addEventListener('click', () => {
+      inspectCard(card.dataset.id);
+    });
+  });
+
+  // Close Inspector button
+  if (closeInspectorBtn) {
+    closeInspectorBtn.addEventListener('click', () => {
+      inspector.classList.add('hidden');
+    });
+  }
+
+  // Filter Tabs
+  filterBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      filterBtns.forEach(b => {
+        b.classList.remove('active', 'bg-primary-container', 'text-on-primary');
+        b.classList.add('bg-surface-container-low', 'text-on-surface-variant');
+      });
+      btn.classList.add('active', 'bg-primary-container', 'text-on-primary');
+      btn.classList.remove('bg-surface-container-low', 'text-on-surface-variant');
+
+      const filter = btn.dataset.filter;
+      mediaCards.forEach(card => {
+        if (filter === 'all') {
+          card.classList.remove('hidden');
+        } else if (filter === 'images') {
+          card.classList.toggle('hidden', card.dataset.type !== 'image');
+        } else if (filter === 'videos') {
+          card.classList.toggle('hidden', card.dataset.type !== 'video');
+        } else if (filter === 'drafts') {
+          card.classList.toggle('hidden', !card.dataset.usage.toLowerCase().includes('unused'));
+        } else if (filter === 'published') {
+          card.classList.toggle('hidden', !card.dataset.usage.toLowerCase().includes('used in'));
+        }
+      });
+    });
+  });
+
+  // Search by Tag, Caption, or File Name
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      const query = e.target.value.toLowerCase().trim();
+      mediaCards.forEach(card => {
+        const title = (card.dataset.title || '').toLowerCase();
+        const tags = (card.dataset.tags || '').toLowerCase();
+        const caption = (card.dataset.caption || '').toLowerCase();
+        const match = title.includes(query) || tags.includes(query) || caption.includes(query);
+        card.classList.toggle('hidden', !match);
+      });
+    });
+  }
+
+  // Set initial selected state
+  inspectCard('1');
+</script></main></div></body></html>

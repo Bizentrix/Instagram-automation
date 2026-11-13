@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"surface-container-low":"#f5f2ff","on-background":"#191a2d","secondary-fixed-dim":"#c7bfff","secondary-fixed":"#e5deff","on-surface-variant":"#464554","primary-container":"#635beb","surface-tint":"#5147d8","error":"#ba1a1a","on-surface":"#191a2d","on-error-container":"#93000a","on-secondary-container":"#2a0992","outline":"#777586","on-primary":"#ffffff","surface-dim":"#d9d8f3","surface":"#fbf8ff","on-tertiary-fixed-variant":"#005233","primary-fixed":"#e3dfff","primary-fixed-dim":"#c3c0ff","primary":"#4a3fd1","secondary-container":"#9485ff","on-secondary":"#ffffff","outline-variant":"#c7c4d7","surface-container":"#eeecff","surface-variant":"#e1e0fb","on-tertiary-container":"#d2ffe2","on-tertiary":"#ffffff","inverse-primary":"#c3c0ff","tertiary":"#006440","background":"#fbf8ff","surface-bright":"#fbf8ff","tertiary-fixed":"#86f9bc","inverse-on-surface":"#f1efff","tertiary-container":"#008052","on-secondary-fixed-variant":"#4330aa","secondary":"#5c4bc3","surface-container-lowest":"#ffffff","on-tertiary-fixed":"#002112","on-secondary-fixed":"#180065","inverse-surface":"#2e2f43","on-error":"#ffffff","on-primary-fixed-variant":"#3829c0","error-container":"#ffdad6","surface-container-highest":"#e1e0fb","surface-container-high":"#e7e6ff","on-primary-fixed":"#100069","on-primary-container":"#f7f3ff","tertiary-fixed-dim":"#69dca1"},borderRadius:{DEFAULT:"0.25rem",lg:"0.5rem",xl:"0.75rem",full:"9999px"},spacing:{"space-md":"0.75rem","margin-desktop":"2.5rem","space-2xs":"0.25rem",margin:"1rem","space-sm":"0.5rem","margin-tablet":"1.5rem","gutter-desktop":"1.5rem","space-xl":"1.5rem","space-xs":"0.375rem","space-lg":"1.25rem","space-base":"1rem","space-3xl":"3rem",gutter:"1.25rem","space-2xl":"2rem"},fontFamily:{"headline-md":["Inter"],caption:["Inter"],"body-md":["Inter"],"body-lg":["Inter"],"label-sm":["Inter"],"body-sm":["Inter"],"display-hero-mobile":["Inter"],"display-hero":["Inter"],"label-md":["Inter"],"headline-lg":["Inter"],"headline-xl":["Inter"]},fontSize:{"headline-md":["18px",{lineHeight:"24px",letterSpacing:"-0.01em",fontWeight:"600"}],caption:["12px",{lineHeight:"16px",letterSpacing:"0em",fontWeight:"400"}],"body-md":["14px",{lineHeight:"20px",letterSpacing:"0em",fontWeight:"400"}],"body-lg":["16px",{lineHeight:"24px",letterSpacing:"-0.005em",fontWeight:"400"}],"label-sm":["11px",{lineHeight:"14px",letterSpacing:"0.03em",fontWeight:"600"}],"body-sm":["13px",{lineHeight:"18px",letterSpacing:"0em",fontWeight:"400"}],"display-hero-mobile":["30px",{lineHeight:"36px",letterSpacing:"-0.025em",fontWeight:"600"}],"display-hero":["40px",{lineHeight:"48px",letterSpacing:"-0.03em",fontWeight:"600"}],"label-md":["13px",{lineHeight:"18px",letterSpacing:"0.005em",fontWeight:"500"}],"headline-lg":["22px",{lineHeight:"28px",letterSpacing:"-0.015em",fontWeight:"600"}],"headline-xl":["28px",{lineHeight:"34px",letterSpacing:"-0.02em",fontWeight:"600"}]}}}};</script></head><body class="bg-background font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-screen w-[260px] bg-surface-container-lowest z-50 flex flex-col border-r border-outline-variant/30 shadow-[0_1px_8px_rgba(0,0,0,0.03)]"><div class="h-16 px-space-lg flex items-center justify-between border-b border-outline-variant/20 flex-shrink-0"><div class="flex items-center gap-space-sm"><img alt="SocialSync Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1WqSxpZHy9Oskxy1BwZYCZBLcIXfbJny-T1HVIpxjzDiauzOIMp2loJiN50nmq3Dx_AnPpiMdfeY31tngERcfbXctkfOleyc0iNwIeFRRpw7qY9R28HD9JHgpFXCkd0KoFv560KBD8scx6rc1vY1S6hpxv7IpkrKw3Un7F0cEZbjqYlbFO9HXSvVA8NXNhWrhi11qoRmQ4KcNDTI5b43JprwlKQugDpWb37hSsw8g"/><span class="font-headline-md text-headline-md tracking-tight text-on-surface">SocialSync</span><span class="px-space-xs py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm uppercase">AI</span></div><button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded-lg hover:bg-surface-container-high"><span class="material-symbols-outlined text-[20px]">dock_to_right</span></button></div><div class="flex-1 overflow-y-auto px-space-sm py-space-md space-y-space-md"><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Main</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-02-dashboard" href="#"><span class="material-symbols-outlined text-[18px]">grid_view</span><span>Dashboard</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Accounts</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-03-social-accounts" href="#"><span class="material-symbols-outlined text-[18px]">hub</span><span>Social Accounts</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Content</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-04-content-library" href="#"><span class="material-symbols-outlined text-[18px]">photo_library</span><span>Content Library</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-05-create-post" href="#"><span class="material-symbols-outlined text-[18px]">post_add</span><span>Create Post</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-07-content-calendar" href="#"><span class="material-symbols-outlined text-[18px]">calendar_month</span><span>Content Calendar</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-08-schedule-post" href="#"><span class="material-symbols-outlined text-[18px]">schedule_send</span><span>Schedule Post</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">AI Tools</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-06-ai-caption-generator" href="#"><span class="material-symbols-outlined text-[18px]">auto_awesome</span><span>AI Caption Generator</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-12-ai-insights" href="#"><span class="material-symbols-outlined text-[18px]">psychology</span><span>AI Insights</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Performance</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-09-best-time-to-post" href="#"><span class="material-symbols-outlined text-[18px]">speed</span><span>Best Time to Post</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-10-post-analytics" href="#"><span class="material-symbols-outlined text-[18px]">insights</span><span>Post Analytics</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="page-11-account-analytics" href="#"><span class="material-symbols-outlined text-[18px]">query_stats</span><span>Account Analytics</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Preferences</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="settings-profile" href="#"><span class="material-symbols-outlined text-[18px]">settings</span><span>Settings &amp; Profile</span></a></nav></div><div class="p-space-sm border-t border-outline-variant/20 bg-surface-container-low/50 flex-shrink-0 space-y-space-xs"><div class="flex items-center justify-between px-space-sm py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/20 text-on-surface"><div class="flex items-center gap-space-xs"><span class="material-symbols-outlined text-[18px] text-primary">domain</span><span class="font-label-md text-label-md">Lumina Agency</span></div><span class="material-symbols-outlined text-[16px] text-outline">unfold_more</span></div><div class="flex items-center justify-between p-space-xs rounded-lg bg-surface-container-lowest border border-outline-variant/20"><div class="flex items-center gap-space-xs min-w-0"><img alt="Profile" class="w-8 h-8 rounded-full object-cover flex-shrink-0" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM"/><div class="min-w-0"><p class="font-label-md text-label-md text-on-surface truncate">Sarah Jenkins</p><p class="font-caption text-caption text-on-surface-variant truncate">Marketing Lead</p></div></div><button class="p-1 text-on-surface-variant hover:text-on-surface rounded"><span class="material-symbols-outlined text-[18px]">help</span></button></div></div></aside><div class="pl-[260px]"><header class="fixed top-0 left-[260px] right-0 h-16 bg-surface-container-lowest/90 backdrop-blur-xl border-b border-outline-variant/30 shadow-[0_1px_8px_rgba(0,0,0,0.03)] z-40 flex items-center justify-between px-space-xl"><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant"><span class="px-2 py-0.5 rounded bg-surface-container text-on-secondary-container font-label-sm">PAGE XX / 18</span><span class="text-outline-variant">/</span><span class="font-label-md text-label-md text-on-surface">Dashboard</span></div></div><div class="flex-1 max-w-md mx-space-xl"><div class="relative flex items-center"><span class="material-symbols-outlined absolute left-3 text-outline text-[18px]">search</span><input class="w-full pl-9 pr-12 py-1.5 rounded-lg bg-surface-container-low text-on-surface placeholder:text-outline font-body-sm text-body-sm border border-outline-variant/30 focus:outline-none focus:border-primary-container" placeholder="Search posts, captions, analytics..." type="text"/><kbd class="absolute right-3 px-1.5 py-0.5 rounded bg-surface-container-highest text-on-surface-variant font-caption text-[10px]">⌘K</kbd></div></div><div class="flex items-center gap-space-md flex-shrink-0"><div class="flex items-center gap-space-xs px-2.5 py-1 rounded-lg bg-surface-container-low border border-outline-variant/30"><div class="flex -space-x-1.5"><span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-pink-100 text-pink-700 font-label-sm text-[10px] ring-1 ring-white">IG</span><span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-label-sm text-[10px] ring-1 ring-white">FB</span></div><span class="font-label-md text-label-md text-on-surface">@lumina_studio</span><span class="material-symbols-outlined text-[16px] text-outline">expand_more</span></div><div class="relative"><button class="w-9 h-9 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary-container"></span></button></div><a class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md hover:bg-primary transition-colors shadow-sm" data-path="page-05-create-post" href="#"><span class="material-symbols-outlined text-[18px]">add</span><span>Create</span></a><img alt="Profile" class="w-8 h-8 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM"/></div></header><main class="relative pt-16 bg-background min-h-screen px-space-xl py-space-lg"><div class="flex flex-col w-full pb-space-3xl gap-space-xl">
+<!-- Sub-header & Controls Hub -->
+<div class="flex flex-col gap-space-lg">
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-space-md">
+<div class="space-y-1">
+<div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm tracking-wider uppercase">
+          PAGE 11 / 18 – Account Analytics
+        </div>
+<h1 class="font-headline-xl text-headline-xl text-on-surface tracking-tight">Unified Audience &amp; Channel Health</h1>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-2xl">
+          Unified high-level growth trajectories, audience demographics, and multi-channel health across connected ecosystem accounts.
+        </p>
+</div>
+<!-- Action Panel & Date Selector -->
+<div class="flex flex-wrap items-center gap-space-sm">
+<div class="flex items-center gap-space-xs px-3.5 py-2 rounded-xl bg-surface-container-lowest shadow-sm text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-primary">calendar_month</span>
+<span class="font-label-md text-label-md">May 1, 2025 – May 31, 2025</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container font-caption text-caption text-on-surface-variant">Last 30 Days</span>
+<span class="material-symbols-outlined text-[16px] text-outline cursor-pointer hover:text-on-surface">expand_more</span>
+</div>
+<button class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container text-on-primary font-label-md text-label-md hover:bg-primary transition-all duration-150 shadow-sm active:scale-[0.98]">
+<span class="material-symbols-outlined text-[18px]">file_download</span>
+<span>Export Full Report</span>
+</button>
+</div>
+</div>
+<!-- Account Switcher Segmented Bar -->
+<div class="flex items-center justify-between p-1.5 rounded-xl bg-surface-container-high/60 max-w-fit shadow-inner">
+<div class="flex items-center gap-1" id="account-tabs">
+<button class="tab-btn px-4 py-1.5 rounded-lg bg-surface-container-lowest text-on-surface font-label-md text-label-md shadow-sm transition-all" data-target="all">
+<span class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-primary-container"></span>
+            All Accounts Combined
+          </span>
+</button>
+<button class="tab-btn px-4 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" data-target="ig">
+<span class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-pink-500"></span>
+            Instagram (@lumina_studio)
+          </span>
+</button>
+<button class="tab-btn px-4 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" data-target="fb">
+<span class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-blue-600"></span>
+            Facebook (Lumina Studio)
+          </span>
+</button>
+</div>
+</div>
+</div>
+<!-- Top KPI Section (4 Overview Cards) -->
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
+<!-- Card 1 -->
+<div class="p-space-lg rounded-xl bg-surface-container-lowest shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group relative overflow-hidden">
+<div class="absolute -right-4 -top-4 w-24 h-24 bg-primary-fixed/30 rounded-full blur-2xl group-hover:bg-primary-fixed/50 transition-colors pointer-events-none"></div>
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-on-surface-variant">Combined Audience</span>
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[20px]">groups</span>
+</div>
+</div>
+<div class="mt-4">
+<div class="flex items-baseline gap-2">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight">108,350</span>
+<span class="inline-flex items-center px-1.5 py-0.5 rounded text-tertiary font-label-sm text-label-sm bg-tertiary-fixed/40">
+<span class="material-symbols-outlined text-[13px] mr-0.5">trending_up</span>+4.6%
+          </span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant mt-1.5 flex items-center gap-1.5">
+<span class="text-tertiary font-medium">+4,820</span> net audience added this period
+        </p>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="p-space-lg rounded-xl bg-surface-container-lowest shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group relative overflow-hidden">
+<div class="absolute -right-4 -top-4 w-24 h-24 bg-secondary-fixed/40 rounded-full blur-2xl group-hover:bg-secondary-fixed/60 transition-colors pointer-events-none"></div>
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-on-surface-variant">Cross-Platform Reach</span>
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-secondary">
+<span class="material-symbols-outlined text-[20px]">radar</span>
+</div>
+</div>
+<div class="mt-4">
+<div class="flex items-baseline gap-2">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight">318,400</span>
+<span class="inline-flex items-center px-1.5 py-0.5 rounded text-tertiary font-label-sm text-label-sm bg-tertiary-fixed/40">
+<span class="material-symbols-outlined text-[13px] mr-0.5">trending_up</span>+28.2%
+          </span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant mt-1.5">
+          Surpassed monthly target benchmark (+69.8k)
+        </p>
+</div>
+</div>
+<!-- Card 3 -->
+<div class="p-space-lg rounded-xl bg-surface-container-lowest shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group relative overflow-hidden">
+<div class="absolute -right-4 -top-4 w-24 h-24 bg-primary-fixed/20 rounded-full blur-2xl group-hover:bg-primary-fixed/40 transition-colors pointer-events-none"></div>
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-on-surface-variant">Total Engagement Actions</span>
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary-container">
+<span class="material-symbols-outlined text-[20px]">thumb_up</span>
+</div>
+</div>
+<div class="mt-4">
+<div class="flex items-baseline gap-2">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight">34,920</span>
+<span class="inline-flex items-center px-1.5 py-0.5 rounded text-tertiary font-label-sm text-label-sm bg-tertiary-fixed/40">
+<span class="material-symbols-outlined text-[13px] mr-0.5">trending_up</span>+11.8%
+          </span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant mt-1.5">
+          Likes, comments, shares, and saved posts
+        </p>
+</div>
+</div>
+<!-- Card 4 -->
+<div class="p-space-lg rounded-xl bg-surface-container-lowest shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group relative overflow-hidden">
+<div class="absolute -right-4 -top-4 w-24 h-24 bg-tertiary-fixed/30 rounded-full blur-2xl group-hover:bg-tertiary-fixed/50 transition-colors pointer-events-none"></div>
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-on-surface-variant">Profile Activity &amp; Clicks</span>
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-tertiary">
+<span class="material-symbols-outlined text-[20px]">ads_click</span>
+</div>
+</div>
+<div class="mt-4">
+<div class="flex items-baseline gap-2">
+<span class="font-headline-xl text-headline-xl text-on-surface tracking-tight">6,410</span>
+<span class="inline-flex items-center px-1.5 py-0.5 rounded text-tertiary font-label-sm text-label-sm bg-tertiary-fixed/40">
+<span class="material-symbols-outlined text-[13px] mr-0.5">trending_up</span>+15.4%
+          </span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant mt-1.5">
+          Outbound bio link &amp; CTA click conversion
+        </p>
+</div>
+</div>
+</div>
+<!-- Two-Column Analytics Breakdown -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+<!-- Left Main (60%): Audience Growth & Velocity Chart -->
+<div class="lg:col-span-7 flex flex-col p-space-xl rounded-xl bg-surface-container-lowest shadow-sm">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between pb-space-md gap-2">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface tracking-tight">Audience Growth &amp; Velocity</h2>
+<p class="font-caption text-caption text-on-surface-variant">Dual-network tracking: Instagram Followers vs Facebook Likes</p>
+</div>
+<div class="flex items-center gap-space-md text-label-sm font-label-sm">
+<div class="flex items-center gap-1.5">
+<span class="w-3 h-3 rounded-full bg-primary-container inline-block"></span>
+<span class="text-on-surface">Instagram (@lumina_studio)</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-3 h-3 rounded-full bg-secondary-container inline-block"></span>
+<span class="text-on-surface-variant">Facebook Page</span>
+</div>
+</div>
+</div>
+<!-- Peak Callout Pill -->
+<div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container-low text-on-surface-variant font-caption text-caption mb-3 self-start">
+<span class="material-symbols-outlined text-[16px] text-primary-container">bolt</span>
+<span>Peak Growth Spike on <strong>May 18</strong>: <strong>+620 net followers</strong> following Viral Reel campaign #04</span>
+</div>
+<!-- SVG Dual Line Graph -->
+<div class="relative w-full h-64 mt-2">
+<svg class="w-full h-full overflow-visible" preserveaspectratio="none" viewbox="0 0 600 220">
+<defs>
+<lineargradient id="igGradient" x1="0" x2="0" y1="0" y2="1">
+<stop offset="0%" stop-color="#635beb" stop-opacity="0.25"></stop>
+<stop offset="100%" stop-color="#635beb" stop-opacity="0.0"></stop>
+</lineargradient>
+<lineargradient id="fbGradient" x1="0" x2="0" y1="0" y2="1">
+<stop offset="0%" stop-color="#9485ff" stop-opacity="0.2"></stop>
+<stop offset="100%" stop-color="#9485ff" stop-opacity="0.0"></stop>
+</lineargradient>
+</defs>
+<!-- Horizontal Grid Lines -->
+<line stroke="#eeecff" stroke-width="1" x1="0" x2="600" y1="20" y2="20"></line>
+<line stroke="#eeecff" stroke-width="1" x1="0" x2="600" y1="70" y2="70"></line>
+<line stroke="#eeecff" stroke-width="1" x1="0" x2="600" y1="120" y2="120"></line>
+<line stroke="#eeecff" stroke-width="1" x1="0" x2="600" y1="170" y2="170"></line>
+<!-- Instagram Area Fill -->
+<polygon fill="url(#igGradient)" points="0,170 30,165 70,158 110,152 150,140 190,142 230,135 270,128 310,120 350,60 390,75 430,70 470,55 510,48 550,38 600,28 600,190 0,190"></polygon>
+<!-- Facebook Area Fill -->
+<polygon fill="url(#fbGradient)" points="0,185 40,183 90,180 140,175 190,172 240,170 290,166 340,162 390,158 440,155 490,150 540,145 600,140 600,190 0,190"></polygon>
+<!-- Facebook Line -->
+<path d="M0,185 L40,183 L90,180 L140,175 L190,172 L240,170 L290,166 L340,162 L390,158 L440,155 L490,150 L540,145 L600,140" fill="none" stroke="#9485ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></path>
+<!-- Instagram Line -->
+<path d="M0,170 L30,165 L70,158 L110,152 L150,140 L190,142 L230,135 L270,128 L310,120 L350,60 L390,75 L430,70 L470,55 L510,48 L550,38 L600,28" fill="none" stroke="#635beb" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"></path>
+<!-- Peak Spike Marker (May 18 = x=350, y=60) -->
+<circle cx="350" cy="60" fill="#635beb" r="5" stroke="#ffffff" stroke-width="2"></circle>
+<circle class="animate-pulse" cx="350" cy="60" fill="#635beb" fill-opacity="0.2" r="10"></circle>
+<!-- Label markers -->
+<text fill="#191a2d" font-family="Inter" font-size="11" font-weight="600" x="355" y="48">May 18 (+620)</text>
+</svg>
+<!-- X-Axis Labels -->
+<div class="flex justify-between items-center text-outline font-caption text-caption mt-2">
+<span>May 1</span>
+<span>May 7</span>
+<span>May 14</span>
+<span class="text-primary font-semibold">May 18</span>
+<span>May 21</span>
+<span>May 28</span>
+<span>May 31</span>
+</div>
+</div>
+<!-- Gain vs Unfollow Velocity Bar Segment -->
+<div class="mt-8 pt-space-lg border-t-0 bg-surface-container-low/40 p-space-md rounded-xl">
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px] text-on-surface">bar_chart</span>
+<span class="font-label-md text-label-md text-on-surface">Daily Velocity Fluctuations</span>
+</div>
+<div class="flex items-center gap-3 font-caption text-caption">
+<span class="flex items-center gap-1 text-tertiary">
+<span class="w-2.5 h-2.5 rounded-sm bg-tertiary-container inline-block"></span> New Joins
+            </span>
+<span class="flex items-center gap-1 text-error">
+<span class="w-2.5 h-2.5 rounded-sm bg-error-container inline-block"></span> Unfollows
+            </span>
+</div>
+</div>
+<!-- Mini comparative bar chart -->
+<div class="grid grid-cols-12 gap-1.5 items-end h-16 pt-2">
+<!-- 12 Sample Days -->
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 55%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 12%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 62%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 15%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 48%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 10%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 70%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 18%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 65%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 8%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 82%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 20%;"></div>
+</div>
+<!-- Peak day (May 18) -->
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-primary-container rounded-t-sm" style="height: 98%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 14%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 74%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 16%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 60%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 11%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 52%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 9%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 68%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 12%;"></div>
+</div>
+<div class="flex flex-col items-center gap-0.5 h-full justify-end">
+<div class="w-full bg-tertiary-container rounded-t-sm" style="height: 79%;"></div>
+<div class="w-full bg-error-container rounded-b-sm" style="height: 10%;"></div>
+</div>
+</div>
+<div class="flex justify-between items-center text-outline font-caption text-caption mt-2">
+<span>Week 1 Average</span>
+<span class="text-primary font-medium">May 18 Peak (+620 net)</span>
+<span>Week 4 Average</span>
+</div>
+</div>
+</div>
+<!-- Right Side (40%): Audience Demographics & Geo Distribution -->
+<div class="lg:col-span-5 flex flex-col gap-space-lg">
+<!-- Demographics Card -->
+<div class="p-space-xl rounded-xl bg-surface-container-lowest shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface tracking-tight">Age &amp; Gender Demographics</h2>
+<p class="font-caption text-caption text-on-surface-variant">Calculated across verified follower profiles</p>
+</div>
+<span class="material-symbols-outlined text-outline">pie_chart</span>
+</div>
+<!-- Gender Ratio Pill Display -->
+<div class="flex items-center justify-between p-space-sm bg-surface-container-low rounded-xl">
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-primary-container"></span>
+<span class="font-label-md text-label-md text-on-surface">Female 62%</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-secondary-container"></span>
+<span class="font-label-md text-label-md text-on-surface">Male 34%</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-outline-variant"></span>
+<span class="font-label-md text-label-md text-on-surface-variant">Non-binary 4%</span>
+</div>
+</div>
+<!-- Age Distribution Horizontal Bars -->
+<div class="space-y-space-sm pt-2">
+<!-- 25-34 -->
+<div>
+<div class="flex justify-between text-label-md font-label-md mb-1">
+<span class="text-on-surface">25 – 34 years</span>
+<span class="text-primary font-semibold">48%</span>
+</div>
+<div class="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-primary-container h-2 rounded-full transition-all duration-500" style="width: 48%;"></div>
+</div>
+</div>
+<!-- 35-44 -->
+<div>
+<div class="flex justify-between text-label-md font-label-md mb-1">
+<span class="text-on-surface">35 – 44 years</span>
+<span class="text-on-surface-variant font-semibold">28%</span>
+</div>
+<div class="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-secondary-container h-2 rounded-full transition-all duration-500" style="width: 28%;"></div>
+</div>
+</div>
+<!-- 18-24 -->
+<div>
+<div class="flex justify-between text-label-md font-label-md mb-1">
+<span class="text-on-surface">18 – 24 years</span>
+<span class="text-on-surface-variant font-semibold">16%</span>
+</div>
+<div class="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-secondary h-2 rounded-full transition-all duration-500" style="width: 16%;"></div>
+</div>
+</div>
+<!-- 45-54 -->
+<div>
+<div class="flex justify-between text-label-md font-label-md mb-1">
+<span class="text-on-surface">45 – 54 years</span>
+<span class="text-on-surface-variant font-semibold">6%</span>
+</div>
+<div class="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-outline h-2 rounded-full transition-all duration-500" style="width: 6%;"></div>
+</div>
+</div>
+<!-- 55+ -->
+<div>
+<div class="flex justify-between text-label-md font-label-md mb-1">
+<span class="text-on-surface">55+ years</span>
+<span class="text-on-surface-variant font-semibold">2%</span>
+</div>
+<div class="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-outline-variant h-2 rounded-full transition-all duration-500" style="width: 2%;"></div>
+</div>
+</div>
+</div>
+</div>
+<!-- Top Cities Geo Distribution Card -->
+<div class="p-space-xl rounded-xl bg-surface-container-lowest shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface tracking-tight">Top Cities &amp; Hubs</h2>
+<p class="font-caption text-caption text-on-surface-variant">Density based on geo-tagged engagements</p>
+</div>
+<span class="material-symbols-outlined text-outline">location_on</span>
+</div>
+<div class="space-y-3 pt-1">
+<!-- New York -->
+<div class="flex items-center justify-between gap-3">
+<span class="w-28 font-label-md text-label-md text-on-surface truncate">New York, US</span>
+<div class="flex-1 bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-primary-container h-2 rounded-full" style="width: 34%;"></div>
+</div>
+<span class="w-10 text-right font-label-md text-label-md text-primary font-semibold">34%</span>
+</div>
+<!-- London -->
+<div class="flex items-center justify-between gap-3">
+<span class="w-28 font-label-md text-label-md text-on-surface truncate">London, UK</span>
+<div class="flex-1 bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-primary-container/80 h-2 rounded-full" style="width: 18%;"></div>
+</div>
+<span class="w-10 text-right font-label-md text-label-md text-on-surface font-semibold">18%</span>
+</div>
+<!-- Los Angeles -->
+<div class="flex items-center justify-between gap-3">
+<span class="w-28 font-label-md text-label-md text-on-surface truncate">Los Angeles, US</span>
+<div class="flex-1 bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-primary-container/60 h-2 rounded-full" style="width: 14%;"></div>
+</div>
+<span class="w-10 text-right font-label-md text-label-md text-on-surface font-semibold">14%</span>
+</div>
+<!-- Toronto -->
+<div class="flex items-center justify-between gap-3">
+<span class="w-28 font-label-md text-label-md text-on-surface truncate">Toronto, CA</span>
+<div class="flex-1 bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-primary-container/40 h-2 rounded-full" style="width: 8%;"></div>
+</div>
+<span class="w-10 text-right font-label-md text-label-md text-on-surface font-semibold">8%</span>
+</div>
+<!-- Berlin -->
+<div class="flex items-center justify-between gap-3">
+<span class="w-28 font-label-md text-label-md text-on-surface truncate">Berlin, DE</span>
+<div class="flex-1 bg-surface-container-high rounded-full h-2 overflow-hidden">
+<div class="bg-primary-container/30 h-2 rounded-full" style="width: 6%;"></div>
+</div>
+<span class="w-10 text-right font-label-md text-label-md text-on-surface font-semibold">6%</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom Section: Cross-Platform Account Comparison Matrix -->
+<div class="flex flex-col p-space-xl rounded-xl bg-surface-container-lowest shadow-sm gap-space-lg">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface tracking-tight">Cross-Platform Account Comparison Matrix</h2>
+<p class="font-caption text-caption text-on-surface-variant">Benchmark health, engagement parameters, and reach capacity between key profiles</p>
+</div>
+<div class="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-surface-container font-label-sm text-label-sm text-on-surface-variant">
+<span class="w-2 h-2 rounded-full bg-tertiary-container animate-pulse"></span>
+<span>Meta Graph API v19.0 Synchronized</span>
+</div>
+</div>
+<!-- Responsive Table Container -->
+<div class="overflow-x-auto">
+<table class="w-full text-left">
+<thead>
+<tr class="bg-surface-container-low/70 text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider">
+<th class="py-3.5 px-4 rounded-l-lg font-semibold">Metric Dimension</th>
+<th class="py-3.5 px-4 font-semibold">
+<div class="flex items-center gap-2">
+<span class="w-6 h-6 rounded-md bg-pink-100 text-pink-700 flex items-center justify-center font-bold text-xs">IG</span>
+<span>Instagram (@lumina_studio)</span>
+</div>
+</th>
+<th class="py-3.5 px-4 font-semibold">
+<div class="flex items-center gap-2">
+<span class="w-6 h-6 rounded-md bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs">FB</span>
+<span>Facebook (Lumina Creative Studio)</span>
+</div>
+</th>
+<th class="py-3.5 px-4 rounded-r-lg font-semibold text-right">Variance / Divergence</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container font-body-md text-body-md text-on-surface">
+<!-- Row 1: Followers -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-4 px-4 font-label-md text-label-md flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-outline">group</span>
+<span>Total Followers / Fans</span>
+</td>
+<td class="py-4 px-4 font-semibold text-primary">84,200</td>
+<td class="py-4 px-4 text-on-surface-variant font-medium">24,150</td>
+<td class="py-4 px-4 text-right">
+<span class="inline-flex items-center px-2 py-0.5 rounded text-primary font-label-sm text-label-sm bg-primary-fixed/40">
+                Instagram +248%
+              </span>
+</td>
+</tr>
+<!-- Row 2: Monthly Growth Rate -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-4 px-4 font-label-md text-label-md flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-outline">trending_up</span>
+<span>Monthly Growth Rate</span>
+</td>
+<td class="py-4 px-4">
+<span class="text-tertiary font-semibold flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">north_east</span> +4.8%
+              </span>
+</td>
+<td class="py-4 px-4">
+<span class="text-tertiary font-medium flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">north_east</span> +2.3%
+              </span>
+</td>
+<td class="py-4 px-4 text-right font-caption text-caption text-on-surface-variant">
+              +2.5% delta in favor of IG
+            </td>
+</tr>
+<!-- Row 3: Average Reach / Post -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-4 px-4 font-label-md text-label-md flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-outline">visibility</span>
+<span>Average Reach / Post</span>
+</td>
+<td class="py-4 px-4 font-semibold text-on-surface">14,200</td>
+<td class="py-4 px-4 text-on-surface-variant">6,100</td>
+<td class="py-4 px-4 text-right">
+<span class="inline-flex items-center px-2 py-0.5 rounded text-tertiary font-label-sm text-label-sm bg-tertiary-fixed/30">
+                2.3x multiplier on IG
+              </span>
+</td>
+</tr>
+<!-- Row 4: Average Engagement Rate -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-4 px-4 font-label-md text-label-md flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-outline">percent</span>
+<span>Avg Engagement Rate</span>
+</td>
+<td class="py-4 px-4 font-semibold text-primary">5.8%</td>
+<td class="py-4 px-4 text-on-surface-variant">2.9%</td>
+<td class="py-4 px-4 text-right">
+<span class="inline-flex items-center px-2 py-0.5 rounded text-primary font-label-sm text-label-sm bg-primary-fixed/40">
+                2.0x higher on IG
+              </span>
+</td>
+</tr>
+<!-- Row 5: Best Performing Format -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-4 px-4 font-label-md text-label-md flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-outline">video_library</span>
+<span>Best Performing Format</span>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[14px]">movie</span>
+                9:16 Video Reels
+              </span>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-container-high text-on-surface font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[14px]">collections</span>
+                High-Res Album Posts
+              </span>
+</td>
+<td class="py-4 px-4 text-right font-caption text-caption text-on-surface-variant">
+              Reels yield 4.2x organic virality
+            </td>
+</tr>
+<!-- Row 6: Token Sync Health -->
+<tr class="hover:bg-surface-container-low/40 transition-colors">
+<td class="py-4 px-4 font-label-md text-label-md flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-outline">sync</span>
+<span>Token Sync Health</span>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 text-tertiary font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-tertiary-container"></span>
+                100% Active (Auto-refresh)
+              </span>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 text-tertiary font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-tertiary-container"></span>
+                100% Active (Auto-refresh)
+              </span>
+</td>
+<td class="py-4 px-4 text-right">
+<span class="text-tertiary font-label-sm text-label-sm">Healthy</span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Editorial Creative Spotlight Cards -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-lg">
+<!-- Instagram Asset Highlight -->
+<div class="relative overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm flex flex-col sm:flex-row items-center">
+<div class="w-full sm:w-48 h-48 sm:h-full relative shrink-0">
+<img class="w-full h-full object-cover" data-alt="A clean, minimalist workspace scene with an aesthetic modern office desk, ceramic coffee cup, soft architectural shadows, and warm natural morning sunlight in lilac and muted indigo tones." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA7f3xsECmkyGOiPwXbooA6ueHIrhMOvYSpziCqi5GofLYsJ47qAT6dsAf9TOrzzecZnN5toRL-FvX_zDrSKxbob-d3-pK6GldhScgUaopNn6b9y_im8OZkttDAFS9kGo66mjR8asR9YoupkCFS0SqcdCa0hJb-2vPQZybqtWUFOhs2JG0tIguss3fpUerznbwRAAniDAnsTc5L4buE2LKxi-P8eJwEvlNNCHy9"/>
+<span class="absolute top-3 left-3 px-2 py-0.5 rounded-full bg-surface-container-lowest/90 backdrop-blur text-pink-600 font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">camera_alt</span> Top IG Asset
+        </span>
+</div>
+<div class="p-space-lg flex flex-col justify-between flex-1">
+<div>
+<span class="font-caption text-caption text-outline">Published May 18, 2025</span>
+<h3 class="font-headline-md text-headline-md text-on-surface mt-1">Workspace Essentials 2025</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1 line-clamp-2">
+            "Streamlining daily digital rituals for cross-functional creative agencies."
+          </p>
+</div>
+<div class="flex items-center gap-4 mt-4 text-label-sm font-label-sm text-on-surface">
+<span class="flex items-center gap-1 text-primary">
+<span class="material-symbols-outlined text-[16px]">favorite</span> 12.4k Likes
+          </span>
+<span class="flex items-center gap-1 text-tertiary">
+<span class="material-symbols-outlined text-[16px]">share</span> 1,840 Shares
+          </span>
+<span class="text-outline">9.1% Eng.</span>
+</div>
+</div>
+</div>
+<!-- Facebook Asset Highlight -->
+<div class="relative overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm flex flex-col sm:flex-row items-center">
+<div class="w-full sm:w-48 h-48 sm:h-full relative shrink-0">
+<img class="w-full h-full object-cover" data-alt="Professional design agency studio team having an inspiring brainstorming session around a wooden table with laptops, swatches, and clean violet glass boards in bright daylight." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAucAVhYMH1YLUEGaPMhgA7RZwsG9a3JD6oR1YGpqV6e1DGzsDKzeHWILAPX58XnU0VQwUHW4gF1rWC01EnwsKqJNjwAPQOFDrVdMLGb_pGmP8NnEcMAtSvx-Z0kvBrJGH_EYTRdA-akhMX6fXGvA4ZztpXzWXYIHPxY-Mv6MAirLaRuhwQlXonRMgKePuCnObp2r2nnO_RwELl0n8PSI9jleBCdhHq4EostwoO"/>
+<span class="absolute top-3 left-3 px-2 py-0.5 rounded-full bg-surface-container-lowest/90 backdrop-blur text-blue-600 font-label-sm text-label-sm shadow-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">menu_book</span> Top FB Post
+        </span>
+</div>
+<div class="p-space-lg flex flex-col justify-between flex-1">
+<div>
+<span class="font-caption text-caption text-outline">Published May 22, 2025</span>
+<h3 class="font-headline-md text-headline-md text-on-surface mt-1">Agency Retrospective Q2</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1 line-clamp-2">
+            "How distributed digital operators maintain high-velocity execution without creative burnout."
+          </p>
+</div>
+<div class="flex items-center gap-4 mt-4 text-label-sm font-label-sm text-on-surface">
+<span class="flex items-center gap-1 text-primary">
+<span class="material-symbols-outlined text-[16px]">thumb_up</span> 4.2k Reactions
+          </span>
+<span class="flex items-center gap-1 text-tertiary">
+<span class="material-symbols-outlined text-[16px]">chat</span> 394 Comments
+          </span>
+<span class="text-outline">4.6% Eng.</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<script>
+  // Tab Switcher Micro-interaction
+  const tabButtons = document.querySelectorAll('#account-tabs .tab-btn');
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      tabButtons.forEach(b => {
+        b.classList.remove('bg-surface-container-lowest', 'text-on-surface', 'shadow-sm');
+        b.classList.add('text-on-surface-variant');
+      });
+      btn.classList.add('bg-surface-container-lowest', 'text-on-surface', 'shadow-sm');
+      btn.classList.remove('text-on-surface-variant');
+    });
+  });
+</script></main></div></body></html>

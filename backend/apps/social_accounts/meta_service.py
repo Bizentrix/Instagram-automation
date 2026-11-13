@@ -1,0 +1,684 @@
+import os
+import hmac
+import hashlib
+import time
+import json
+import base64
+import requests
+from datetime import timedelta, time as dt_time
+from django.conf import settings
+from django.utils import timezone
+from .models import SocialAccount, OAuthCredential, MetaOAuthSession, ChannelScheduleSlot
+from .crypto import decrypt_token
+from apps.accounts.models import Organization
+
+GRAPH_API_VERSION = "v19.0"
+GRAPH_API_BASE = f"https://graph.facebook.com/{GRAPH_API_VERSION}"
+OAUTH_DIALOG_URL = f"https://www.facebook.com/{GRAPH_API_VERSION}/dialog/oauth"
+INSTAGRAM_LOGIN_DIALOG_URL = "https://www.instagram.com/oauth/authorize"
+
+INSTAGRAM_DIRECT_SCOPES = [
+    "instagram_business_basic",
+    "instagram_business_content_publish",
+    "instagram_business_manage_comments",
+    "instagram_business_manage_insights",
+]
+
+INSTAGRAM_SCOPES = [
+    "instagram_basic",
+    "instagram_content_publish",
+    "instagram_manage_comments",
+    "instagram_manage_insights",
+    "pages_show_list",
+    "pages_read_engagement",
+    "business_management",
+]
+
+FACEBOOK_SCOPES = [
+    "pages_show_list",
+    "pages_manage_posts",
+    "pages_read_engagement",
+    "pages_manage_engagement",
+    "read_insights",
+]
+
+DEFAULT_PERMISSIONS = [
+    "instagram_basic",
+    "instagram_content_publish",
+    "instagram_manage_comments",
+    "instagram_manage_insights",
+    "pages_show_list",
+    "pages_read_engagement",
+    "pages_manage_posts",
+    "business_management",
+    "public_profile",
+]
+
+def generate_state(platform="instagram", user_id=None, org_id=None):
+    """Generate a tamper-proof signed state token for OAuth CSRF protection."""
+    payload = {
+        "platform": platform,
+        "user_id": str(user_id) if user_id else "anonymous",
+        "org_id": int(org_id) if org_id is not None else None,
+        "timestamp": int(time.time()),
+        "nonce": os.urandom(8).hex(),
+    }
+    payload_str = json.dumps(payload, sort_keys=True)
+    payload_b64 = base64.urlsafe_b64encode(payload_str.encode()).decode()
+    secret = settings.SECRET_KEY.encode()
+    sig = hmac.new(secret, payload_b64.encode(), hashlib.sha256).hexdigest()
+    return f"{payload_b64}.{sig}"
+
+def verify_state(state):
+    """Verify state token signature and expiration (valid for 15 minutes)."""
+    try:
+        parts = state.split(".")
+        if len(parts) != 2:
+            return None
+        payload_b64, sig = parts
+        secret = settings.SECRET_KEY.encode()
+        expected_sig = hmac.new(secret, payload_b64.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        payload_json = base64.urlsafe_b64decode(payload_b64.encode()).decode()
+        data = json.loads(payload_json)
+        # Check expiration (15 minutes)
+        if time.time() - data.get("timestamp", 0) > 900:
+            return None
+        return data
+    except Exception:
+        return None
+
+def is_meta_configured():
+    """Check if Meta App ID and Secret are configured in settings."""
+    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
+    app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
+    return bool(app_id and app_secret)
+
+def get_meta_oauth_url(platform="instagram", redirect_uri=None, user_id=None, org_id=None, scopes=None, custom_state=None):
+    """Construct the official Meta OAuth authorization URL."""
+    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
+    base_redirect = redirect_uri or getattr(settings, "META_REDIRECT_URI", "") or "http://localhost:5173/social-accounts"
+    state = custom_state or generate_state(platform=platform, user_id=user_id, org_id=org_id)
+
+    if not is_meta_configured():
+        return {
+            "oauth_url": None,
+            "is_configured": False,
+            "state": state,
+            "message": "Meta App ID & Secret are not configured in backend/.env.",
+        }
+
+    target_scopes = scopes or (INSTAGRAM_SCOPES + [s for s in FACEBOOK_SCOPES if s not in INSTAGRAM_SCOPES] if platform == 'all' else (INSTAGRAM_SCOPES if platform == 'instagram' else FACEBOOK_SCOPES))
+    scope_str = ",".join(target_scopes)
+    from urllib.parse import quote
+    oauth_url = (
+        f"{OAUTH_DIALOG_URL}?"
+        f"client_id={app_id}&"
+        f"redirect_uri={quote(base_redirect, safe='')}&"
+        f"scope={quote(scope_str, safe=',')}&"
+        f"response_type=code&"
+        f"state={quote(state, safe='')}&"
+        f"auth_type=rerequest"
+    )
+
+    return {
+        "oauth_url": oauth_url,
+        "is_configured": True,
+        "state": state,
+        "app_id": app_id,
+        "redirect_uri": base_redirect,
+        "scopes": target_scopes,
+    }
+
+def exchange_code_for_token(code, redirect_uri=None):
+    """
+    Exchange authorization code for a short-lived token,
+    then exchange it for a 60-day long-lived User Access Token.
+    """
+    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
+    app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
+    base_redirect = redirect_uri or getattr(settings, "META_REDIRECT_URI", "") or "http://localhost:5173/social-accounts"
+
+    # Step 1: Exchange code for short-lived token
+    token_url = f"{GRAPH_API_BASE}/oauth/access_token"
+    params = {
+        "client_id": app_id,
+        "client_secret": app_secret,
+        "redirect_uri": base_redirect,
+        "code": code,
+    }
+    resp = requests.get(token_url, params=params, timeout=12)
+    data = resp.json()
+    if "error" in data:
+        raise ValueError(f"Meta Token Exchange Error: {data['error'].get('message', 'Unknown error')}")
+
+    short_token = data.get("access_token")
+    if not short_token:
+        raise ValueError("Meta OAuth did not return an access_token.")
+
+    # Step 2: Exchange short-lived token for 60-day long-lived token
+    exchange_url = f"{GRAPH_API_BASE}/oauth/access_token"
+    exchange_params = {
+        "grant_type": "fb_exchange_token",
+        "client_id": app_id,
+        "client_secret": app_secret,
+        "fb_exchange_token": short_token,
+    }
+    long_resp = requests.get(exchange_url, params=exchange_params, timeout=12)
+    long_data = long_resp.json()
+    if "error" in long_data:
+        return short_token, int(data.get("expires_in") or 3600)
+
+    long_token = long_data.get("access_token", short_token)
+    expires_in = int(long_data.get("expires_in") or 5184000)
+    return long_token, expires_in
+
+
+def refresh_meta_access_token(access_token, connection_source="meta_oauth"):
+    """
+    Refresh a long-lived Meta or Instagram access token before expiry.
+    Raises ValueError on any Meta Graph API rejection so callers can mark status='expired'.
+    """
+    if not access_token:
+        raise ValueError("Missing access token for refresh.")
+
+    if connection_source == "instagram_login":
+        resp = requests.get(
+            "https://graph.instagram.com/refresh_access_token",
+            params={
+                "grant_type": "ig_refresh_token",
+                "access_token": access_token,
+            },
+            timeout=12,
+        )
+        data = resp.json()
+        if "error" in data or resp.status_code >= 400:
+            err = data.get("error", {}) if isinstance(data, dict) else {}
+            raise ValueError(err.get("message") or "Instagram token refresh failed.")
+        new_tok = data.get("access_token")
+        if not new_tok:
+            raise ValueError("Instagram refresh response omitted access_token.")
+        return new_tok, int(data.get("expires_in") or 5184000)
+
+    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
+    app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
+    if not (app_id and app_secret):
+        raise ValueError("META_APP_ID and META_APP_SECRET must be set to refresh Meta tokens.")
+
+    resp = requests.get(
+        f"{GRAPH_API_BASE}/oauth/access_token",
+        params={
+            "grant_type": "fb_exchange_token",
+            "client_id": app_id,
+            "client_secret": app_secret,
+            "fb_exchange_token": access_token,
+        },
+        timeout=12,
+    )
+    data = resp.json()
+    if "error" in data or resp.status_code >= 400:
+        err = data.get("error", {}) if isinstance(data, dict) else {}
+        raise ValueError(err.get("message") or "Meta Graph token refresh failed.")
+
+    new_tok = data.get("access_token")
+    if not new_tok:
+        raise ValueError("Meta Graph token refresh response omitted access_token.")
+    return new_tok, int(data.get("expires_in") or 5184000)
+
+def fetch_meta_user_accounts(user_access_token):
+    """
+    Query Graph API for user's Facebook Pages and linked Instagram Business/Creator accounts.
+    """
+    url = f"{GRAPH_API_BASE}/me/accounts"
+    params = {
+        "fields": (
+            "id,name,access_token,category,fan_count,followers_count,"
+            "picture.type(large){url},"
+            "instagram_business_account{id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url},"
+            "connected_instagram_account{id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url}"
+        ),
+        "access_token": user_access_token,
+        "limit": 100,
+    }
+    resp = requests.get(url, params=params, timeout=12)
+    data = resp.json()
+
+    # Log debug data for troubleshooting connection
+    try:
+        log_path = os.path.join(settings.BASE_DIR, 'meta_debug.log')
+        with open(log_path, 'a', encoding='utf-8') as f:
+            f.write(f"\n--- META API DISCOVERY AT {timezone.now()} ---\n")
+            f.write(json.dumps(data, indent=2))
+            f.write("\n")
+    except Exception:
+        pass
+
+    if "error" in data:
+        raise ValueError(f"Graph API Error: {data['error'].get('message', 'Failed to fetch accounts')}")
+
+    pages = data.get("data", [])
+    results = {
+        "facebook_pages": [],
+        "instagram_accounts": [],
+    }
+    seen_fb_ids = set()
+    seen_ig_ids = set()
+
+    for page in pages:
+        page_id = page.get("id")
+        page_name = page.get("name")
+        page_token = page.get("access_token")
+        page_category = page.get("category", "Facebook Page")
+        pic_url = page.get("picture", {}).get("data", {}).get("url", "")
+        page_followers = page.get("followers_count") if page.get("followers_count") is not None else page.get("fan_count", 0)
+
+        if page_id and page_id not in seen_fb_ids:
+            seen_fb_ids.add(page_id)
+            results["facebook_pages"].append({
+                "id": page_id,
+                "name": page_name,
+                "access_token": page_token,
+                "profile_picture_url": pic_url,
+                "followers_count": int(page_followers or 0),
+                "category": page_category,
+            })
+
+        ig_account = page.get("instagram_business_account") or page.get("connected_instagram_account")
+        if ig_account and ig_account.get("id") not in seen_ig_ids:
+            seen_ig_ids.add(ig_account.get("id"))
+            results["instagram_accounts"].append({
+                "id": ig_account.get("id"),
+                "username": ig_account.get("username"),
+                "name": ig_account.get("name") or ig_account.get("username"),
+                "biography": ig_account.get("biography", ""),
+                "profile_picture_url": ig_account.get("profile_picture_url") or pic_url,
+                "followers_count": int(ig_account.get("followers_count") or 0),
+                "follows_count": int(ig_account.get("follows_count") or 0),
+                "media_count": int(ig_account.get("media_count") or 0),
+                "category": page_category,
+                "page_id": page_id,
+                "page_name": page_name,
+                "access_token": page_token or user_access_token,
+                "connection_source": "meta_oauth",
+            })
+
+    # Also check Business Manager portfolios if accessible
+    try:
+        biz_resp = requests.get(
+            f"{GRAPH_API_BASE}/me/businesses",
+            params={
+                "fields": "id,name,owned_instagram_accounts{id,username,name,profile_picture_url},owned_pages{id,name,access_token,category,fan_count,followers_count,picture.type(large){url},instagram_business_account{id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url}}",
+                "access_token": user_access_token,
+            },
+            timeout=10,
+        )
+        biz_data = biz_resp.json()
+        for biz in biz_data.get("data", []):
+            for bpage in biz.get("owned_pages", {}).get("data", []):
+                bpid = bpage.get("id")
+                bpname = bpage.get("name")
+                bptoken = bpage.get("access_token") or user_access_token
+                bpcat = bpage.get("category", "Facebook Page")
+                bppic = bpage.get("picture", {}).get("data", {}).get("url", "")
+                bpfol = bpage.get("followers_count") if bpage.get("followers_count") is not None else bpage.get("fan_count", 0)
+                if bpid and bpid not in seen_fb_ids:
+                    seen_fb_ids.add(bpid)
+                    results["facebook_pages"].append({
+                        "id": bpid,
+                        "name": bpname,
+                        "access_token": bptoken,
+                        "profile_picture_url": bppic,
+                        "followers_count": int(bpfol or 0),
+                        "category": bpcat,
+                    })
+                big = bpage.get("instagram_business_account")
+                if big and big.get("id") not in seen_ig_ids:
+                    seen_ig_ids.add(big.get("id"))
+                    results["instagram_accounts"].append({
+                        "id": big.get("id"),
+                        "username": big.get("username"),
+                        "name": big.get("name") or big.get("username"),
+                        "biography": big.get("biography", ""),
+                        "profile_picture_url": big.get("profile_picture_url") or bppic,
+                        "followers_count": int(big.get("followers_count") or 0),
+                        "follows_count": int(big.get("follows_count") or 0),
+                        "media_count": int(big.get("media_count") or 0),
+                        "category": bpcat,
+                        "page_id": bpid,
+                        "page_name": bpname,
+                        "access_token": bptoken,
+                        "connection_source": "meta_oauth",
+                    })
+    except Exception:
+        pass
+
+    return results
+
+
+def get_live_meta_context(org=None):
+    """
+    Returns (ig_business_id, access_token) from active live Meta OAuth credentials or latest MetaOAuthSession
+    scoped strictly to the given Organization when provided.
+    """
+    qs = SocialAccount.objects.filter(
+        platform='instagram',
+        is_active=True,
+        connection_source='meta_oauth',
+    ).exclude(status='disconnected')
+    if org is not None:
+        qs = qs.filter(organization=org)
+    ig_acc = qs.order_by('-last_synced_at').first()
+    if ig_acc:
+        token = ig_acc.get_access_token()
+        if token and not token.startswith('EAAB...'):
+            return ig_acc.account_id, token
+
+    sess_qs = MetaOAuthSession.objects.filter(mode='live')
+    if org is not None:
+        sess_qs = sess_qs.filter(organization=org)
+    sessions = sess_qs.order_by('-updated_at')[:5]
+    for s in sessions:
+        raw = s.raw_meta_data or {}
+        ig_list = raw.get('instagram_accounts') or []
+        if ig_list:
+            ig0 = ig_list[0]
+            tok = ig0.get('access_token') or (decrypt_token(s.user_access_token) if s.user_access_token else '')
+            if ig0.get('id') and tok and not tok.startswith('EAAB...'):
+                return str(ig0['id']), tok
+
+    return None, None
+
+
+def lookup_instagram_profile_live(target_username, ig_business_id=None, access_token=None):
+    """
+    Fetches authentic, real-time Instagram Business/Creator profile metadata via Meta Graph API.
+    Uses direct node lookup if target matches the authenticated account, otherwise uses business_discovery.
+    """
+    clean_handle = (target_username or '').strip().lstrip('@').lower()
+    if not clean_handle:
+        raise ValueError("Please provide a valid Instagram username.")
+
+    if not ig_business_id or not access_token:
+        ig_business_id, access_token = get_live_meta_context()
+
+    if not ig_business_id or not access_token:
+        raise ValueError(
+            "No active Meta OAuth session found. Please authenticate with Meta first so SocialSync can fetch real account data."
+        )
+
+    # First check direct node if clean_handle might match authenticated account
+    direct_resp = requests.get(
+        f"{GRAPH_API_BASE}/{ig_business_id}",
+        params={
+            "fields": "id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url",
+            "access_token": access_token,
+        },
+        timeout=10,
+    )
+    direct_data = direct_resp.json()
+    if "error" not in direct_data and (direct_data.get("username") or "").lower() == clean_handle:
+        return {
+            "id": str(direct_data["id"]),
+            "username": f"@{direct_data['username']}",
+            "name": direct_data.get("name") or direct_data["username"],
+            "biography": direct_data.get("biography", ""),
+            "followers_count": int(direct_data.get("followers_count") or 0),
+            "follows_count": int(direct_data.get("follows_count") or 0),
+            "media_count": int(direct_data.get("media_count") or 0),
+            "profile_picture_url": direct_data.get("profile_picture_url", ""),
+            "access_token": access_token,
+            "connection_source": "meta_oauth",
+        }
+
+    # Otherwise use official Meta business_discovery endpoint
+    bd_resp = requests.get(
+        f"{GRAPH_API_BASE}/{ig_business_id}",
+        params={
+            "fields": f"business_discovery.username({clean_handle}){{id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url}}",
+            "access_token": access_token,
+        },
+        timeout=10,
+    )
+    bd_data = bd_resp.json()
+    if "error" in bd_data:
+        err_msg = bd_data["error"].get("message", "Could not look up Instagram profile via Meta Graph API.")
+        raise ValueError(f"@{clean_handle}: {err_msg}")
+
+    profile = bd_data.get("business_discovery")
+    if not profile or not profile.get("id"):
+        raise ValueError(f"Instagram Business/Creator account @{clean_handle} was not found on Meta Graph API.")
+
+    return {
+        "id": str(profile["id"]),
+        "username": f"@{profile.get('username', clean_handle)}",
+        "name": profile.get("name") or profile.get("username") or clean_handle,
+        "biography": profile.get("biography", ""),
+        "followers_count": int(profile.get("followers_count") or 0),
+        "follows_count": int(profile.get("follows_count") or 0),
+        "media_count": int(profile.get("media_count") or 0),
+        "profile_picture_url": profile.get("profile_picture_url", ""),
+        "access_token": access_token,
+        "connection_source": "business_discovery",
+    }
+
+
+def is_instagram_direct_configured():
+    """Check if direct Instagram Login OAuth (no Facebook Page required) is configured."""
+    ig_app_id = getattr(settings, "INSTAGRAM_APP_ID", "") or os.getenv("INSTAGRAM_APP_ID", "")
+    ig_app_secret = getattr(settings, "INSTAGRAM_APP_SECRET", "") or os.getenv("INSTAGRAM_APP_SECRET", "")
+    return bool(ig_app_id and ig_app_secret)
+
+
+def get_instagram_login_oauth_url(redirect_uri=None, user_id=None, custom_state=None):
+    """Build direct Instagram Login OAuth URL if INSTAGRAM_APP_ID is configured."""
+    ig_app_id = getattr(settings, "INSTAGRAM_APP_ID", "") or os.getenv("INSTAGRAM_APP_ID", "")
+    base_redirect = redirect_uri or getattr(settings, "META_REDIRECT_URI", "") or "http://localhost:5173/social-accounts"
+    state = custom_state or f"{os.urandom(12).hex()}:instagram:ig_direct"
+
+    if not is_instagram_direct_configured():
+        return {
+            "oauth_url": None,
+            "is_configured": False,
+            "state": state,
+            "message": "Direct Instagram App ID not set; use Facebook-linked Meta OAuth, live business lookup, or Reminder Mode.",
+        }
+
+    scope_str = ",".join(INSTAGRAM_DIRECT_SCOPES)
+    oauth_url = (
+        f"{INSTAGRAM_LOGIN_DIALOG_URL}?"
+        f"client_id={ig_app_id}&"
+        f"redirect_uri={base_redirect}&"
+        f"scope={scope_str}&"
+        f"response_type=code&"
+        f"state={state}"
+    )
+    return {
+        "oauth_url": oauth_url,
+        "is_configured": True,
+        "state": state,
+        "app_id": ig_app_id,
+        "redirect_uri": base_redirect,
+    }
+
+
+def exchange_instagram_code_for_token(code, redirect_uri=None):
+    """
+    Exchange authorization code from direct Instagram Login API (api.instagram.com)
+    when INSTAGRAM_APP_ID & INSTAGRAM_APP_SECRET are configured.
+    """
+    ig_app_id = getattr(settings, "INSTAGRAM_APP_ID", "") or os.getenv("INSTAGRAM_APP_ID", "")
+    ig_app_secret = getattr(settings, "INSTAGRAM_APP_SECRET", "") or os.getenv("INSTAGRAM_APP_SECRET", "")
+    base_redirect = redirect_uri or getattr(settings, "META_REDIRECT_URI", "") or "http://localhost:5173/social-accounts"
+
+    resp = requests.post(
+        "https://api.instagram.com/oauth/access_token",
+        data={
+            "client_id": ig_app_id,
+            "client_secret": ig_app_secret,
+            "grant_type": "authorization_code",
+            "redirect_uri": base_redirect,
+            "code": code,
+        },
+        timeout=12,
+    )
+    data = resp.json()
+    if "error_message" in data or "error" in data:
+        raise ValueError(f"Instagram Token Exchange Error: {data.get('error_message') or data.get('error')}")
+    short_token = data.get("access_token")
+    if not short_token:
+        raise ValueError("Instagram did not return an access_token.")
+
+    long_resp = requests.get(
+        "https://graph.instagram.com/access_token",
+        params={
+            "grant_type": "ig_exchange_token",
+            "client_secret": ig_app_secret,
+            "access_token": short_token,
+        },
+        timeout=10,
+    ).json()
+    return long_resp.get("access_token", short_token), long_resp.get("expires_in", 5184000)
+
+
+def fetch_instagram_direct_profile(access_token):
+    """Fetch authenticated profile from graph.instagram.com/me for Direct Instagram Login."""
+    resp = requests.get(
+        "https://graph.instagram.com/v19.0/me",
+        params={
+            "fields": "id,user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count",
+            "access_token": access_token,
+        },
+        timeout=10,
+    ).json()
+    if "error" in resp:
+        raise ValueError(f"Instagram Graph API Error: {resp['error'].get('message')}")
+    ig_id = str(resp.get("user_id") or resp.get("id") or "")
+    tier = (resp.get("account_type") or "BUSINESS").lower()
+    if tier == "media_creator":
+        tier = "creator"
+    elif tier not in ("business", "creator", "personal"):
+        tier = "business"
+    return {
+        "facebook_pages": [],
+        "instagram_accounts": [{
+            "id": ig_id,
+            "username": resp.get("username", ""),
+            "name": resp.get("name") or resp.get("username", ""),
+            "biography": "",
+            "profile_picture_url": resp.get("profile_picture_url", ""),
+            "followers_count": int(resp.get("followers_count") or 0),
+            "follows_count": int(resp.get("follows_count") or 0),
+            "media_count": int(resp.get("media_count") or 0),
+            "category": tier.title(),
+            "account_tier": tier,
+            "page_id": "",
+            "page_name": "",
+            "access_token": access_token,
+            "connection_source": "instagram_login",
+        }],
+    }
+
+
+def seed_default_channel_slots(social_account):
+    """Ensure every connected channel has Buffer-style recurring weekday queue slots (09:30 & 18:30)."""
+    if not social_account or social_account.schedule_slots.exists():
+        return []
+    default_times = [dt_time(9, 30), dt_time(18, 30)]
+    created = []
+    for day in range(5):  # Monday - Friday
+        for slot_time in default_times:
+            slot, _ = ChannelScheduleSlot.objects.get_or_create(
+                social_account=social_account,
+                day_of_week=day,
+                time_slot=slot_time,
+                defaults={"is_active": True},
+            )
+            created.append(slot)
+    return created
+
+
+def sync_connected_account(account_id, org=None):
+    """
+    Re-sync real follower count, media count, biography, and profile picture from Meta Graph API.
+    """
+    qs = SocialAccount.objects.filter(id=account_id)
+    if org is not None:
+        qs = qs.filter(organization=org)
+    account = qs.get()
+    if account.publishing_mode == "notification" or account.platform not in ("instagram", "facebook"):
+        account.last_synced_at = timezone.now()
+        account.save()
+        return account
+
+    decrypted_token = account.get_access_token()
+
+    if not decrypted_token or decrypted_token.startswith("EAAB..."):
+        raise ValueError("No valid Meta access token found for this account. Please reconnect.")
+
+    if account.platform == "instagram":
+        data = None
+        if account.connection_source in ("meta_oauth", "instagram_login"):
+            base_url = "https://graph.instagram.com/v19.0/me" if account.connection_source == "instagram_login" else f"{GRAPH_API_BASE}/{account.account_id}"
+            params = {
+                "fields": "id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url",
+                "access_token": decrypted_token,
+            }
+            resp = requests.get(base_url, params=params, timeout=10)
+            parsed = resp.json()
+            if "error" not in parsed:
+                data = parsed
+            elif parsed["error"].get("code") == 190:
+                account.status = "expired"
+                account.save(update_fields=["status"])
+                raise ValueError(parsed["error"].get("message") or "Meta OAuth token expired.")
+
+        if data is None:
+            clean_handle = (account.username or "").lstrip("@")
+            data = lookup_instagram_profile_live(clean_handle)
+
+        if data:
+            if data.get("username"):
+                account.username = f"@{data['username'].lstrip('@')}"
+            if data.get("name"):
+                account.display_name = data["name"]
+            if data.get("profile_picture_url"):
+                account.profile_picture_url = data["profile_picture_url"]
+            if "followers_count" in data:
+                account.followers_count = int(data.get("followers_count") or 0)
+            if "follows_count" in data:
+                account.follows_count = int(data.get("follows_count") or 0)
+            if "media_count" in data:
+                account.media_count = int(data.get("media_count") or 0)
+            if "biography" in data:
+                account.biography = data.get("biography") or ""
+
+    elif account.platform == "facebook":
+        url = f"{GRAPH_API_BASE}/{account.account_id}"
+        params = {
+            "fields": "id,name,category,fan_count,followers_count,picture.type(large){url}",
+            "access_token": decrypted_token,
+        }
+        resp = requests.get(url, params=params, timeout=10)
+        data = resp.json()
+        if "error" in data:
+            if data["error"].get("code") == 190:
+                account.status = "expired"
+                account.save(update_fields=["status"])
+            raise ValueError(data["error"].get("message") or "Failed to sync Facebook Page.")
+        if data.get("name"):
+            account.display_name = data["name"]
+            account.username = data["name"]
+        if data.get("category"):
+            account.category = data["category"]
+        if data.get("picture", {}).get("data", {}).get("url"):
+            account.profile_picture_url = data["picture"]["data"]["url"]
+        fol = data.get("followers_count") if data.get("followers_count") is not None else data.get("fan_count")
+        if fol is not None:
+            account.followers_count = int(fol or 0)
+
+    account.status = "active"
+    account.is_active = True
+    account.last_synced_at = timezone.now()
+    account.save()
+    return account

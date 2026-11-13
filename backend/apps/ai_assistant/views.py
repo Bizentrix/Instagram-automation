@@ -1,0 +1,268 @@
+from rest_framework import permissions, status, views
+from rest_framework.response import Response
+
+from apps.accounts.models import BrandVoiceSettings
+from apps.accounts.permissions import resolve_user_organization
+from apps.content.models import MediaAsset
+from .gemini_service import (
+    GeminiConfigError,
+    GeminiRateLimitError,
+    GeminiServiceError,
+    collect_media_parts,
+    generate_ai_captions,
+    generate_comment_reply,
+)
+from .insights_service import (
+    build_aggregated_analytics_context,
+    get_cached_ai_insight,
+    get_or_generate_ai_insights,
+    resolve_scoped_account,
+    serialize_ai_insight,
+)
+from .models import AIConversation
+
+
+def _get_brand_voice_dict(org):
+    bvs = BrandVoiceSettings.objects.filter(organization=org).first()
+    if bvs:
+        return {
+            'brand_prompt': bvs.brand_prompt or org.brand_voice or '',
+            'tone': bvs.tone,
+            'target_audience': bvs.target_audience,
+            'cta_style': bvs.cta_style,
+            'emoji_usage': bvs.emoji_usage,
+            'banned_words': bvs.banned_words or [],
+            'default_hashtags': bvs.default_hashtags or [],
+        }
+    return {
+        'brand_prompt': org.brand_voice if org else '',
+        'tone': 'Viral Hook',
+        'target_audience': '',
+        'cta_style': '',
+        'emoji_usage': 'moderate',
+        'banned_words': [],
+        'default_hashtags': [],
+    }
+
+
+class AICaptionView(views.APIView):
+    """
+    POST /api/ai/caption/ -> sends attached MediaAsset (image or video frames)
+    and BrandVoiceSettings to Gemini and returns caption, hashtags, and viral score.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        topic = (request.data.get('topic') or request.data.get('prompt') or '').strip()
+        tone = (request.data.get('tone') or 'Viral Hook').strip()
+        platform = (request.data.get('platform') or 'Instagram Reel').strip()
+        media_id = request.data.get('media_id')
+        media_url = (request.data.get('media_url') or '').strip()
+        direct_file = request.FILES.get('image') or request.FILES.get('file') if hasattr(request, 'FILES') else None
+
+        media_asset = None
+        if media_id:
+            media_asset = MediaAsset.objects.filter(pk=media_id, organization=org).first()
+            if not media_asset:
+                return Response({'error': 'Media asset not found for this organization.'}, status=status.HTTP_404_NOT_FOUND)
+
+        media_parts = collect_media_parts(
+            media_asset=media_asset,
+            media_url=media_url,
+            direct_file=direct_file,
+        )
+        bvs_dict = _get_brand_voice_dict(org)
+
+        if not topic and not media_parts:
+            return Response(
+                {'error': 'Please provide a topic/prompt or attach a media file for Gemini analysis.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            variations = generate_ai_captions(
+                topic=topic,
+                tone=tone,
+                platform=platform,
+                brand_voice=bvs_dict['brand_prompt'],
+                brand_voice_settings=bvs_dict,
+                media_parts=media_parts,
+            )
+        except GeminiRateLimitError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'rate_limited', 'retry_after': 30},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        except GeminiConfigError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'ai_unconfigured'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except GeminiServiceError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'ai_error'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        primary = variations[0]
+        AIConversation.objects.create(
+            organization=org,
+            user=request.user,
+            prompt=f"[{tone} | {platform}] {topic or (media_asset.filename if media_asset else 'Media')}",
+            response=primary['caption'],
+            model_used='gemini-2.5-flash',
+        )
+
+        return Response({
+            'caption': primary['caption'],
+            'hashtags': primary.get('hashtags', []),
+            'viral_score': primary.get('viral_score', 88),
+            'engagement_score': primary.get('viral_score', 88),
+            'variations': variations,
+            'media_frames_analyzed': len(media_parts),
+            'brand_voice_applied': bool(bvs_dict.get('brand_prompt')),
+        }, status=status.HTTP_200_OK)
+
+
+class AIReplyView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        comment_text = (request.data.get('comment') or request.data.get('comment_text') or '').strip()
+        if not comment_text:
+            return Response({'error': 'Comment text is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        bvs_dict = _get_brand_voice_dict(org)
+        try:
+            reply = generate_comment_reply(comment_text=comment_text, brand_voice=bvs_dict['brand_prompt'])
+        except GeminiRateLimitError as exc:
+            return Response({'error': str(exc), 'code': 'rate_limited'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        except GeminiConfigError as exc:
+            return Response({'error': str(exc), 'code': 'ai_unconfigured'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except GeminiServiceError as exc:
+            return Response({'error': str(exc), 'code': 'ai_error'}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response({'reply': reply, 'suggested_reply': reply})
+
+
+def _parse_bool(val) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _extract_insight_params(request, org):
+    src = request.data if request.method == 'POST' and request.data else request.query_params
+    qp = request.query_params
+    raw_account = src.get('account') if 'account' in src else src.get('account_id')
+    if raw_account is None:
+        raw_account = qp.get('account') or qp.get('account_id')
+
+    account_obj = resolve_scoped_account(org, raw_account)
+    range_key = (src.get('range') or qp.get('range') or '30d').strip()
+    start_str = src.get('start') or src.get('date_range_start') or qp.get('start') or qp.get('date_range_start')
+    end_str = src.get('end') or src.get('date_range_end') or qp.get('end') or qp.get('date_range_end')
+    force_refresh = _parse_bool(src.get('refresh') if 'refresh' in src else src.get('force_refresh')) or _parse_bool(qp.get('refresh'))
+    return account_obj, range_key, start_str, end_str, force_refresh
+
+
+class AIInsightsView(views.APIView):
+    """
+    GET  /api/ai/insights/ -> returns cached AIInsight for `(organization, account, date_range)` if present.
+    POST /api/ai/insights/ -> checks AIInsight cache (unless `refresh: true`), aggregates real PostgreSQL
+                              analytics snapshots, sends them to Gemini, saves in AIInsight, and returns structured JSON.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        try:
+            account_obj, range_key, start_str, end_str, _ = _extract_insight_params(request, org)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except LookupError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+
+        start_d, end_d, range_label, _, analytics_snapshot = build_aggregated_analytics_context(
+            org,
+            account_obj=account_obj,
+            range_key=range_key,
+            start_str=start_str,
+            end_str=end_str,
+        )
+        cached_row = get_cached_ai_insight(org, account_obj, start_d, end_d)
+        if cached_row is not None:
+            return Response(
+                serialize_ai_insight(
+                    cached_row,
+                    range_key=range_key,
+                    range_label=range_label,
+                    cached=True,
+                    analytics_snapshot=analytics_snapshot,
+                ),
+                status=status.HTTP_200_OK,
+            )
+
+        return Response({
+            'status': 'Pending',
+            'has_cached': False,
+            'cached': False,
+            'account_id': account_obj.id if account_obj else None,
+            'account_handle': (
+                f"@{account_obj.username.lstrip('@')}"
+                if account_obj and account_obj.username
+                else 'All Connected Channels'
+            ),
+            'platform': account_obj.platform if account_obj else 'all',
+            'range': range_key,
+            'range_label': range_label,
+            'date_range_start': start_d.isoformat(),
+            'date_range_end': end_d.isoformat(),
+            'posts_analyzed': analytics_snapshot.get('posts_analyzed', 0),
+            'positive_momentum': [],
+            'bottlenecks': [],
+            'needs_improvement': [],
+            'recommendations': [],
+            'content_ideas': [],
+            'analytics_snapshot': analytics_snapshot,
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        try:
+            account_obj, range_key, start_str, end_str, force_refresh = _extract_insight_params(request, org)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except LookupError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+
+        bvs_dict = _get_brand_voice_dict(org)
+        try:
+            payload = get_or_generate_ai_insights(
+                org,
+                request.user,
+                account_obj=account_obj,
+                range_key=range_key,
+                start_str=start_str,
+                end_str=end_str,
+                force_refresh=force_refresh,
+                brand_voice_settings=bvs_dict,
+            )
+        except GeminiRateLimitError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'rate_limited', 'retry_after': 30},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        except GeminiConfigError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'ai_unconfigured'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except GeminiServiceError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'ai_error'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        return Response(payload, status=status.HTTP_200_OK)

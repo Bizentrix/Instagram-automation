@@ -1,0 +1,555 @@
+import os
+import time
+import uuid
+
+import requests
+from django.conf import settings
+from django.utils import timezone
+
+from apps.notifications.models import Notification
+from apps.content.models import PostTarget
+from apps.scheduling.models import PublishingHistory
+from .meta_service import GRAPH_API_BASE
+from .models import SocialAccount
+
+TRANSIENT_META_ERROR_CODES = {1, 2, 4, 17, 341}
+
+
+class MetaPublishError(Exception):
+    """Structured Meta Graph API publishing error preserving exact Meta details."""
+
+    def __init__(self, message: str, *, retryable: bool = False, meta_error: dict | None = None):
+        super().__init__(message)
+        self.message = message
+        self.retryable = retryable
+        self.meta_error = meta_error or {}
+
+
+def _is_public_http_url(url: str) -> bool:
+    if not url:
+        return False
+    low = url.lower()
+    if not (low.startswith('http://') or low.startswith('https://')):
+        return False
+    return 'localhost' not in low and '127.0.0.1' not in low
+
+
+def resolve_publishable_media(post=None, media_url: str = '', format_type: str = 'feed'):
+    """
+    Resolve a Meta-reachable media URL and whether the asset is a video/reel.
+    Returns (resolved_url, is_video).
+    """
+    is_video = format_type in ('reel', 'video')
+    candidate = (media_url or '').strip()
+
+    if post is not None and post.media_items.exists():
+        first_item = post.media_items.select_related('media_file').first()
+        if first_item and first_item.media_file:
+            mf = first_item.media_file
+            if mf.file_type == 'video':
+                is_video = True
+            if not candidate:
+                candidate = mf.external_url or (mf.file.url if mf.file else '')
+
+    if not candidate:
+        return '', is_video
+
+    if _is_public_http_url(candidate):
+        return candidate, is_video
+
+    public_base = (
+        getattr(settings, 'META_PUBLIC_MEDIA_BASE_URL', '')
+        or os.getenv('META_PUBLIC_MEDIA_BASE_URL', '')
+    ).strip()
+    if public_base:
+        if candidate.startswith('http://') or candidate.startswith('https://'):
+            from urllib.parse import urlparse
+            candidate = urlparse(candidate).path
+        return f"{public_base.rstrip('/')}/{candidate.lstrip('/')}", is_video
+
+    return '', is_video
+
+
+def _extract_meta_error(payload: dict, http_status: int | None = None) -> tuple[str, bool, dict]:
+    err = payload.get('error') if isinstance(payload, dict) else None
+    if isinstance(err, dict):
+        code = err.get('code')
+        subcode = err.get('error_subcode')
+        msg = err.get('error_user_msg') or err.get('message') or 'Meta Graph API rejected request.'
+        code_tag = f"(#{code}" + (f"/{subcode}" if subcode else '') + ")" if code is not None else ''
+        formatted = f"Meta Error {code_tag}: {msg}".strip()
+        retryable = bool(
+            err.get('is_transient')
+            or code in TRANSIENT_META_ERROR_CODES
+            or (http_status is not None and (http_status == 429 or http_status >= 500))
+        )
+        return formatted, retryable, err
+
+    msg = f"Meta Graph API HTTP {http_status}" if http_status else "Meta Graph API unknown error"
+    retryable = bool(http_status is not None and (http_status == 429 or http_status >= 500))
+    return msg, retryable, {}
+
+
+def _meta_request_with_retry(method: str, url: str, *, retry_delays=None, timeout: int = 20, **kwargs) -> dict:
+    """
+    Execute an HTTP call against Meta Graph API with exponential backoff on
+    network failures, HTTP 429, 5xx, or Meta transient error codes.
+    """
+    delays = retry_delays
+    if delays is None:
+        delays = getattr(settings, 'META_PUBLISH_RETRY_DELAYS', (1, 2, 4))
+
+    max_tries = len(delays) + 1
+    last_exc = None
+
+    for attempt in range(max_tries):
+        try:
+            resp = requests.request(method, url, timeout=timeout, **kwargs)
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {'raw': getattr(resp, 'text', '')}
+
+            has_meta_error = isinstance(data, dict) and 'error' in data
+            if resp.status_code >= 400 or has_meta_error:
+                formatted, retryable, meta_err = _extract_meta_error(data, resp.status_code)
+                if retryable and attempt < len(delays):
+                    time.sleep(delays[attempt])
+                    continue
+                raise MetaPublishError(formatted, retryable=retryable, meta_error=meta_err)
+
+            return data if isinstance(data, dict) else {}
+
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt < len(delays):
+                time.sleep(delays[attempt])
+                continue
+            raise MetaPublishError(f"Network error contacting Meta Graph API: {exc}", retryable=True) from exc
+
+    raise MetaPublishError(f"Meta Graph API request failed: {last_exc}", retryable=True)
+
+
+def _publish_instagram(account: SocialAccount, token: str, caption: str, media_url: str,
+                       format_type: str, post_target: PostTarget | None,
+                       poll_delays=None, retry_delays=None) -> tuple[str, str]:
+    ig_user_id = account.external_id or account.account_id
+    if not media_url:
+        raise MetaPublishError(
+            "Instagram publishing requires a publicly reachable media URL "
+            "(attach an https:// asset or configure META_PUBLIC_MEDIA_BASE_URL).",
+            retryable=False,
+        )
+
+    container_url = f"{GRAPH_API_BASE}/{ig_user_id}/media"
+    if format_type == 'reel' or format_type == 'video':
+        payload = {
+            'media_type': 'REELS',
+            'video_url': media_url,
+            'caption': caption,
+            'share_to_feed': 'true',
+            'access_token': token,
+        }
+    elif format_type == 'story':
+        key = 'video_url' if any(media_url.lower().endswith(ext) for ext in ('.mp4', '.mov', '.webm')) else 'image_url'
+        payload = {
+            'media_type': 'STORIES',
+            key: media_url,
+            'access_token': token,
+        }
+    else:
+        payload = {
+            'image_url': media_url,
+            'caption': caption,
+            'access_token': token,
+        }
+
+    c_resp = _meta_request_with_retry('POST', container_url, data=payload, retry_delays=retry_delays, timeout=25)
+    container_id = c_resp.get('id')
+    if not container_id:
+        raise MetaPublishError("Instagram did not return a media container ID.", retryable=True)
+
+    if post_target is not None:
+        post_target.container_id = container_id
+        post_target.save(update_fields=['container_id', 'updated_at'])
+
+    # Step 2: Poll container status until FINISHED
+    effective_poll_delays = poll_delays
+    if effective_poll_delays is None:
+        effective_poll_delays = getattr(settings, 'META_CONTAINER_POLL_DELAYS', (2, 3, 5, 5, 5, 5))
+
+    status_url = f"{GRAPH_API_BASE}/{container_id}"
+    finished = False
+    last_status = ''
+    for wait_sec in effective_poll_delays:
+        s_resp = _meta_request_with_retry(
+            'GET',
+            status_url,
+            params={'fields': 'status_code,status', 'access_token': token},
+            retry_delays=retry_delays,
+            timeout=15,
+        )
+        status_code = (s_resp.get('status_code') or '').upper()
+        last_status = status_code or str(s_resp.get('status') or '')
+        if status_code in ('FINISHED', 'PUBLISHED'):
+            finished = True
+            break
+        if status_code in ('ERROR', 'EXPIRED'):
+            raise MetaPublishError(
+                f"Instagram media container failed ({status_code}): {s_resp.get('status') or 'Processing error'}",
+                retryable=False,
+            )
+        if wait_sec:
+            time.sleep(wait_sec)
+
+    if not finished:
+        # Final status check before giving up on container readiness
+        s_resp = _meta_request_with_retry(
+            'GET',
+            status_url,
+            params={'fields': 'status_code,status', 'access_token': token},
+            retry_delays=retry_delays,
+            timeout=15,
+        )
+        status_code = (s_resp.get('status_code') or '').upper()
+        if status_code in ('FINISHED', 'PUBLISHED'):
+            finished = True
+        elif status_code in ('ERROR', 'EXPIRED'):
+            raise MetaPublishError(
+                f"Instagram media container failed ({status_code}): {s_resp.get('status') or 'Processing error'}",
+                retryable=False,
+            )
+
+    if not finished:
+        raise MetaPublishError(
+            f"Instagram container {container_id} still processing (last status: {last_status or 'IN_PROGRESS'}).",
+            retryable=True,
+        )
+
+    # Step 3: Publish Container
+    pub_url = f"{GRAPH_API_BASE}/{ig_user_id}/media_publish"
+    pub_resp = _meta_request_with_retry(
+        'POST',
+        pub_url,
+        data={'creation_id': container_id, 'access_token': token},
+        retry_delays=retry_delays,
+        timeout=20,
+    )
+    post_id = pub_resp.get('id')
+    if not post_id:
+        raise MetaPublishError("Instagram media_publish did not return a post ID.", retryable=True)
+
+    permalink = (
+        f"https://www.instagram.com/reel/{post_id}/"
+        if format_type in ('reel', 'video')
+        else f"https://www.instagram.com/p/{post_id}/"
+    )
+    return post_id, permalink
+
+
+def _publish_facebook(account: SocialAccount, token: str, caption: str, media_url: str,
+                      format_type: str, is_video: bool, retry_delays=None) -> tuple[str, str]:
+    page_id = account.external_id or account.account_id
+    if (is_video or format_type in ('reel', 'video')) and media_url:
+        endpoint = f"{GRAPH_API_BASE}/{page_id}/videos"
+        payload = {
+            'file_url': media_url,
+            'description': caption,
+            'access_token': token,
+        }
+        resp = _meta_request_with_retry('POST', endpoint, data=payload, retry_delays=retry_delays, timeout=25)
+        post_id = resp.get('id')
+        permalink = f"https://www.facebook.com/{page_id}/videos/{post_id}/"
+        return post_id, permalink
+
+    if media_url:
+        endpoint = f"{GRAPH_API_BASE}/{page_id}/photos"
+        payload = {
+            'url': media_url,
+            'message': caption,
+            'access_token': token,
+        }
+        resp = _meta_request_with_retry('POST', endpoint, data=payload, retry_delays=retry_delays, timeout=20)
+        post_id = resp.get('post_id') or resp.get('id')
+        permalink = f"https://www.facebook.com/{page_id}/posts/{post_id}"
+        return post_id, permalink
+
+    if not caption.strip():
+        raise MetaPublishError("Facebook Page post requires either a caption message or media.", retryable=False)
+
+    endpoint = f"{GRAPH_API_BASE}/{page_id}/feed"
+    resp = _meta_request_with_retry(
+        'POST',
+        endpoint,
+        data={'message': caption, 'access_token': token},
+        retry_delays=retry_delays,
+        timeout=20,
+    )
+    post_id = resp.get('id')
+    permalink = f"https://www.facebook.com/{page_id}/posts/{post_id}"
+    return post_id, permalink
+
+
+def publish_target_to_meta(
+    post_target: PostTarget,
+    *,
+    media_url: str = '',
+    scheduled_post=None,
+    poll_delays=None,
+    retry_delays=None,
+) -> dict:
+    """
+    Publish a single PostTarget with idempotency guarantees, per-target status updates,
+    Instagram container creation + polling + publish (with REELS support), and Facebook
+    Page photo/video/feed endpoints.
+    """
+    account = post_target.account
+    post = post_target.post
+    caption = (post_target.custom_caption or (post.caption_text if post else '') or '').strip()
+    format_type = post.post_type if post else 'feed'
+
+    # Idempotency check: same target or sibling sharing idempotency_key already published
+    if post_target.status == 'published' and post_target.external_post_id:
+        return {
+            'success': True,
+            'idempotent': True,
+            'account_id': account.id,
+            'account_name': account.username,
+            'platform': account.platform,
+            'platform_post_id': post_target.external_post_id,
+            'permalink': post_target.permalink,
+            'publishing_mode': account.publishing_mode,
+        }
+
+    if post_target.idempotency_key:
+        existing_done = (
+            PostTarget.objects.filter(
+                idempotency_key=post_target.idempotency_key,
+                status='published',
+            )
+            .exclude(external_post_id='')
+            .first()
+        )
+        if existing_done:
+            post_target.status = 'published'
+            post_target.external_post_id = existing_done.external_post_id
+            post_target.container_id = existing_done.container_id
+            post_target.permalink = existing_done.permalink
+            post_target.published_at = existing_done.published_at
+            post_target.error_message = ''
+            post_target.save()
+            return {
+                'success': True,
+                'idempotent': True,
+                'account_id': account.id,
+                'account_name': account.username,
+                'platform': account.platform,
+                'platform_post_id': existing_done.external_post_id,
+                'permalink': existing_done.permalink,
+                'publishing_mode': account.publishing_mode,
+            }
+
+    # Notification / non-Meta reminder channels
+    if account.publishing_mode == 'notification' or account.platform not in ('instagram', 'facebook'):
+        reminder_id = f"reminder_{account.platform}_{uuid.uuid4().hex[:10]}"
+        post_target.status = 'reminder_sent'
+        post_target.external_post_id = reminder_id
+        post_target.published_at = timezone.now()
+        post_target.error_message = ''
+        post_target.save()
+
+        owner_user = post.author if post and post.author else None
+        if owner_user:
+            Notification.objects.create(
+                organization=post_target.organization,
+                user=owner_user,
+                account=account,
+                title=f"Reminder: Publish to {account.platform.title()} ({account.username})",
+                description=f'"{post.title if post else "Post"}" is ready for manual publishing: {caption[:140]}',
+                notification_type='warning',
+                category='publishing',
+                action_link='/schedule-post',
+                metadata={'post_id': post.id if post else None, 'target_id': post_target.id},
+            )
+        if scheduled_post:
+            PublishingHistory.objects.create(
+                organization=post_target.organization,
+                scheduled_post=scheduled_post,
+                social_account=account,
+                platform_post_id=reminder_id,
+                status='success',
+            )
+        return {
+            'success': True,
+            'reminder': True,
+            'account_id': account.id,
+            'account_name': account.username,
+            'platform': account.platform,
+            'platform_post_id': reminder_id,
+            'permalink': '',
+            'publishing_mode': 'notification',
+        }
+
+    # Verify OAuth Token validity
+    raw_token = account.get_access_token()
+    if not raw_token:
+        raise MetaPublishError(
+            f"Missing Meta OAuth access token for {account.username}. Please reconnect the account.",
+            retryable=False,
+        )
+    if account.status in ('expired', 'disconnected'):
+        raise MetaPublishError(
+            f"Account {account.username} is {account.status}. Reconnect via Meta OAuth to publish.",
+            retryable=False,
+        )
+    if account.token_expires_at and account.token_expires_at <= timezone.now():
+        account.status = 'expired'
+        account.save(update_fields=['status'])
+        raise MetaPublishError(
+            f"OAuth access token for {account.username} expired. Reconnect via Meta OAuth.",
+            retryable=False,
+        )
+
+    post_target.status = 'publishing'
+    post_target.error_message = ''
+    post_target.save(update_fields=['status', 'error_message', 'updated_at'])
+
+    resolved_url, is_video = resolve_publishable_media(post=post, media_url=media_url, format_type=format_type)
+    effective_format = 'video' if (is_video and format_type == 'feed') else format_type
+
+    if account.platform == 'instagram':
+        post_id, permalink = _publish_instagram(
+            account,
+            raw_token,
+            caption,
+            resolved_url,
+            effective_format if effective_format != 'video' else 'reel',
+            post_target,
+            poll_delays=poll_delays,
+            retry_delays=retry_delays,
+        )
+    else:
+        post_id, permalink = _publish_facebook(
+            account,
+            raw_token,
+            caption,
+            resolved_url,
+            effective_format,
+            is_video=is_video,
+            retry_delays=retry_delays,
+        )
+
+    post_target.status = 'published'
+    post_target.external_post_id = post_id or ''
+    post_target.permalink = permalink
+    post_target.published_at = timezone.now()
+    post_target.error_message = ''
+    post_target.save()
+
+    if scheduled_post:
+        PublishingHistory.objects.create(
+            organization=post_target.organization,
+            scheduled_post=scheduled_post,
+            social_account=account,
+            platform_post_id=post_id or '',
+            status='success',
+        )
+
+    account.last_synced_at = timezone.now()
+    account.save(update_fields=['last_synced_at'])
+
+    return {
+        'success': True,
+        'account_id': account.id,
+        'account_name': account.username,
+        'platform': account.platform,
+        'platform_post_id': post_id,
+        'permalink': permalink,
+        'publishing_mode': 'automatic',
+    }
+
+
+def publish_to_meta(
+    account: SocialAccount,
+    caption: str,
+    media_url: str = '',
+    format_type: str = 'feed',
+    scheduled_post=None,
+    post_target: PostTarget | None = None,
+    poll_delays=None,
+    retry_delays=None,
+) -> dict:
+    """
+    Compatibility wrapper ensuring a PostTarget exists and catching MetaPublishError
+    into structured dictionary output + PublishingHistory failure logs.
+    """
+    if post_target is None and scheduled_post and scheduled_post.post:
+        post_target, _ = PostTarget.objects.get_or_create(
+            post=scheduled_post.post,
+            account=account,
+            defaults={
+                'organization': account.organization,
+                'custom_caption': caption,
+                'status': 'queued',
+                'scheduled_at': scheduled_post.scheduled_time,
+                'idempotency_key': f"pt-{scheduled_post.post_id}-{account.id}-{uuid.uuid4().hex[:10]}",
+            },
+        )
+
+    try:
+        if post_target is not None:
+            return publish_target_to_meta(
+                post_target,
+                media_url=media_url,
+                scheduled_post=scheduled_post,
+                poll_delays=poll_delays,
+                retry_delays=retry_delays,
+            )
+
+        # Direct publish without persisted PostTarget
+        raw_token = account.get_access_token()
+        if not raw_token:
+            raise MetaPublishError(f"Missing OAuth token for {account.username}.", retryable=False)
+        resolved_url, is_video = resolve_publishable_media(media_url=media_url, format_type=format_type)
+        if account.platform == 'instagram':
+            post_id, permalink = _publish_instagram(
+                account, raw_token, caption, resolved_url, format_type, None,
+                poll_delays=poll_delays, retry_delays=retry_delays,
+            )
+        else:
+            post_id, permalink = _publish_facebook(
+                account, raw_token, caption, resolved_url, format_type, is_video=is_video,
+                retry_delays=retry_delays,
+            )
+        return {
+            'success': True,
+            'account_id': account.id,
+            'account_name': account.username,
+            'platform': account.platform,
+            'platform_post_id': post_id,
+            'permalink': permalink,
+            'publishing_mode': 'automatic',
+        }
+    except Exception as exc:
+        error_msg = getattr(exc, 'message', None) or str(exc)
+        if post_target is not None:
+            post_target.status = 'failed'
+            post_target.error_message = error_msg
+            post_target.save(update_fields=['status', 'error_message', 'updated_at'])
+        if scheduled_post:
+            PublishingHistory.objects.create(
+                organization=account.organization,
+                scheduled_post=scheduled_post,
+                social_account=account,
+                status='failed',
+                error_message=error_msg,
+            )
+        return {
+            'success': False,
+            'retryable': bool(getattr(exc, 'retryable', False)),
+            'account_id': account.id,
+            'account_name': account.username,
+            'platform': account.platform,
+            'error': error_msg,
+            'publishing_mode': account.publishing_mode,
+        }

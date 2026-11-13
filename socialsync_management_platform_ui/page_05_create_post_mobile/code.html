@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"surface-container-low":"#f5f2ff","on-background":"#191a2d","secondary-fixed-dim":"#c7bfff","secondary-fixed":"#e5deff","on-surface-variant":"#464554","primary-container":"#635beb","surface-tint":"#5147d8","error":"#ba1a1a","on-surface":"#191a2d","on-error-container":"#93000a","on-secondary-container":"#2a0992","outline":"#777586","on-primary":"#ffffff","surface-dim":"#d9d8f3","surface":"#fbf8ff","on-tertiary-fixed-variant":"#005233","primary-fixed":"#e3dfff","primary-fixed-dim":"#c3c0ff","primary":"#4a3fd1","secondary-container":"#9485ff","on-secondary":"#ffffff","outline-variant":"#c7c4d7","surface-container":"#eeecff","surface-variant":"#e1e0fb","on-tertiary-container":"#d2ffe2","on-tertiary":"#ffffff","inverse-primary":"#c3c0ff","tertiary":"#006440","background":"#fbf8ff","surface-bright":"#fbf8ff","tertiary-fixed":"#86f9bc","inverse-on-surface":"#f1efff","tertiary-container":"#008052","on-secondary-fixed-variant":"#4330aa","secondary":"#5c4bc3","surface-container-lowest":"#ffffff","on-tertiary-fixed":"#002112","on-secondary-fixed":"#180065","inverse-surface":"#2e2f43","on-error":"#ffffff","on-primary-fixed-variant":"#3829c0","error-container":"#ffdad6","surface-container-highest":"#e1e0fb","surface-container-high":"#e7e6ff","on-primary-fixed":"#100069","on-primary-container":"#f7f3ff","tertiary-fixed-dim":"#69dca1"},borderRadius:{DEFAULT:"0.25rem",lg:"0.5rem",xl:"0.75rem",full:"9999px"},spacing:{"space-md":"0.75rem","margin-desktop":"2.5rem","space-2xs":"0.25rem",margin:"1rem","space-sm":"0.5rem","margin-tablet":"1.5rem","gutter-desktop":"1.5rem","space-xl":"1.5rem","space-xs":"0.375rem","space-lg":"1.25rem","space-base":"1rem","space-3xl":"3rem",gutter:"1.25rem","space-2xl":"2rem"},fontFamily:{"headline-md":["Inter"],caption:["Inter"],"body-md":["Inter"],"body-lg":["Inter"],"label-sm":["Inter"],"body-sm":["Inter"],"display-hero-mobile":["Inter"],"display-hero":["Inter"],"label-md":["Inter"],"headline-lg":["Inter"],"headline-xl":["Inter"]},fontSize:{"headline-md":["18px",{lineHeight:"24px",letterSpacing:"-0.01em",fontWeight:"600"}],caption:["12px",{lineHeight:"16px",letterSpacing:"0em",fontWeight:"400"}],"body-md":["14px",{lineHeight:"20px",letterSpacing:"0em",fontWeight:"400"}],"body-lg":["16px",{lineHeight:"24px",letterSpacing:"-0.005em",fontWeight:"400"}],"label-sm":["11px",{lineHeight:"14px",letterSpacing:"0.03em",fontWeight:"600"}],"body-sm":["13px",{lineHeight:"18px",letterSpacing:"0em",fontWeight:"400"}],"display-hero-mobile":["30px",{lineHeight:"36px",letterSpacing:"-0.025em",fontWeight:"600"}],"display-hero":["40px",{lineHeight:"48px",letterSpacing:"-0.03em",fontWeight:"600"}],"label-md":["13px",{lineHeight:"18px",letterSpacing:"0.005em",fontWeight:"500"}],"headline-lg":["22px",{lineHeight:"28px",letterSpacing:"-0.015em",fontWeight:"600"}],"headline-xl":["28px",{lineHeight:"34px",letterSpacing:"-0.02em",fontWeight:"600"}]}}}};</script></head><body class="bg-background font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-screen w-[260px] bg-surface-container-lowest z-50 flex flex-col border-r border-outline-variant/30 shadow-[0_1px_8px_rgba(0,0,0,0.03)] hidden"><div class="h-16 px-space-lg flex items-center justify-between border-b border-outline-variant/20 flex-shrink-0"><div class="flex items-center gap-space-sm"><img alt="SocialSync Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1WqSxpZHy9Oskxy1BwZYCZBLcIXfbJny-T1HVIpxjzDiauzOIMp2loJiN50nmq3Dx_AnPpiMdfeY31tngERcfbXctkfOleyc0iNwIeFRRpw7qY9R28HD9JHgpFXCkd0KoFv560KBD8scx6rc1vY1S6hpxv7IpkrKw3Un7F0cEZbjqYlbFO9HXSvVA8NXNhWrhi11qoRmQ4KcNDTI5b43JprwlKQugDpWb37hSsw8g"/><span class="font-headline-md text-headline-md tracking-tight text-on-surface">SocialSync</span><span class="px-space-xs py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm uppercase">AI</span></div><button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded-lg hover:bg-surface-container-high"><span class="material-symbols-outlined text-[20px]">dock_to_right</span></button></div><div class="flex-1 overflow-y-auto px-space-sm py-space-md space-y-space-md"><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Main</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="dashboard" href="#"><span class="material-symbols-outlined text-[18px]">grid_view</span><span>Dashboard</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Accounts</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="social-accounts" href="#"><span class="material-symbols-outlined text-[18px]">hub</span><span>Social Accounts</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Content</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="content-library" href="#"><span class="material-symbols-outlined text-[18px]">photo_library</span><span>Content Library</span></a><a aria-current="page" class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg transition-colors bg-primary-container text-on-primary font-label-md" data-path="create-post" href="#"><span class="material-symbols-outlined text-[18px]">post_add</span><span>Create Post</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="content-calendar" href="#"><span class="material-symbols-outlined text-[18px]">calendar_month</span><span>Content Calendar</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="schedule-post" href="#"><span class="material-symbols-outlined text-[18px]">schedule_send</span><span>Schedule Post</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">AI Tools</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="ai-caption-generator" href="#"><span class="material-symbols-outlined text-[18px]">auto_awesome</span><span>AI Caption Generator</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="ai-comment-assistant" href="#"><span class="material-symbols-outlined text-[18px]">smart_toy</span><span>AI Comment Assistant</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="ai-insights" href="#"><span class="material-symbols-outlined text-[18px]">psychology</span><span>AI Insights</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Performance</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="post-analytics" href="#"><span class="material-symbols-outlined text-[18px]">insights</span><span>Post Analytics</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="account-analytics" href="#"><span class="material-symbols-outlined text-[18px]">query_stats</span><span>Account Analytics</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="best-time-to-post" href="#"><span class="material-symbols-outlined text-[18px]">speed</span><span>Best Time to Post</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="reports" href="#"><span class="material-symbols-outlined text-[18px]">summarize</span><span>Reports</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Engagement</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="comments-inbox" href="#"><span class="material-symbols-outlined text-[18px]">chat</span><span>Comments &amp; Inbox</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="automation" href="#"><span class="material-symbols-outlined text-[18px]">cyclone</span><span>Automation</span></a></nav><div class="px-space-sm py-1 font-label-sm text-label-sm text-outline uppercase tracking-wider">Preferences</div><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary font-label-md"><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="notifications" href="#"><span class="material-symbols-outlined text-[18px]">notifications</span><span>Notifications</span></a><a class="flex items-center gap-space-sm px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-label-md text-label-md" data-path="settings-profile" href="#"><span class="material-symbols-outlined text-[18px]">settings</span><span>Settings &amp; Profile</span></a></nav></div><div class="p-space-sm border-t border-outline-variant/20 bg-surface-container-low/50 flex-shrink-0 space-y-space-xs"><div class="flex items-center justify-between px-space-sm py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/20 text-on-surface"><div class="flex items-center gap-space-xs"><span class="material-symbols-outlined text-[18px] text-primary">domain</span><span class="font-label-md text-label-md">Lumina Agency</span></div><span class="material-symbols-outlined text-[16px] text-outline">unfold_more</span></div><div class="flex items-center justify-between p-space-xs rounded-lg bg-surface-container-lowest border border-outline-variant/20"><div class="flex items-center gap-space-xs min-w-0"><img alt="Profile" class="w-8 h-8 rounded-full object-cover flex-shrink-0" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM"/><div class="min-w-0"><p class="font-label-md text-label-md text-on-surface truncate">Sarah Jenkins</p><p class="font-caption text-caption text-on-surface-variant truncate">Marketing Lead</p></div></div><button class="p-1 text-on-surface-variant hover:text-on-surface rounded"><span class="material-symbols-outlined text-[18px]">help</span></button></div></div></aside><div class=""><header class="fixed top-0 left-0 right-0 h-14 bg-surface-container-lowest/95 backdrop-blur-md border-b border-outline-variant/20 z-40 flex items-center justify-between px-3">
+<div class="flex items-center gap-2">
+<button aria-label="Back to Dashboard" class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors">
+<span class="material-symbols-outlined text-[20px]">arrow_back</span>
+</button>
+<div class="flex flex-col">
+<div class="flex items-center gap-1.5">
+<span class="font-headline-md text-[16px] text-on-surface leading-tight font-bold">Create Post</span>
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+</div>
+<span class="font-caption text-[10px] text-on-surface-variant leading-tight">Draft • Lumina Studio</span>
+</div>
+</div>
+<div class="flex items-center gap-1.5">
+<div class="flex items-center gap-1 px-2 py-1 rounded-full bg-surface-container border border-outline-variant/30 text-on-surface">
+<div class="flex -space-x-1.5">
+<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-pink-100 text-pink-700 font-label-sm text-[8px] ring-1 ring-white font-bold">IG</span>
+<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-100 text-blue-700 font-label-sm text-[8px] ring-1 ring-white font-bold">FB</span>
+</div>
+<span class="font-label-sm text-[11px] font-medium text-on-surface">@lumina</span>
+</div>
+<button aria-label="More options" class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+</div>
+</header><main class="relative pt-14 pb-20 bg-background min-h-screen px-3 py-3"><div class="flex flex-col w-full"><!-- Mobile View Switcher (Tabs) -->
+<div class="sticky top-14 z-30 -mx-3 px-3 py-2 bg-surface-container-lowest/95 backdrop-blur-md border-b border-outline-variant/20 flex items-center justify-between gap-2">
+<div class="grid grid-cols-2 p-1 bg-surface-container rounded-xl w-full">
+<button class="py-1.5 px-3 rounded-lg bg-surface-container-lowest font-label-md text-[13px] text-on-surface shadow-xs font-semibold flex items-center justify-center gap-1.5 transition-all" id="mobileTabEdit">
+<span class="material-symbols-outlined text-[16px] text-primary">edit_note</span>
+<span>Edit Content</span>
+</button>
+<button class="py-1.5 px-3 rounded-lg text-on-surface-variant font-label-md text-[13px] hover:text-on-surface flex items-center justify-center gap-1.5 transition-all" id="mobileTabPreview">
+<span class="material-symbols-outlined text-[16px]">smartphone</span>
+<span>Live Preview</span>
+</button>
+</div>
+</div>
+<!-- Edit Workflow Section -->
+<div class="flex flex-col gap-3 pt-2" id="mobileEditSection">
+<!-- Publishing Targets Card -->
+<div class="bg-surface-container-lowest rounded-xl p-3 shadow-xs border border-outline-variant/20 flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-[11px] text-outline uppercase tracking-wider font-semibold">Publish Targets</span>
+<span class="font-caption text-[11px] text-tertiary font-medium flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">check_circle</span>
+        2 Accounts Connected
+      </span>
+</div>
+<div class="grid grid-cols-2 gap-2">
+<label class="flex items-center gap-2 p-2 rounded-lg bg-pink-50/70 border border-pink-100 cursor-pointer">
+<input checked="" class="w-3.5 h-3.5 rounded text-primary-container accent-primary-container cursor-pointer" type="checkbox"/>
+<div class="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 p-[1px] flex items-center justify-center flex-shrink-0">
+<img alt="IG profile" class="w-full h-full object-cover rounded-full bg-white" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAvLdyi5iLT1Tue-h56_VDH7R6viNw460Wh9QZiGYuHX0kAtFB01LpyUQDNTHdTnVEvqkCzAZHC8tgKndE0gKCeC-1OAmlxURQv6mfM-jSCRVmMyXNuxbkp3GvfRuiXk0UbwHT6EeGC7eo4kN2oMZOVL0pHTAJriyBJzyi6P0Qh7Q3am4k15m7h_Xrg4mRND6YmI7t4QQaDnAOj542PrFCLri8eAVz6duXF1SSa"/>
+</div>
+<div class="min-w-0 flex-1">
+<p class="font-label-sm text-[11px] text-on-surface font-semibold truncate">Instagram</p>
+<p class="font-caption text-[9px] text-pink-700 truncate">Feed &amp; Reels</p>
+</div>
+</label>
+<label class="flex items-center gap-2 p-2 rounded-lg bg-blue-50/70 border border-blue-100 cursor-pointer">
+<input checked="" class="w-3.5 h-3.5 rounded text-primary-container accent-primary-container cursor-pointer" type="checkbox"/>
+<div class="w-6 h-6 rounded-full bg-blue-600 p-[1px] flex items-center justify-center flex-shrink-0">
+<img alt="FB profile" class="w-full h-full object-cover rounded-full" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDxXy4_0FndyaBCUkQrCh3Oj-hA-RXxc9CglPpKT-VAGweHBMDQw08MwNMXLgyazgW9wR8TELFY_9t75pUEoj8eSlDvJp-CQaAajzTTqxdz9VCICMyEdx6YTrsH_V8anpuT27pzczwma1ITjSO2_DfGjJPCTIfxs7H0d2NJiUe9PmK2NyTe1-K_-0_qU1GGxQYKjW3tKrp9ZgIjZC-vKi0ZVJ59maUr-DcTGEt1"/>
+</div>
+<div class="min-w-0 flex-1">
+<p class="font-label-sm text-[11px] text-on-surface font-semibold truncate">Facebook</p>
+<p class="font-caption text-[9px] text-blue-700 truncate">Page Feed</p>
+</div>
+</label>
+</div>
+</div>
+<!-- Mobile Media Canvas Card -->
+<div class="bg-surface-container-lowest rounded-xl p-3 shadow-xs border border-outline-variant/20 flex flex-col gap-2.5">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-primary text-[18px]">perm_media</span>
+<span class="font-headline-md text-[14px] text-on-surface font-bold">Media Canvas</span>
+<span class="font-caption text-[11px] text-on-surface-variant">(1/10)</span>
+</div>
+<button class="text-primary font-label-sm text-[11px] font-semibold flex items-center gap-1 hover:underline">
+<span class="material-symbols-outlined text-[14px]">sync</span>
+        Replace
+      </button>
+</div>
+<!-- Image Preview with Overlay Badges -->
+<div class="relative rounded-xl overflow-hidden bg-surface-container-low border border-outline-variant/20 aspect-[4/5] max-h-[300px] mx-auto w-full flex items-center justify-center">
+<img alt="Selected post visual" class="w-full h-full object-cover" id="mobileMediaCanvasImg" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDH-aV7xV1KgxpWknofVunVuG0r2_-6e0tPKVBGurbh4BXOwt3FDjq3bSq82TH-iydME-6JfIn8NXlf-5A_Y9Rliwo4ze22SZbtzU_3eH2vbJ0D_ra0Z5AzNC2ezPgr13afJ0SuYFo-x64l5ecgGWRxvBmXgpAariztYpLZnv82_TxutPjizG5JbRkyMYm09kK5UNAVAETVDwQ7xsnskRK7N37Agr1AvRExiEF2"/>
+<span class="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-inverse-surface/80 text-inverse-on-surface font-caption text-[10px] backdrop-blur-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">aspect_ratio</span>
+        4:5 Portrait
+      </span>
+<span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-surface-container-lowest/90 text-on-surface font-caption text-[10px] shadow-xs">
+        2.4 MB · PNG
+      </span>
+</div>
+<!-- Mobile Aspect Ratio Selector Pills -->
+<div class="grid grid-cols-3 gap-1.5 pt-1">
+<button class="py-1.5 px-1 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-[11px] flex items-center justify-center gap-1 font-medium">
+<span class="w-3 h-3 rounded-xs bg-outline-variant inline-block"></span>
+        Square (1:1)
+      </button>
+<button class="py-1.5 px-1 rounded-lg bg-primary-container text-on-primary font-label-sm text-[11px] flex items-center justify-center gap-1 font-semibold shadow-xs">
+<span class="w-2.5 h-3.5 rounded-xs bg-surface inline-block"></span>
+        Portrait (4:5)
+      </button>
+<button class="py-1.5 px-1 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-[11px] flex items-center justify-center gap-1 font-medium">
+<span class="w-2 h-3.5 rounded-xs bg-outline-variant inline-block"></span>
+        Story (9:16)
+      </button>
+</div>
+</div>
+<!-- AI Caption Generation Banner -->
+<div class="rounded-xl bg-gradient-to-r from-primary-container via-secondary to-primary p-3 text-on-primary shadow-sm flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5 font-label-md text-[13px] font-semibold">
+<span class="material-symbols-outlined text-[18px] animate-spin-slow">auto_awesome</span>
+<span>AI Copy Assistant</span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-lowest/20 font-caption text-[9px] backdrop-blur-sm">
+        GPT-4o Vision
+      </span>
+</div>
+<div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+<button class="px-2.5 py-1 rounded-lg bg-surface-container-lowest text-primary font-label-sm text-[11px] font-semibold shadow-xs whitespace-nowrap">Minimalist</button>
+<button class="px-2.5 py-1 rounded-lg bg-surface-container-lowest/20 hover:bg-surface-container-lowest/30 text-on-primary font-label-sm text-[11px] whitespace-nowrap">Storyteller</button>
+<button class="px-2.5 py-1 rounded-lg bg-surface-container-lowest/20 hover:bg-surface-container-lowest/30 text-on-primary font-label-sm text-[11px] whitespace-nowrap">Viral Hook</button>
+</div>
+<button class="w-full py-2 px-3 rounded-lg bg-surface-container-lowest text-primary-container font-label-md text-[13px] font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all" id="mobileAiGenerateBtn">
+<span class="material-symbols-outlined text-[16px]">magic_button</span>
+<span>Generate AI Caption</span>
+</button>
+</div>
+<!-- Post Caption Editor Card -->
+<div class="bg-surface-container-lowest rounded-xl p-3 shadow-xs border border-outline-variant/20 flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<label class="font-label-md text-[13px] font-bold text-on-surface">Post Caption</label>
+<!-- Mini Toolbar -->
+<div class="flex items-center gap-0.5 bg-surface-container p-0.5 rounded-lg">
+<button class="w-5 h-5 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+<span class="material-symbols-outlined text-[13px]">format_bold</span>
+</button>
+<button class="w-5 h-5 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+<span class="material-symbols-outlined text-[13px]">format_italic</span>
+</button>
+<button class="w-5 h-5 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+<span class="material-symbols-outlined text-[13px]">sentiment_satisfied</span>
+</button>
+</div>
+</div>
+<div class="relative rounded-lg bg-surface-container-low p-2.5 focus-within:ring-2 focus-within:ring-primary-container/25 transition-all">
+<textarea class="w-full bg-transparent resize-none font-body-sm text-[13px] text-on-surface placeholder:text-outline focus:outline-none leading-relaxed" id="captionTextarea" placeholder="Write your caption or let AI generate one..." rows="4">Where architectural restraint meets human sanctuary. Morning light cascading across our newly finished Tribeca studio workspace. Crafted with salvaged white oak and hand-troweled lime wash.
+
+How does intentional light alter your creative momentum?</textarea>
+<div class="flex items-center justify-between pt-1.5 border-t border-outline-variant/20 mt-1">
+<span class="font-caption text-[10px] text-tertiary font-medium flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">spellcheck</span>
+          Readability: Grade 7
+        </span>
+<span class="font-caption text-[10px] text-on-surface-variant font-mono" id="charCounter">142 / 2,200</span>
+</div>
+</div>
+<!-- Hashtag Suggestions -->
+<div class="flex flex-col gap-1.5 pt-1">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-[11px] text-on-surface-variant font-semibold flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px] text-primary">tag</span>
+          Suggested Hashtags
+        </span>
+<button class="text-primary hover:underline font-label-sm text-[11px] font-semibold" id="addAllTagsBtn">+ Add All</button>
+</div>
+<div class="flex flex-wrap gap-1" id="tagCloudContainer">
+<button class="hashtag-pill px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-caption text-[11px] flex items-center gap-1">
+<span>#InteriorDesign</span>
+<span class="material-symbols-outlined text-[11px] text-outline">add</span>
+</button>
+<button class="hashtag-pill px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-caption text-[11px] flex items-center gap-1">
+<span>#ModernArchitecture</span>
+<span class="material-symbols-outlined text-[11px] text-outline">add</span>
+</button>
+<button class="hashtag-pill px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-caption text-[11px] flex items-center gap-1">
+<span>#MinimalSpaces</span>
+<span class="material-symbols-outlined text-[11px] text-outline">add</span>
+</button>
+</div>
+</div>
+<!-- First Comment Accordion -->
+<div class="mt-1 pt-2 border-t border-outline-variant/15 flex flex-col gap-1.5">
+<label class="flex items-center justify-between cursor-pointer">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-primary">forum</span>
+<span class="font-label-sm text-[12px] text-on-surface font-medium">Publish First Comment</span>
+</div>
+<input checked="" class="w-3.5 h-3.5 rounded text-primary-container accent-primary-container cursor-pointer" id="firstCommentCheckbox" type="checkbox"/>
+</label>
+<div class="flex flex-col gap-1" id="firstCommentBody">
+<input class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-low font-body-sm text-[11px] text-on-surface focus:outline-none" id="firstCommentTextarea" type="text" value="#LuminaStudio #NYCArchitecture #SustainableLiving #SoHoLoft"/>
+</div>
+</div>
+<!-- Geotag Location Pill Input -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low border border-outline-variant/15 mt-1">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-primary text-[16px]">location_on</span>
+<span class="font-body-sm text-[12px] text-on-surface" id="locationDisplay">SoHo, New York</span>
+</div>
+<button class="text-primary font-label-sm text-[11px] font-semibold hover:underline">Change</button>
+</div>
+</div>
+</div>
+<!-- Mobile Live Preview Section (hidden by default, toggled via tabs) -->
+<div class="hidden flex-col gap-3 pt-2" id="mobilePreviewSection">
+<!-- Platform Switch Tabs -->
+<div class="flex items-center justify-center gap-1 bg-surface-container p-0.5 rounded-lg">
+<button class="px-3 py-1 rounded-md bg-surface-container-lowest text-on-surface font-label-sm text-[12px] shadow-xs font-semibold" id="mPrevTabIg">Instagram Feed</button>
+<button class="px-3 py-1 rounded-md text-on-surface-variant font-label-sm text-[12px]" id="mPrevTabFb">Facebook Post</button>
+</div>
+<!-- Mobile Phone Mockup -->
+<div class="w-full max-w-[340px] mx-auto rounded-[2rem] p-2.5 bg-inverse-surface shadow-2xl flex flex-col items-center">
+<div class="w-20 h-3.5 bg-on-background rounded-full mb-1.5 flex items-center justify-center">
+<div class="w-2.5 h-2.5 rounded-full bg-surface-dim/30 mr-1.5"></div>
+<div class="w-1 h-1 rounded-full bg-surface-dim/40"></div>
+</div>
+<div class="w-full rounded-[1.4rem] bg-surface-container-lowest overflow-hidden flex flex-col font-body-sm text-on-surface">
+<!-- IG Header -->
+<div class="h-9 px-3 flex items-center justify-between border-b border-outline-variant/15 flex-shrink-0">
+<span class="font-headline-md text-[13px] font-bold tracking-tight">Instagram</span>
+<div class="flex items-center gap-2 text-on-surface">
+<span class="material-symbols-outlined text-[16px]">favorite</span>
+<span class="material-symbols-outlined text-[16px]">send</span>
+</div>
+</div>
+<!-- Post Author -->
+<div class="px-2.5 py-1.5 flex items-center justify-between">
+<div class="flex items-center gap-2">
+<div class="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 p-[1px]">
+<img alt="author" class="w-full h-full object-cover rounded-full" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDeRbxBGlncXaxv3s3zSXf7UjtxbKDLqKdAu1zIMvudb83jYAzwEl0Q8bV0RCtwEbV0BBFMCocpX0H5pIb-dJV3w4ojb2eGap-2GftErBI7l7HuAaKELfxLT-bztizIii3UmAFyJzCrgKOnJqvs6l4FnJaWdM3S47jPqPswGZTharJI9UrrKgKEiMUphIk8hqDMJSlP3wRPTs4RqLSqip0uW15Maxg32tERyGjZ"/>
+</div>
+<div class="flex flex-col">
+<span class="font-label-sm text-[11px] font-bold text-on-surface leading-tight">lumina_studio</span>
+<span class="font-caption text-[9px] text-on-surface-variant leading-tight">SoHo, New York</span>
+</div>
+</div>
+<span class="material-symbols-outlined text-[15px] text-outline">more_horiz</span>
+</div>
+<!-- Feed Image -->
+<div class="aspect-[4/5] w-full bg-surface-dim overflow-hidden">
+<img alt="Feed preview" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBXS7ZHoR8dgpZvx1ynpDdEvm3K7MOYvPLxoC6d_hEuo_DWL_9XOMZBRacqrFRuK1ZQHIldrmKbmyGPHVb1XhK3vuiW4m04K2S_UmVgVmcxkMe91GL5i0uk2c7ICBf5l4oudzGojofkhegBIqxQeyK2g2TrV0gWfEDiVcz4vENWtM7zY1WrxVtur7ZspjxSFSopzUj6SW9TkeydyU3vZx4mWbD99V1JYtBY75DE"/>
+</div>
+<!-- Feed Actions -->
+<div class="px-2.5 pt-2 pb-1 flex items-center justify-between">
+<div class="flex items-center gap-2.5 text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-rose-500">favorite</span>
+<span class="material-symbols-outlined text-[18px]">chat_bubble</span>
+<span class="material-symbols-outlined text-[18px]">near_me</span>
+</div>
+<span class="material-symbols-outlined text-[18px]">bookmark</span>
+</div>
+<!-- Caption preview -->
+<div class="px-2.5 pb-2.5 flex flex-col gap-1">
+<span class="font-label-sm text-[10px] font-bold">Liked by elena_arch and 48 others</span>
+<p class="font-body-sm text-[10px] leading-[14px] text-on-surface">
+<span class="font-bold mr-1">lumina_studio</span>
+<span id="previewCaptionText">Where architectural restraint meets human sanctuary...</span>
+</p>
+<span class="font-caption text-[8px] text-outline uppercase tracking-wider">Just now · Scheduled</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Mobile Bottom Sticky Action Dock (390px Optimized) -->
+<div class="fixed bottom-0 left-0 right-0 h-16 bg-surface-container-lowest/95 backdrop-blur-md border-t border-outline-variant/20 px-3 flex items-center justify-between gap-2 z-40 shadow-lg">
+<button class="flex-1 py-2 px-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors">
+<span class="material-symbols-outlined text-[16px]">bookmark_border</span>
+<span>Save Draft</span>
+</button>
+<button class="flex-[1.6] py-2 px-3 rounded-xl bg-primary-container hover:bg-primary text-on-primary font-label-md text-[13px] font-bold flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all">
+<span class="material-symbols-outlined text-[17px]">rocket_launch</span>
+<span>Publish Now</span>
+</button>
+</div></div>
+<script>
+  // Interactive UI Script for Instant Feedback
+  (function() {
+    const captionInput = document.getElementById('captionTextarea');
+    const charCounter = document.getElementById('charCounter');
+    const previewCaption = document.getElementById('previewCaptionText');
+    const locationInput = document.getElementById('locationInput');
+    const previewLoc = document.getElementById('previewLocationLabel');
+    const firstCommentInput = document.getElementById('firstCommentTextarea');
+    const previewFirstComment = document.getElementById('previewFirstCommentText');
+    const firstCommentCheck = document.getElementById('firstCommentCheckbox');
+    const firstCommentBody = document.getElementById('firstCommentBody');
+    const firstCommentPreviewBox = document.getElementById('previewFirstCommentContainer');
+    const addAllTagsBtn = document.getElementById('addAllTagsBtn');
+    const aiBtn = document.getElementById('aiGenerateBtn');
+    const runAiBtn = document.getElementById('runAiPrompt');
+
+    // Live Text Binding for Caption
+    if (captionInput && previewCaption && charCounter) {
+      captionInput.addEventListener('input', function() {
+        const text = captionInput.value;
+        charCounter.textContent = `${text.length} / 2,200`;
+        previewCaption.textContent = text.length > 0 ? text : 'Start writing your post caption...';
+      });
+    }
+
+    // Live Location Binding
+    if (locationInput && previewLoc) {
+      locationInput.addEventListener('input', function() {
+        previewLoc.textContent = locationInput.value || 'Add location';
+      });
+    }
+
+    // First Comment Accordion & Preview Syncer
+    if (firstCommentCheck && firstCommentBody && firstCommentPreviewBox) {
+      firstCommentCheck.addEventListener('change', function() {
+        if (firstCommentCheck.checked) {
+          firstCommentBody.style.display = 'flex';
+          firstCommentPreviewBox.style.display = 'flex';
+        } else {
+          firstCommentBody.style.display = 'none';
+          firstCommentPreviewBox.style.display = 'none';
+        }
+      });
+    }
+
+    if (firstCommentInput && previewFirstComment) {
+      firstCommentInput.addEventListener('input', function() {
+        previewFirstComment.textContent = firstCommentInput.value || '';
+      });
+    }
+
+    // Add All Hashtags Action
+    if (addAllTagsBtn && captionInput) {
+      addAllTagsBtn.addEventListener('click', function() {
+        const defaultTags = '\n\n#InteriorDesign #ModernArchitecture #MinimalSpaces #DesignInspo';
+        if (!captionInput.value.includes('#InteriorDesign')) {
+          captionInput.value += defaultTags;
+          captionInput.dispatchEvent(new Event('input'));
+        }
+      });
+    }
+
+    // AI Caption Auto Generation Simulation
+    const aiGenerations = [
+      "Light, shadow, and architectural serenity. Exploring how raw materials and unadorned surfaces cultivate mindfulness in our latest studio completion. Where is your favorite reading nook?",
+      "Simplicity is the keynote of all true elegance. Step inside our newly renovated SoHo workspace designed with organic warmth, Scandinavian oak, and tailored acoustic tranquility.",
+      "Framing the quiet hours. Architectural simplicity invites mental clarity. Discover the interplay of natural ambient light and handcrafted joinery."
+    ];
+    let aiIndex = 0;
+
+    function triggerAiDraft() {
+      if (!captionInput) return;
+      captionInput.value = aiGenerations[aiIndex % aiGenerations.length];
+      aiIndex++;
+      captionInput.dispatchEvent(new Event('input'));
+    }
+
+    if (aiBtn) aiBtn.addEventListener('click', triggerAiDraft);
+    if (runAiBtn) runAiBtn.addEventListener('click', triggerAiDraft);
+
+    // Aspect Ratio Buttons Toggle Active UI
+    const ratioBtns = document.querySelectorAll('.ratio-btn');
+    ratioBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        ratioBtns.forEach(b => {
+          b.classList.remove('bg-primary-container', 'text-on-primary', 'shadow-sm');
+          b.classList.add('bg-surface-container', 'text-on-surface-variant');
+        });
+        btn.classList.add('bg-primary-container', 'text-on-primary', 'shadow-sm');
+        btn.classList.remove('bg-surface-container', 'text-on-surface-variant');
+      });
+    });
+
+    // Preview Platform Switch Tabs
+    const previewBtns = document.querySelectorAll('.preview-tab-btn');
+    previewBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        previewBtns.forEach(b => {
+          b.classList.remove('bg-surface-container-lowest', 'text-on-surface', 'shadow-2xs', 'font-semibold');
+          b.classList.add('text-on-surface-variant');
+        });
+        btn.classList.add('bg-surface-container-lowest', 'text-on-surface', 'shadow-2xs', 'font-semibold');
+        btn.classList.remove('text-on-surface-variant');
+      });
+    });
+  })();
+</script></main></div></body></html>

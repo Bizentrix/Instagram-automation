@@ -1,0 +1,118 @@
+from rest_framework import serializers
+from django.contrib.auth.models import User
+from .models import Organization, UserProfile, TeamMember, BrandVoiceSettings
+
+class UserSerializer(serializers.ModelSerializer):
+    role = serializers.CharField(source='profile.role', read_only=True)
+    avatar_url = serializers.CharField(source='profile.avatar_url', read_only=True)
+    avatar = serializers.CharField(source='profile.avatar_url', read_only=True)
+    organization_id = serializers.IntegerField(source='profile.organization_id', read_only=True)
+    name = serializers.SerializerMethodField()
+    organization = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = (
+            'id',
+            'username',
+            'email',
+            'first_name',
+            'last_name',
+            'name',
+            'role',
+            'avatar_url',
+            'avatar',
+            'organization_id',
+            'organization',
+        )
+
+    def get_name(self, obj):
+        full = f"{obj.first_name} {obj.last_name}".strip()
+        return full or obj.username or obj.email
+
+    def get_organization(self, obj):
+        profile = getattr(obj, 'profile', None)
+        if profile and profile.organization_id:
+            return profile.organization.name
+        membership = obj.memberships.select_related('organization').first()
+        return membership.organization.name if membership else ''
+
+
+class BrandVoiceSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BrandVoiceSettings
+        fields = '__all__'
+
+class OrganizationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Organization
+        fields = '__all__'
+
+class RegisterSerializer(serializers.Serializer):
+    fullName = serializers.CharField(required=True)
+    email = serializers.EmailField(required=True)
+    password = serializers.CharField(write_only=True, required=True)
+    orgName = serializers.CharField(required=False, default='My Agency')
+
+    def create(self, validated_data):
+        email = validated_data['email']
+        username = email.split('@')[0]
+        # Ensure unique username
+        base_username = username
+        counter = 1
+        while User.objects.filter(username=username).exists():
+            username = f"{base_username}{counter}"
+            counter += 1
+
+        user = User.objects.create_user(
+            username=username,
+            email=email,
+            password=validated_data['password'],
+            first_name=validated_data.get('fullName', '')
+        )
+
+        org_slug = validated_data.get('orgName', 'my-agency').lower().replace(' ', '-')
+        base_slug = org_slug
+        c = 1
+        while Organization.objects.filter(slug=org_slug).exists():
+            org_slug = f"{base_slug}-{c}"
+            c += 1
+
+        org = Organization.objects.create(
+            name=validated_data.get('orgName', 'My Agency'),
+            slug=org_slug
+        )
+
+        UserProfile.objects.create(
+            user=user,
+            organization=org,
+            role='Agency Admin'
+        )
+
+        TeamMember.objects.create(
+            organization=org,
+            user=user,
+            role='owner'
+        )
+
+        BrandVoiceSettings.objects.get_or_create(
+            organization=org,
+            defaults={'brand_prompt': org.brand_voice or ''},
+        )
+
+        return user
+
+
+class TeamMemberSerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+    email = serializers.EmailField(source='user.email', read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True)
+    role_label = serializers.CharField(source='get_role_display', read_only=True)
+
+    class Meta:
+        model = TeamMember
+        fields = ('id', 'name', 'email', 'username', 'role', 'role_label', 'joined_at')
+
+    def get_name(self, obj):
+        full = f"{obj.user.first_name} {obj.user.last_name}".strip()
+        return full or obj.user.username or obj.user.email
