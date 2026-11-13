@@ -308,9 +308,17 @@ export default function CreatePost() {
   const handleMediaFile = async (file) => {
     if (!file) return;
     setIsUploadingMedia(true);
-    setUploadProgress(10);
+    setUploadProgress(20);
     setMediaUploadError('');
     setAiCaptionError('');
+
+    // Instant local preview in 0ms so user sees image immediately
+    const isVideo = file.type.startsWith('video');
+    const localUrl = URL.createObjectURL(file);
+    setMediaUrl((prev) => prev || localUrl);
+    setMediaType(isVideo ? 'video' : 'image');
+    setMediaName(file.name);
+    if (isVideo) setAspectRatio('9:16');
 
     try {
       const data = await contentService.uploadMedia(file, file.name, 'composer', (evt) => {
@@ -319,13 +327,21 @@ export default function CreatePost() {
         }
       });
       const normalized = applySelectedMediaAsset(data);
+
+      // Instantly clear uploading state so it doesn't linger at 100%
+      setIsUploadingMedia(false);
+      setUploadProgress(null);
       showToast(`Uploaded ${file.name}`, 'success');
+
       if (normalized?.id) {
-        await runAiCaption({
+        // Run AI caption generator asynchronously in the background
+        runAiCaption({
           assetId: normalized.id,
           assetUrl: normalized.fileUrl,
           tone: aiTone,
           isAutoFill: true,
+        }).catch((err) => {
+          console.warn('Auto AI caption generation notice:', err);
         });
       }
     } catch (err) {

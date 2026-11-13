@@ -30,6 +30,41 @@ def get_gemini_client():
     return genai.Client(api_key=api_key)
 
 
+FLASH_MODELS = [
+    os.getenv('GEMINI_MODEL', '').strip() or 'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-2.5-flash',
+]
+# Remove duplicates while preserving priority order
+FLASH_MODELS = list(dict.fromkeys([m for m in FLASH_MODELS if m]))
+
+
+def _call_gemini_with_fallback(client, contents, config=None):
+    last_exc = None
+    for model_name in FLASH_MODELS:
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).lower()
+            if (
+                '404' in msg
+                or '503' in msg
+                or 'unavailable' in msg
+                or 'not_found' in msg
+                or 'no longer available' in msg
+            ):
+                continue
+            raise exc
+    if last_exc:
+        raise last_exc
+
+
 def _strip_code_fence(text):
     clean = (text or '').strip()
     if clean.startswith('```json'):
@@ -414,8 +449,8 @@ Every viral_score must be an integer 1-100 and hashtags an array of 4-6 clean ha
         contents.extend(media_parts)
 
     try:
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
+        response = _call_gemini_with_fallback(
+            client=client,
             contents=contents,
             config=types.GenerateContentConfig(response_mime_type='application/json'),
         )
@@ -496,8 +531,8 @@ def generate_comment_reply(
         "Generate a single ready-to-post, natural, on-brand public reply in under 45 words. Return only the reply text."
     )
     try:
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
+        response = _call_gemini_with_fallback(
+            client=client,
             contents=prompt,
         )
         reply = (response.text or '').strip().strip('"')
@@ -532,8 +567,8 @@ Return STRICTLY valid JSON (no markdown fences):
 """.strip()
 
     try:
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
+        response = _call_gemini_with_fallback(
+            client=client,
             contents=prompt,
             config=types.GenerateContentConfig(response_mime_type='application/json'),
         )
@@ -625,8 +660,8 @@ Provide 2-3 items each for positive_momentum, bottlenecks, recommendations, and 
 """.strip()
 
     try:
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
+        response = _call_gemini_with_fallback(
+            client=client,
             contents=prompt,
             config=types.GenerateContentConfig(response_mime_type='application/json'),
         )
