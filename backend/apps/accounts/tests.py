@@ -215,3 +215,114 @@ class Step1DatabaseSchemaTests(TestCase):
         self.assertIn('account', joined)
         self.assertIn('status', joined)
         self.assertIn('schedul', joined)
+
+
+class ProfileAndTeamViewTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+
+        self.org = Organization.objects.create(
+            name='Lumina Studio',
+            slug='lumina-studio',
+            brand_voice='Bold, refined, and authentic.',
+        )
+        self.owner = User.objects.create_user(
+            username='owner_user',
+            email='owner@lumina.io',
+            password='InitialPassword@2026',
+            first_name='Owner',
+            last_name='User',
+        )
+        self.profile = UserProfile.objects.create(
+            user=self.owner,
+            organization=self.org,
+            role='Director',
+            avatar_url='https://example.com/avatar.png',
+        )
+        self.owner_member = TeamMember.objects.create(
+            organization=self.org,
+            user=self.owner,
+            role='owner',
+        )
+
+    def test_get_and_patch_profile(self):
+        self.client.force_authenticate(user=self.owner)
+
+        # GET profile
+        res = self.client.get('/api/auth/profile/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['name'], 'Owner User')
+        self.assertEqual(res.data['role'], 'Director')
+        self.assertEqual(res.data['avatar_url'], 'https://example.com/avatar.png')
+
+        # PATCH profile name and role
+        res_patch = self.client.patch('/api/auth/profile/', {
+            'name': 'Sarah Jenkins',
+            'role': 'Creative Director',
+            'avatar_url': 'https://example.com/sarah.png',
+        })
+        self.assertEqual(res_patch.status_code, 200)
+        self.owner.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(self.owner.first_name, 'Sarah Jenkins')
+        self.assertEqual(self.profile.role, 'Creative Director')
+        self.assertEqual(self.profile.avatar_url, 'https://example.com/sarah.png')
+
+    def test_profile_password_change(self):
+        self.client.force_authenticate(user=self.owner)
+
+        # Bad current password
+        res_bad = self.client.patch('/api/auth/profile/', {
+            'current_password': 'WrongPassword',
+            'new_password': 'NewPassword@2026',
+        })
+        self.assertEqual(res_bad.status_code, 400)
+
+        # Good password
+        res_good = self.client.patch('/api/auth/profile/', {
+            'current_password': 'InitialPassword@2026',
+            'new_password': 'NewPassword@2026',
+        })
+        self.assertEqual(res_good.status_code, 200)
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.check_password('NewPassword@2026'))
+
+    def test_team_member_lifecycle(self):
+        self.client.force_authenticate(user=self.owner)
+
+        # GET team
+        res = self.client.get('/api/auth/team/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.data['members']), 1)
+        self.assertEqual(res.data['organization']['name'], 'Lumina Studio')
+
+        # PATCH team (organization and brand voice)
+        res_patch = self.client.patch('/api/auth/team/', {
+            'organization_name': 'Lumina Global Studio',
+            'brand_voice': 'Ultra-modern, minimalist, punchy.',
+        })
+        self.assertEqual(res_patch.status_code, 200)
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.name, 'Lumina Global Studio')
+        self.assertEqual(self.org.brand_voice, 'Ultra-modern, minimalist, punchy.')
+
+        # POST invite member
+        res_invite = self.client.post('/api/auth/team/', {
+            'email': 'mark@lumina.io',
+            'name': 'Mark Editor',
+            'role': 'editor',
+        })
+        self.assertEqual(res_invite.status_code, 201)
+        self.assertEqual(TeamMember.objects.filter(organization=self.org).count(), 2)
+        invited_member_id = res_invite.data['member']['id']
+
+        # DELETE cannot remove last owner
+        res_del_owner = self.client.delete(f'/api/auth/team/?id={self.owner_member.id}')
+        self.assertEqual(res_del_owner.status_code, 400)
+
+        # DELETE invited member
+        res_del = self.client.delete(f'/api/auth/team/?id={invited_member_id}')
+        self.assertEqual(res_del.status_code, 204)
+        self.assertEqual(TeamMember.objects.filter(organization=self.org).count(), 1)
+

@@ -82,9 +82,55 @@ class ProfileView(views.APIView):
 
     def patch(self, request):
         user = request.user
-        if 'name' in request.data:
-            user.first_name = request.data['name']
+        user_updated_fields = []
+
+        name = request.data.get('name') or request.data.get('first_name')
+        if name is not None:
+            user.first_name = name.strip()
+            user_updated_fields.append('first_name')
+
+        if 'last_name' in request.data:
+            user.last_name = (request.data.get('last_name') or '').strip()
+            user_updated_fields.append('last_name')
+
+        if 'email' in request.data:
+            email = (request.data.get('email') or '').strip().lower()
+            if email and email != user.email:
+                try:
+                    validate_email(email)
+                    if User.objects.filter(email__iexact=email).exclude(id=user.id).exists():
+                        return Response({'detail': 'Email is already in use by another account.'}, status=status.HTTP_400_BAD_REQUEST)
+                    user.email = email
+                    user_updated_fields.append('email')
+                except ValidationError:
+                    return Response({'detail': 'Invalid email address.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        current_password = request.data.get('current_password')
+        new_password = request.data.get('new_password')
+        if current_password or new_password:
+            if not current_password or not new_password:
+                return Response({'detail': 'Both current password and new password are required.'}, status=status.HTTP_400_BAD_REQUEST)
+            if not user.check_password(current_password):
+                return Response({'detail': 'Current password is incorrect.'}, status=status.HTTP_400_BAD_REQUEST)
+            if len(new_password) < 6:
+                return Response({'detail': 'New password must be at least 6 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+            user.set_password(new_password)
+            user_updated_fields.append('password')
+
+        if user_updated_fields:
             user.save()
+
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile_updated_fields = []
+        if 'avatar_url' in request.data:
+            profile.avatar_url = (request.data.get('avatar_url') or '').strip()
+            profile_updated_fields.append('avatar_url')
+        if 'role' in request.data:
+            profile.role = (request.data.get('role') or '').strip()
+            profile_updated_fields.append('role')
+        if profile_updated_fields:
+            profile.save(update_fields=profile_updated_fields)
+
         return Response(UserSerializer(user).data)
 
 class LogoutView(views.APIView):
