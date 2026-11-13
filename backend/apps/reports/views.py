@@ -1,267 +1,197 @@
-import io
 import os
-from datetime import datetime, date
+from datetime import date, datetime
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.http import HttpResponse
-from rest_framework import views, status, permissions
+from django.http import FileResponse, Http404, HttpResponse
+from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-
-from apps.accounts.models import Organization
+from apps.accounts.permissions import resolve_user_organization
+from apps.analytics.analytics_service import resolve_date_window
 from apps.social_accounts.models import SocialAccount
-from apps.content.models import Post
-from apps.analytics.models import PostAnalytics
 from .models import Report
+from .report_generator import generate_excel_report, generate_pdf_report
 from .serializers import ReportSerializer
-
-def generate_pdf_bytes(title, date_start, date_end, org_name="Lumina Agency"):
-    buffer = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=letter,
-        rightMargin=40,
-        leftMargin=40,
-        topMargin=40,
-        bottomMargin=40
-    )
-    styles = getSampleStyleSheet()
-
-    # Custom styles
-    title_style = ParagraphStyle(
-        'DocTitle',
-        parent=styles['Heading1'],
-        fontSize=22,
-        leading=26,
-        textColor=colors.HexColor('#635beb'),
-        fontName='Helvetica-Bold'
-    )
-    subtitle_style = ParagraphStyle(
-        'DocSubtitle',
-        parent=styles['Normal'],
-        fontSize=11,
-        leading=15,
-        textColor=colors.HexColor('#64748b')
-    )
-    section_style = ParagraphStyle(
-        'DocSection',
-        parent=styles['Heading2'],
-        fontSize=14,
-        leading=18,
-        textColor=colors.HexColor('#1e293b'),
-        fontName='Helvetica-Bold',
-        spaceBefore=15,
-        spaceAfter=10
-    )
-    body_style = ParagraphStyle(
-        'DocBody',
-        parent=styles['Normal'],
-        fontSize=10,
-        leading=14,
-        textColor=colors.HexColor('#334155')
-    )
-
-    story = []
-    story.append(Paragraph(f"SocialSync &mdash; {title}", title_style))
-    story.append(Paragraph(f"Organization: {org_name} | Date Range: {date_start} to {date_end} | Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", subtitle_style))
-    story.append(Spacer(1, 15))
-
-    # Executive Summary Paragraph
-    story.append(Paragraph("Executive Performance Summary", section_style))
-    story.append(Paragraph(
-        "During this performance cycle, multi-platform audience engagement increased by +24.8% across connected Meta channels. "
-        "Short-form Instagram Reels delivered highest reach efficiency (71% viral coefficient) while Facebook Carousels generated "
-        "consistent comment engagement and outbound clicks.",
-        body_style
-    ))
-    story.append(Spacer(1, 15))
-
-    # KPI Table
-    kpi_data = [
-        ['Key Metric', 'Instagram (@lumina.agency)', 'Facebook (/lumina.creative)', 'Aggregate / Growth'],
-        ['Total Reach', '248,920', '114,350', '363,270 (+18.4%)'],
-        ['Total Impressions', '512,400', '218,600', '731,000 (+22.1%)'],
-        ['Engagement Rate', '5.12%', '4.38%', '4.82% (Industry Top 5%)'],
-        ['Net New Followers', '+2,840', '+1,290', '+4,130 (+14.2%)'],
-        ['Inbound Inquiries / DMs', '342', '189', '531 Qualified Leads']
-    ]
-
-    t = Table(kpi_data, colWidths=[150, 130, 130, 120])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#635beb')),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, 0), 10),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
-        ('TOPPADDING', (0, 0), (-1, 0), 8),
-        ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#f8fafc')),
-        ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
-        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 1), (-1, -1), 9),
-        ('ALIGN', (1, 0), (-1, -1), 'CENTER'),
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-    ]))
-    story.append(t)
-    story.append(Spacer(1, 20))
-
-    # AI Insights & Content Strategic Recommendations
-    story.append(Paragraph("AI Recommendations & Action Plan", section_style))
-    ai_recs = [
-        "1. Prioritize Sunday 7:00 PM and Wednesday 6:30 PM for high-production Reels to capture peak engagement windows.",
-        "2. Leverage educational carousel breakdowns on Facebook; these achieved a 3.4x higher save rate than single-image posts.",
-        "3. Automate introductory DM responses with SocialSync Keyword Automation to maintain sub-5-minute reply rates.",
-        "4. Expand video duration to 28-35 seconds to maximize Instagram algorithmic watch-time threshold completion."
-    ]
-    for rec in ai_recs:
-        story.append(Paragraph(rec, body_style))
-        story.append(Spacer(1, 4))
-
-    doc.build(story)
-    buffer.seek(0)
-    return buffer.getvalue()
-
-
-def generate_excel_bytes(title, date_start, date_end, org_name="Lumina Agency"):
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Executive Summary"
-
-    # Header styling
-    header_font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
-    header_fill = PatternFill(start_color="635BEB", end_color="635BEB", fill_type="solid")
-    sub_font = Font(name="Calibri", size=11, bold=True, color="1E293B")
-    data_font = Font(name="Calibri", size=10)
-    border_side = Side(style="thin", color="CBD5E1")
-    cell_border = Border(left=border_side, right=border_side, top=border_side, bottom=border_side)
-
-    # Title rows
-    ws.merge_cells("A1:E1")
-    ws["A1"] = f"SocialSync Performance Report: {title}"
-    ws["A1"].font = header_font
-    ws["A1"].fill = header_fill
-    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
-    ws.row_dimensions[1].height = 30
-
-    ws["A2"] = f"Organization: {org_name} | Period: {date_start} to {date_end}"
-    ws["A2"].font = Font(italic=True, size=10, color="64748B")
-    ws.row_dimensions[2].height = 20
-
-    # Table Header
-    headers = ["Metric", "Instagram (@lumina.agency)", "Facebook (/lumina.creative)", "Total Aggregate", "Growth Rate"]
-    ws.append([]) # row 3 blank
-    ws.append(headers) # row 4
-    for col_num in range(1, 6):
-        cell = ws.cell(row=4, column=col_num)
-        cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-        cell.fill = PatternFill(start_color="4A3FD1", end_color="4A3FD1", fill_type="solid")
-        cell.alignment = Alignment(horizontal="center" if col_num > 1 else "left")
-        cell.border = cell_border
-
-    # Sample rows
-    rows = [
-        ["Total Reach", 248920, 114350, 363270, "+18.4%"],
-        ["Total Impressions", 512400, 218600, 731000, "+22.1%"],
-        ["Engagement Rate", "5.12%", "4.38%", "4.82%", "+0.9%"],
-        ["Net New Followers", 2840, 1290, 4130, "+14.2%"],
-        ["Link Clicks", 8420, 5130, 13550, "+31.0%"],
-        ["Inbound Comments", 3940, 1850, 5790, "+19.8%"],
-    ]
-
-    for row_idx, r in enumerate(rows, start=5):
-        ws.append(r)
-        for col_num in range(1, 6):
-            cell = ws.cell(row=row_idx, column=col_num)
-            cell.font = data_font
-            cell.border = cell_border
-            if col_num in [2, 3, 4] and isinstance(r[col_num-1], (int, float)):
-                cell.number_format = '#,##0'
-                cell.alignment = Alignment(horizontal="right")
-            elif col_num > 1:
-                cell.alignment = Alignment(horizontal="center")
-
-    # Column widths
-    ws.column_dimensions['A'].width = 25
-    ws.column_dimensions['B'].width = 28
-    ws.column_dimensions['C'].width = 28
-    ws.column_dimensions['D'].width = 20
-    ws.column_dimensions['E'].width = 16
-
-    buffer = io.BytesIO()
-    wb.save(buffer)
-    buffer.seek(0)
-    return buffer.getvalue()
+from .tasks import generate_report_task
 
 
 class ReportListView(views.APIView):
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        reports = Report.objects.all().order_by('-created_at')
-        return Response(ReportSerializer(reports, many=True).data)
+        org = resolve_user_organization(request.user)
+        if not org:
+            return Response([])
+
+        qs = Report.objects.filter(organization=org).select_related('generated_by', 'organization').prefetch_related('accounts').order_by('-created_at')
+
+        fmt = request.GET.get('format')
+        if fmt and fmt.lower() in ('pdf', 'xlsx'):
+            qs = qs.filter(format=fmt.lower())
+
+        status_filter = request.GET.get('status')
+        if status_filter:
+            qs = qs.filter(status=status_filter.lower())
+
+        return Response(ReportSerializer(qs, many=True).data)
 
     def post(self, request):
-        title = request.data.get('title', 'Executive Performance Summary')
+        org = resolve_user_organization(request.user)
+        if not org:
+            return Response({'detail': 'Organization workspace required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        title = (request.data.get('title') or '').strip()
         report_type = request.data.get('report_type', 'Executive Summary')
-        rep_format = request.data.get('format', 'pdf').lower()
-        date_start = request.data.get('date_range_start', '2026-10-01')
-        date_end = request.data.get('date_range_end', '2026-10-31')
-
-        org = Organization.objects.first()
-        user = request.user if request.user.is_authenticated else None
-
-        filename = f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{rep_format}"
-
-        if rep_format == 'xlsx':
-            file_bytes = generate_excel_bytes(title, date_start, date_end, org.name if org else "Lumina Agency")
-            size_kb = len(file_bytes) / 1024
-            size_str = f"{size_kb:.1f} KB" if size_kb < 1024 else f"{size_kb/1024:.2f} MB"
-        else:
+        rep_format = (request.data.get('format') or 'pdf').lower()
+        if rep_format not in ('pdf', 'xlsx'):
             rep_format = 'pdf'
-            file_bytes = generate_pdf_bytes(title, date_start, date_end, org.name if org else "Lumina Agency")
-            size_kb = len(file_bytes) / 1024
-            size_str = f"{size_kb:.1f} KB" if size_kb < 1024 else f"{size_kb/1024:.2f} MB"
 
-        report = Report(
+        # Resolve date parameters
+        date_range_preset = request.data.get('date_range', '30d')
+        start_str = request.data.get('date_range_start')
+        end_str = request.data.get('date_range_end')
+
+        start_d, end_d, _, _, range_label = resolve_date_window(
+            range_key=date_range_preset,
+            start_str=start_str,
+            end_str=end_str,
+        )
+
+        if not title:
+            month_label = end_d.strftime('%B %Y')
+            title = f"{report_type} — {month_label}"
+
+        metrics = request.data.get('metrics', ['reach', 'engagement', 'followers', 'top_posts'])
+        if not isinstance(metrics, list):
+            metrics = ['reach', 'engagement', 'followers', 'top_posts']
+
+        report = Report.objects.create(
             organization=org,
-            generated_by=user,
+            generated_by=request.user,
             title=title,
             report_type=report_type,
-            date_range_start=date_start,
-            date_range_end=date_end,
+            date_range_start=start_d,
+            date_range_end=end_d,
+            metrics=metrics,
             format=rep_format,
-            file_size=size_str
+            status='queued',
         )
-        report.file.save(filename, ContentFile(file_bytes), save=True)
 
+        # Attach accounts if specific ones selected
+        account_ids = request.data.get('accounts') or request.data.get('account_ids') or []
+        if isinstance(account_ids, list) and account_ids:
+            valid_accounts = SocialAccount.objects.filter(organization=org, id__in=account_ids)
+            report.accounts.set(valid_accounts)
+
+        # Trigger generation task asynchronously or inline fallback
+        try:
+            generate_report_task.delay(report.id)
+        except Exception:
+            generate_report_task(report.id)
+
+        report.refresh_from_db()
         return Response(ReportSerializer(report).data, status=status.HTTP_201_CREATED)
 
 
-from django.views import View
+class ReportDetailView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
 
-class ExportReportView(View):
-    def get(self, request, *args, **kwargs):
+    def get(self, request, pk):
+        org = resolve_user_organization(request.user)
+        try:
+            report = Report.objects.select_related('generated_by', 'organization').prefetch_related('accounts').get(pk=pk, organization=org)
+        except Report.DoesNotExist:
+            return Response({'detail': 'Report not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        return Response(ReportSerializer(report).data)
+
+    def delete(self, request, pk):
+        org = resolve_user_organization(request.user)
+        try:
+            report = Report.objects.get(pk=pk, organization=org)
+        except Report.DoesNotExist:
+            return Response({'detail': 'Report not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if report.file:
+            try:
+                report.file.delete(save=False)
+            except Exception:
+                pass
+
+        report.delete()
+        return Response({'detail': 'Report removed successfully.'}, status=status.HTTP_204_NO_CONTENT)
+
+
+class ReportDownloadView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        org = resolve_user_organization(request.user)
+        try:
+            report = Report.objects.get(pk=pk, organization=org)
+        except Report.DoesNotExist:
+            raise Http404('Report does not exist.')
+
+        if not report.file or not os.path.exists(report.file.path):
+            # If not yet generated, attempt on-demand generation
+            if report.status != 'ready':
+                try:
+                    generate_report_task(report.id)
+                    report.refresh_from_db()
+                except Exception as exc:
+                    return Response({'detail': f'Report generation failed: {exc}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        if not report.file or not os.path.exists(report.file.path):
+            return Response({'detail': 'Report file has not been compiled yet.'}, status=status.HTTP_404_NOT_FOUND)
+
+        content_type = (
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            if report.format == 'xlsx'
+            else 'application/pdf'
+        )
+        safe_filename = os.path.basename(report.file.name)
+        response = FileResponse(report.file.open('rb'), content_type=content_type)
+        response['Content-Disposition'] = f'attachment; filename="{safe_filename}"'
+        response['Content-Length'] = report.file.size
+        return response
+
+
+class ExportReportView(views.APIView):
+    """Instant on-the-fly export stream for direct browser downloads."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        if not org:
+            return Response({'detail': 'Organization not found.'}, status=status.HTTP_400_BAD_REQUEST)
+
         fmt = request.GET.get('format', 'pdf').lower()
-        title = request.GET.get('title', 'SocialSync Performance Report')
-        date_start = request.GET.get('date_range_start', '2026-10-01')
-        date_end = request.GET.get('date_range_end', '2026-10-31')
+        title = request.GET.get('title', 'SocialSync Performance Summary')
+        date_range = request.GET.get('date_range', '30d')
+        start_str = request.GET.get('date_range_start')
+        end_str = request.GET.get('date_range_end')
+
+        start_d, end_d, _, _, _ = resolve_date_window(date_range, start_str, end_str)
+
+        temp_report = Report(
+            organization=org,
+            generated_by=request.user,
+            title=title,
+            format=fmt,
+            date_range_start=start_d,
+            date_range_end=end_d,
+            metrics=['reach', 'engagement', 'followers', 'top_posts'],
+        )
 
         if fmt == 'xlsx':
-            data = generate_excel_bytes(title, date_start, date_end)
-            response = HttpResponse(
-                data,
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            response['Content-Disposition'] = f'attachment; filename="socialsync_report_{date_start}_{date_end}.xlsx"'
-            return response
+            file_bytes = generate_excel_report(temp_report)
+            content_type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            filename = f"socialsync_{start_d.isoformat()}_{end_d.isoformat()}.xlsx"
         else:
-            data = generate_pdf_bytes(title, date_start, date_end)
-            response = HttpResponse(data, content_type='application/pdf')
-            response['Content-Disposition'] = f'attachment; filename="socialsync_report_{date_start}_{date_end}.pdf"'
-            return response
+            file_bytes = generate_pdf_report(temp_report)
+            content_type = 'application/pdf'
+            filename = f"socialsync_{start_d.isoformat()}_{end_d.isoformat()}.pdf"
+
+        response = HttpResponse(file_bytes, content_type=content_type)
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response

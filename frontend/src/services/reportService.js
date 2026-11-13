@@ -1,8 +1,13 @@
 import api from './api';
 
 export const reportService = {
-  getReports: async () => {
-    const response = await api.get('/api/reports/');
+  getReports: async (params = {}) => {
+    const response = await api.get('/api/reports/', { params });
+    return response.data || [];
+  },
+
+  getReport: async (id) => {
+    const response = await api.get(`/api/reports/${id}/`);
     return response.data;
   },
 
@@ -11,12 +16,59 @@ export const reportService = {
     return response.data;
   },
 
-  downloadReport: (format = 'pdf', title = 'SocialSync Performance Report') => {
-    const baseUrl = import.meta.env.VITE_API_URL || '';
-    const url = `${baseUrl}/api/reports/export/?format=${format}&title=${encodeURIComponent(title)}`;
-    window.open(url, '_blank');
+  deleteReport: async (id) => {
+    const response = await api.delete(`/api/reports/${id}/`);
+    return response.data;
+  },
+
+  downloadReportFile: async (report) => {
+    const response = await api.get(`/api/reports/${report.id}/download/`, {
+      responseType: 'blob',
+    });
+    const blob = new Blob([response.data], {
+      type:
+        report.format === 'xlsx'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'application/pdf',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const ext = report.format === 'xlsx' ? 'xlsx' : 'pdf';
+    const safeTitle = (report.title || 'report').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    link.setAttribute('download', `${safeTitle}.${ext}`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  },
+
+  downloadInstantExport: async (format = 'pdf', title = 'SocialSync Performance Report', params = {}) => {
+    const query = new URLSearchParams({
+      format,
+      title,
+      ...params,
+    }).toString();
+    const response = await api.get(`/api/reports/export/?${query}`, {
+      responseType: 'blob',
+    });
+    const blob = new Blob([response.data], {
+      type:
+        format === 'xlsx'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'application/pdf',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const ext = format === 'xlsx' ? 'xlsx' : 'pdf';
+    const safeTitle = (title || 'report').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    link.setAttribute('download', `${safeTitle}.${ext}`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
   },
 };
 
 export default reportService;
-
