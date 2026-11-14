@@ -111,22 +111,20 @@ export default function Notifications() {
   };
 
   return (
-    <div className="flex flex-col w-full space-y-space-xl max-w-4xl mx-auto">
+    <div className="flex flex-col w-full space-y-space-xl max-w-5xl">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-space-base">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-              Notifications
-            </h1>
+            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-on-surface">Notifications</h1>
             {unreadCount > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary font-label-sm text-label-sm font-bold">
                 {unreadCount} new
               </span>
             )}
           </div>
-          <p className="font-body-md text-body-md text-on-surface-variant">
-            Publishing dispatches, token alerts, viral engagement triggers &amp; algorithm milestones.
+          <p className="mt-1 text-sm text-on-surface-variant">
+            Updates about your posts, channels and AI insights.
           </p>
         </div>
 

@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    AccountOverviewView,
     SocialAccountListView,
     ConnectStartView,
     ConnectCallbackView,
@@ -49,6 +50,7 @@ urlpatterns = [
     path('<int:pk>/refresh/', RefreshTokenView.as_view(), name='social_accounts_refresh'),
     path('<int:pk>/reconnect/', ReconnectAccountView.as_view(), name='social_accounts_reconnect'),
     path('<int:pk>/sync/', SyncAccountView.as_view(), name='social_accounts_sync'),
+    path('<int:pk>/overview/', AccountOverviewView.as_view(), name='social_account_overview'),
     path('<int:pk>/disconnect/', DisconnectAccountView.as_view(), name='social_accounts_disconnect'),
     path('connect/meta/', MetaConnectUrlView.as_view(), name='social_connect_meta'),
     path('callback/meta/', MetaCallbackView.as_view(), name='social_callback_meta'),

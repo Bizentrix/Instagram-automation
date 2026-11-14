@@ -1,8 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
+import ErrorBoundary from '../common/ErrorBoundary';
 import Sidebar from './Sidebar';
 
 export default function AppLayout() {
+  const location = useLocation();
+  const mainScrollRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('socialsync_sidebar_open');
@@ -35,8 +38,19 @@ export default function AppLayout() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Clean, instant scroll reset on route or tab change so no page opens at previous offset
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      try {
+        mainScrollRef.current.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      } catch {
+        mainScrollRef.current.scrollTop = 0;
+      }
+    }
+  }, [location.pathname, location.search]);
+
   return (
-    <div className="min-h-screen bg-background text-on-surface flex flex-col font-body-md antialiased">
+    <div className="h-[100dvh] w-full bg-background text-on-surface flex overflow-hidden font-body-md antialiased">
       {/* Mobile Backdrop */}
       {sidebarOpen && (
         <div
@@ -63,12 +77,19 @@ export default function AppLayout() {
 
       {/* Main Content Area (Detached offset matching 300px/76px floating sidebar + 12px gutter) */}
       <div
-        className={`min-h-screen flex flex-col flex-1 transition-[padding] duration-200 ease-in-out ${
+        className={`h-full flex-1 min-w-0 flex flex-col overflow-hidden transition-[padding] duration-200 ease-in-out ${
           sidebarOpen ? 'pl-0 lg:pl-[312px]' : 'pl-0 lg:pl-[88px]'
         }`}
       >
-        <main className="flex-1 w-full p-4 sm:p-6 lg:p-8">
-          <Outlet />
+        <main
+          ref={mainScrollRef}
+          id="main-scroll-container"
+          tabIndex={-1}
+          className="flex-1 h-full min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain app-main-scroll p-4 sm:p-6 lg:p-8 outline-none"
+        >
+          <ErrorBoundary key={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

@@ -279,7 +279,23 @@ class MetaCommentWebhookView(views.APIView):
                 ingested += 1
             auto_runs += len(logs)
 
-        return Response({'status': 'ok', 'ingested': ingested, 'automation_runs': auto_runs}, status=status.HTTP_200_OK)
+        # Button taps inside our DMs (Comment-to-DM flows)
+        from apps.automation.dm_flow import handle_postback, parse_messaging_events
+        postbacks = 0
+        for pb in parse_messaging_events(request.data):
+            acc = (
+                SocialAccount.objects.filter(is_active=True)
+                .filter(Q(external_id=pb['account_ext_id']) | Q(account_id=pb['account_ext_id'])
+                        | Q(linked_page_id=pb['account_ext_id']))
+                .order_by('-platform' if pb['platform'] == 'instagram' else 'platform')
+            )
+            for candidate in acc:
+                if handle_postback(candidate, pb['sender_id'], pb['payload']):
+                    postbacks += 1
+                    break
+
+        return Response({'status': 'ok', 'ingested': ingested, 'automation_runs': auto_runs,
+                         'postbacks': postbacks}, status=status.HTTP_200_OK)
 
 
 class ReplyCommentView(views.APIView):

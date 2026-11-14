@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import aiService, { formatAiError } from '../../services/aiService';
@@ -43,7 +44,7 @@ export default function AiCaptionGenerator() {
       const uploaded = await contentService.uploadMedia(file, file.name, 'ai_studio');
       setRawAttachedMedia(uploaded);
       setAttachedMedia(normalizeMediaAsset(uploaded));
-      showToast(`Attached ${file.name} for Gemini visual analysis`, 'success');
+      showToast(`Attached ${file.name} for AI visual analysis`, 'success');
     } catch (err) {
       const msg = formatMediaError(err);
       setUploadError(msg);
@@ -115,7 +116,7 @@ export default function AiCaptionGenerator() {
         framesAnalyzed: res?.media_frames_analyzed || 0,
         brandVoiceApplied: Boolean(res?.brand_voice_applied),
       });
-      showToast('Captions generated via Gemini!', 'success');
+      showToast('Captions generated!', 'success');
     } catch (err) {
       const msg = formatAiError(err);
       setAiError(msg);
@@ -134,15 +135,7 @@ export default function AiCaptionGenerator() {
 
   return (
     <div className="flex flex-col w-full space-y-space-xl">
-      {/* Header */}
-      <div>
-        <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-          AI Caption Studio
-        </h1>
-        <p className="font-body-md text-body-md text-on-surface-variant">
-          Generate high-converting hook captions and curated hashtag clusters from images, videos, and your brand voice.
-        </p>
-      </div>
+      <PageHeader title="AI Caption Studio" subtitle="Get three ready-to-post captions with hashtags from an image, a video or a short idea." />
 
       {/* Main Studio Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
@@ -234,7 +227,7 @@ export default function AiCaptionGenerator() {
                   {isUploadingMedia ? 'Uploading & processing media...' : 'Drop image or video here, or click to upload'}
                 </p>
                 <p className="text-[11px] text-on-surface-variant mt-0.5">
-                  Videos extract 3-5 frames via ffmpeg for Gemini analysis
+                  For videos, a few frames are analyzed automatically
                 </p>
               </div>
             )}
@@ -349,7 +342,7 @@ export default function AiCaptionGenerator() {
             {isGenerating ? (
               <>
                 <span className="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
-                <span>Generating with Gemini AI...</span>
+                <span>Generating with AI...</span>
               </>
             ) : (
               <>
@@ -370,7 +363,7 @@ export default function AiCaptionGenerator() {
               <span className="font-caption text-caption text-on-surface-variant flex items-center gap-2">
                 <span className="flex items-center gap-1">
                   <span className="material-symbols-outlined text-[16px] text-tertiary">bolt</span>
-                  <span>Gemini AI</span>
+                  <span>AI</span>
                 </span>
                 {generationMeta.framesAnalyzed > 0 && (
                   <span>• {generationMeta.framesAnalyzed} visual input{generationMeta.framesAnalyzed > 1 ? 's' : ''}</span>
@@ -385,7 +378,7 @@ export default function AiCaptionGenerator() {
               <div className="w-12 h-12 mx-auto rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
                 <span className="material-symbols-outlined text-[24px]">auto_awesome</span>
               </div>
-              <h3 className="text-base font-bold text-on-surface">Ready for Gemini Caption Generation</h3>
+              <h3 className="text-base font-bold text-on-surface">Ready for AI Caption Generation</h3>
               <p className="text-xs text-on-surface-variant max-w-md mx-auto">
                 Attach an image or video, enter a concept or leave only media, choose a tone, and click Generate Hook Captions.
               </p>

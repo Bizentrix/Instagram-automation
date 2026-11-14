@@ -20,6 +20,13 @@ export const aiService = {
     return response.data;
   },
 
+  getTopHashtags: async (accountIds = []) => {
+    const response = await api.get('/api/ai/hashtags/', {
+      params: { account_ids: (accountIds || []).join(',') },
+    });
+    return response.data;
+  },
+
   generateSuggestedReply: async ({ comment_text, comment_id = null, sentiment = 'neutral', brand_tone = 'helpful' }) => {
     const response = await api.post('/api/ai/reply/', {
       comment_id: comment_id || undefined,

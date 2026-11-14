@@ -9,6 +9,8 @@ django.setup()
 
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
+from datetime import timedelta
+from django.utils import timezone
 from apps.accounts.models import Organization, UserProfile
 from apps.social_accounts.models import SocialAccount
 from apps.content.models import MediaFile, Post
@@ -54,27 +56,27 @@ def run_tests():
     except Exception as e:
         print(f"  ✗ FAIL: {e}")
 
-    # TEST 2: Connect Instagram -> View Account
-    print("\n[TEST 2] Connect Instagram -> View Social Accounts...")
+    # TEST 2: Connect multiple Instagram + Facebook accounts -> View Accounts
+    print("\n[TEST 2] Connect Instagram & Facebook (multi-account) -> View Social Accounts...")
     try:
-        connect_res = client.post('/api/social/connect/confirm/', {
-            'session_id': 'test_suite_session',
-            'selected_accounts': [{
-                'platform': 'instagram',
-                'username': '@auto_motion45',
-                'name': 'auto_motion45',
-                'account_id': '17841405928374182',
-                'account_type': 'Instagram Creator',
-                'followers_count': 1480,
-                'avatar': 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=200',
-            }]
-        }, format='json')
-        assert connect_res.status_code in [200, 201], f"Connect failed: {connect_res.data}"
+        total_connected = 0
+        for plat, answers in (('instagram', {'account_type': 'business', 'is_linked_to_page': True}), ('facebook', {'account_type': 'page'})):
+            start_res = client.post('/api/social/connect/start/', {'platform': plat, 'answers': answers}, format='json')
+            assert start_res.status_code == 200, f"Start failed: {start_res.data}"
+            sid = start_res.data['session_id']
+            avail = client.get(f'/api/social/connect/available/?session={sid}&platform={plat}')
+            assert avail.status_code == 200
+            accounts = avail.data.get('accounts') or []
+            if not accounts:
+                raise AssertionError('No accounts discovered (add Meta keys or enable DEMO_MODE).')
+            conf = client.post('/api/social/connect/confirm/', {'session_id': sid, 'selected_accounts': accounts}, format='json')
+            assert conf.status_code in [200, 201], f"Connect failed: {conf.data}"
+            total_connected += len(conf.data.get('connected_accounts') or [])
 
         list_res = client.get('/api/social-accounts/')
         assert list_res.status_code == 200
-        assert len(list_res.data) > 0
-        print(f"  ✓ PASS: Connected Meta channel, retrieved {len(list_res.data)} active accounts.")
+        assert len(list_res.data) >= 2
+        print(f"  ✓ PASS: Connected {total_connected} channel(s); {len(list_res.data)} active accounts listed.")
         passed_tests += 1
     except Exception as e:
         print(f"  ✗ FAIL: {e}")
@@ -116,24 +118,29 @@ def run_tests():
     except Exception as e:
         print(f"  ✗ FAIL: {e}")
 
-    # TEST 4: Select Account -> Schedule Post -> Verify Scheduled Status
-    print("\n[TEST 4] Select Account -> Schedule Post -> Verify Queued Status...")
+    # TEST 4: Select Accounts -> Schedule Post -> Peak-time confirmation
+    print("\n[TEST 4] Select Account -> Schedule Post -> Peak Time Confirmation...")
     try:
-        social_acc = SocialAccount.objects.first()
-        post = Post.objects.first()
+        acc_list = client.get('/api/social-accounts/').data
+        assert acc_list, 'No connected account to schedule on.'
+        social_acc = SocialAccount.objects.get(pk=acc_list[0]['id'])
+        future = (timezone.now() + timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
         sched_res = client.post('/api/scheduling/', {
-            'social_account_id': social_acc.id,
-            'post_id': post.id,
-            'scheduled_time': '2026-11-15T18:30:00Z',
-            'timezone': 'UTC'
+            'mode': 'schedule',
+            'dispatch_type': 'custom',
+            'title': 'Autumn Drop BTS',
+            'caption': 'Elevate your autumn rotation.',
+            'account_ids': [social_acc.id],
+            'scheduled_time': future.isoformat(),
+            'timezone': 'UTC',
         }, format='json')
-        assert sched_res.status_code == 201, f"Schedule failed: {sched_res.data}"
-        assert sched_res.data['status'] == 'queued'
+        assert sched_res.status_code in (200, 201), f"Schedule failed: {sched_res.data}"
+        conf = sched_res.data.get('confirmation') or {}
+        assert conf.get('confirmation_message'), 'Missing peak-time confirmation message.'
 
-        # Verify in calendar feed
         cal_res = client.get('/api/scheduling/calendar/')
         assert cal_res.status_code == 200
-        print(f"  ✓ PASS: Post scheduled with Celery background queue. Status='queued'.")
+        print(f"  ✓ PASS: Scheduled. {conf.get('confirmation_message')}")
         passed_tests += 1
     except Exception as e:
         print(f"  ✗ FAIL: {e}")
@@ -174,8 +181,9 @@ def run_tests():
     try:
         comments_res = client.get('/api/comments/')
         assert comments_res.status_code == 200
-        assert len(comments_res.data) > 0
-        comment = comments_res.data[0]
+        rows = comments_res.data.get('results', comments_res.data) if isinstance(comments_res.data, dict) else comments_res.data
+        assert len(rows) > 0, 'No comments found.'
+        comment = rows[0]
 
         # Generate AI reply
         ai_reply_res = client.post('/api/ai/reply/', {

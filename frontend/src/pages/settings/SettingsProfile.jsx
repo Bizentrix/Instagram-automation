@@ -1,3 +1,5 @@
+import { initialsAvatar } from '../../config/avatar';
+import PageHeader from '../../components/common/PageHeader';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
@@ -5,8 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 
-const DEFAULT_AVATAR =
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM';
+const DEFAULT_AVATAR = initialsAvatar('SocialSync');
 
 export default function SettingsProfile() {
   const { user, logout } = useAuth();
@@ -97,7 +98,7 @@ export default function SettingsProfile() {
       if (data?.organization?.brand_voice !== undefined) {
         setBrandVoice(data.organization.brand_voice);
       }
-      setNotification('Workspace, profile, and brand voice saved to PostgreSQL!');
+      setNotification('Workspace, profile, and brand voice saved!');
       showToast('Settings saved successfully!', 'success');
       setTimeout(() => setNotification(''), 3500);
       await refreshWorkspaceData();
@@ -207,15 +208,8 @@ export default function SettingsProfile() {
   };
 
   return (
-    <div className="flex flex-col w-full space-y-space-xl max-w-5xl mx-auto">
-      <div>
-        <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-          Settings &amp; Profile
-        </h1>
-        <p className="font-body-md text-body-md text-on-surface-variant">
-          Manage {organizationName} workspace members, brand voice AI guidelines, and Meta API configuration.
-        </p>
-      </div>
+    <div className="flex flex-col w-full space-y-space-xl max-w-5xl">
+      <PageHeader title="Settings" subtitle={<>Your profile, the {organizationName} workspace, brand voice for AI and team members.</>} />
 
       {notification && (
         <div className="p-3.5 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed font-label-md text-label-md flex items-center gap-2 shadow-xs">
@@ -236,6 +230,7 @@ export default function SettingsProfile() {
               alt="Avatar"
               className="w-16 h-16 rounded-full object-cover ring-2 ring-primary-container"
               src={avatarUrl || user?.avatar || DEFAULT_AVATAR}
+              onError={(e) => { e.currentTarget.src = initialsAvatar(profileName || user?.name); }}
             />
             <div>
               <p className="font-label-md text-label-md font-bold text-on-surface">
@@ -307,11 +302,11 @@ export default function SettingsProfile() {
                 <span className="material-symbols-outlined text-[18px] text-primary">auto_awesome</span>
               </h2>
               <p className="font-caption text-caption text-on-surface-variant">
-                Saved directly to PostgreSQL Organization preferences for AI captions, insights, and replies
+                Saved to your workspace preferences for AI captions, insights, and replies
               </p>
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-secondary-fixed text-on-secondary-fixed-variant font-label-sm text-label-sm font-semibold">
-              Persisted in DB
+              Saved
             </span>
           </div>
 
@@ -568,7 +563,7 @@ export default function SettingsProfile() {
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-[20px] text-primary">api</span>
             <h3 className="font-headline-md text-headline-md text-on-surface font-bold">
-              Meta Graph API Settings
+              Meta connection
             </h3>
           </div>
           <div className="space-y-2 text-body-sm text-on-surface-variant">

@@ -1,3 +1,5 @@
+import PageHeader from '../../components/common/PageHeader';
+import { NavLink } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import automationService, { formatAutomationError } from '../../services/automationService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
@@ -8,7 +10,7 @@ const CATEGORIES = ['All Triggers', 'Growth & Leads', 'Auto-Moderation', 'Commun
 const TRIGGER_LABELS = {
   keyword_match: 'Keyword Match',
   spam_link_shield: 'Spam & Link Shield',
-  ai_auto_reply: 'AI Auto-Reply (Gemini)',
+  ai_auto_reply: 'AI Auto-Reply',
   negative_sentiment: 'Negative Sentiment Escalation',
 };
 
@@ -178,26 +180,41 @@ export default function WorkflowAutomation() {
 
   return (
     <div className="flex flex-col w-full space-y-space-xl">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-space-base">
-        <div>
-          <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-            Automation
-          </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant">
-            Keyword auto-reply/DM workflows, spam &amp; link shields, and per-account hourly anti-spam rate limits.
-          </p>
-        </div>
+      <PageHeader compact
+        title={<>Automation</>}
+        subtitle={<>Auto-reply to comments, hide spam and flag negative comments, with safe hourly limits.</>}
+        actions={
+          <>
+            <NavLink
+              to="/auto-dm/new"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-primary/40 text-primary text-sm font-semibold hover:bg-primary/8 transition-colors"
+              title="Comment a keyword → public reply → DM with a button → link"
+            >
+              <span className="material-symbols-outlined text-[18px]">quickreply</span>
+              <span>Comment → DM flow</span>
+            </NavLink>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-sm"
+            >
+              <span className="material-symbols-outlined text-[18px]">add</span>
+              <span>Create Automation Rule</span>
+            </button>
+          </>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-sm"
-        >
-          <span className="material-symbols-outlined text-[18px]">add</span>
-          <span>Create Automation Rule</span>
-        </button>
-      </div>
+      <NavLink to="/auto-dm" className="flex items-center gap-3 p-3.5 rounded-xl border border-primary/25 bg-primary/5 hover:bg-primary/8 transition-colors">
+        <span className="w-9 h-9 rounded-lg bg-primary/12 text-primary flex items-center justify-center flex-shrink-0">
+          <span className="material-symbols-outlined text-[20px]">quickreply</span>
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-semibold text-on-surface">Want to send a link when people comment “LINK”?</span>
+          <span className="block text-xs text-on-surface-variant">Use Auto DM: it replies to the comment and sends a DM with a button, then the link.</span>
+        </span>
+        <span className="material-symbols-outlined text-primary">arrow_forward</span>
+      </NavLink>
 
       {/* Category Pills */}
       <div className="flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-xl self-start">

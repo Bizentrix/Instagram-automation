@@ -39,7 +39,7 @@ api.interceptors.response.use(
             originalRequest.headers.Authorization = `Bearer ${res.data.access}`;
             return api(originalRequest);
           }
-        } catch (refreshErr) {
+        } catch {
           localStorage.removeItem('socialsync_access_token');
           localStorage.removeItem('socialsync_refresh_token');
           localStorage.removeItem('socialsync_user');

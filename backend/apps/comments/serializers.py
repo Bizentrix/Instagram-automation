@@ -62,7 +62,7 @@ class AIReplySuggestionSerializer(serializers.ModelSerializer):
     def get_account_handle(self, obj):
         if obj.account:
             raw = (obj.account.username or obj.account.display_name or 'channel').lstrip('@')
-            return f'@{raw}'
+            return raw if obj.account.platform == 'facebook' else f'@{raw}'
         return ''
 
     def get_effective_text(self, obj):
@@ -113,7 +113,7 @@ class CommentSerializer(serializers.ModelSerializer):
         if not acc:
             return ''
         raw = (acc.username or acc.display_name or 'channel').lstrip('@')
-        return f'@{raw}'
+        return raw if acc.platform == 'facebook' else f'@{raw}'
 
     def get_post_thumbnail(self, obj):
         if obj.content_post:

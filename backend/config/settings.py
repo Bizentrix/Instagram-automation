@@ -97,6 +97,15 @@ DATABASES = {
     }
 }
 
+# Local fallback: set USE_SQLITE=True in backend/.env to run without PostgreSQL
+if os.getenv('USE_SQLITE', 'False') == 'True':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
+
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
@@ -160,6 +169,8 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
+    # Let views read ?format=pdf|xlsx themselves (report exports)
+    'URL_FORMAT_OVERRIDE': None,
 }
 
 # SimpleJWT Settings
@@ -188,6 +199,10 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = 'UTC'
 CELERY_TASK_ALWAYS_EAGER = os.getenv('CELERY_ALWAYS_EAGER', 'True') == 'True'
+# Without a Celery worker, run the periodic jobs (publish due posts, sync comments...) inside the web server.
+LOCAL_SCHEDULER_ENABLED = os.getenv('LOCAL_SCHEDULER', 'auto').lower() in ('1', 'true', 'yes') or (
+    os.getenv('LOCAL_SCHEDULER', 'auto').lower() == 'auto' and CELERY_TASK_ALWAYS_EAGER
+)
 
 # Google Gemini API Settings
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
@@ -195,9 +210,24 @@ GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 # Meta Graph API Settings
 META_APP_ID = os.getenv('META_APP_ID', '')
 META_APP_SECRET = os.getenv('META_APP_SECRET', '')
+# Facebook Login for Business: Configuration IDs from Meta dashboard -> Facebook Login for Business -> Configurations
+META_CONFIG_ID = os.getenv('META_CONFIG_ID', '')
+META_INSTAGRAM_CONFIG_ID = os.getenv('META_INSTAGRAM_CONFIG_ID', '')
+# Instagram API -> API setup with Unified login -> configuration ID ("Instagram Login Compatible")
+META_INSTAGRAM_LOGIN_CONFIG_ID = os.getenv('META_INSTAGRAM_LOGIN_CONFIG_ID', '')
 META_REDIRECT_URI = os.getenv('META_REDIRECT_URI', 'http://localhost:5173/social-accounts')
 META_PUBLIC_MEDIA_BASE_URL = os.getenv('META_PUBLIC_MEDIA_BASE_URL', '')
 META_WEBHOOK_VERIFY_TOKEN = os.getenv('META_WEBHOOK_VERIFY_TOKEN', '')
+# Public https address of this backend (e.g. an ngrok/cloudflared tunnel) - used for webhooks + link tracking
+PUBLIC_BASE_URL = os.getenv('PUBLIC_BASE_URL', '').rstrip('/')
+# Demo Mode: on automatically when META_APP_ID/SECRET are empty. Set DEMO_MODE=False to disable.
+DEMO_MODE = os.getenv('DEMO_MODE', 'True')
+# Built-in AI fallback when GEMINI_API_KEY is empty (disabled while running the unit test suite)
+import sys as _sys
+_RUNNING_TESTS = len(_sys.argv) > 1 and _sys.argv[1] == 'test'
+AI_LOCAL_FALLBACK = (not _RUNNING_TESTS) and os.getenv('AI_LOCAL_FALLBACK', 'True') == 'True'
+if _RUNNING_TESTS:
+    DEMO_MODE = 'False'
 AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR = int(os.getenv('AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR', 50))
 
 # Optional: Instagram Login with Instagram API (uses https://www.instagram.com/oauth/authorize)

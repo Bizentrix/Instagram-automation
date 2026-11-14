@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AreaChart,
@@ -120,98 +121,95 @@ export default function PostAnalytics({
 
   return (
     <div className="flex flex-col w-full space-y-space-xl">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-space-base">
-        <div>
-          <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-            Post Analytics
-          </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant">
-            Granular content distribution, format engagement benchmarks, and post velocity from PostgreSQL snapshots.
-          </p>
-        </div>
-
-        {/* Filter Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
-            {DATE_CHIPS.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setDateRange(c.id)}
-                className={`px-2.5 py-1.5 rounded-md font-label-sm text-xs font-semibold transition-all cursor-pointer ${
-                  dateRange === c.id
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
+      <PageHeader compact
+        title={<>Post Analytics</>}
+        subtitle={<>How each post performs: reach, engagement and format comparison.</>}
+        actions={
+          <>
+    
+            {/* Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+                {DATE_CHIPS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setDateRange(c.id)}
+                    className={`px-2.5 py-1.5 rounded-md font-label-sm text-xs font-semibold transition-all cursor-pointer ${
+                      dateRange === c.id
+                        ? 'bg-surface-container-lowest text-primary shadow-xs'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+    
+              <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+                {['all', 'instagram', 'facebook'].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPlatformFilter(p)}
+                    className={`px-3 py-1.5 rounded-md font-label-md text-label-md font-semibold capitalize transition-all cursor-pointer ${
+                      platformFilter === p
+                        ? 'bg-primary-container text-on-primary shadow-xs'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+    
+              <select
+                value={selectedAccountFilter}
+                onChange={(e) => {
+                  setSelectedAccountFilter(e.target.value);
+                  const found = uniqueAccounts.find((a) => String(a.id) === e.target.value);
+                  if (found) setSelectedAccount(found);
+                }}
+                className="px-3 py-2 rounded-lg bg-surface-container-low border border-outline-variant/30 text-on-surface font-label-md text-label-md focus:outline-none focus:border-primary-container"
               >
-                {c.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
-            {['all', 'instagram', 'facebook'].map((p) => (
+                <option value="all">All Connected Accounts</option>
+                {uniqueAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    @{acc.username} ({getChannelConfig(acc.platform).name})
+                  </option>
+                ))}
+              </select>
+    
+              {availableTags.length > 0 && (
+                <select
+                  value={selectedTag}
+                  onChange={(e) => setSelectedTag(e.target.value)}
+                  className="px-3 py-2 rounded-lg bg-surface-container-low border border-outline-variant/30 text-on-surface font-label-md text-label-md focus:outline-none focus:border-primary-container"
+                >
+                  <option value="">All Tags</option>
+                  {availableTags.map((t) => (
+                    <option key={t} value={t}>
+                      #{t}
+                    </option>
+                  ))}
+                </select>
+              )}
+    
               <button
-                key={p}
                 type="button"
-                onClick={() => setPlatformFilter(p)}
-                className={`px-3 py-1.5 rounded-md font-label-md text-label-md font-semibold capitalize transition-all cursor-pointer ${
-                  platformFilter === p
-                    ? 'bg-primary-container text-on-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
+                disabled={syncing}
+                onClick={handleSync}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container text-xs font-semibold text-on-surface cursor-pointer disabled:opacity-50"
               >
-                {p}
+                <span className={`material-symbols-outlined text-[15px] text-primary ${syncing ? 'animate-spin' : ''}`}>
+                  sync
+                </span>
+                <span>{syncing ? 'Syncing...' : 'Sync Insights'}</span>
               </button>
-            ))}
-          </div>
-
-          <select
-            value={selectedAccountFilter}
-            onChange={(e) => {
-              setSelectedAccountFilter(e.target.value);
-              const found = uniqueAccounts.find((a) => String(a.id) === e.target.value);
-              if (found) setSelectedAccount(found);
-            }}
-            className="px-3 py-2 rounded-lg bg-surface-container-low border border-outline-variant/30 text-on-surface font-label-md text-label-md focus:outline-none focus:border-primary-container"
-          >
-            <option value="all">All Connected Accounts</option>
-            {uniqueAccounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                @{acc.username} ({getChannelConfig(acc.platform).name})
-              </option>
-            ))}
-          </select>
-
-          {availableTags.length > 0 && (
-            <select
-              value={selectedTag}
-              onChange={(e) => setSelectedTag(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-outline-variant/30 text-on-surface font-label-md text-label-md focus:outline-none focus:border-primary-container"
-            >
-              <option value="">All Tags</option>
-              {availableTags.map((t) => (
-                <option key={t} value={t}>
-                  #{t}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={handleSync}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container text-xs font-semibold text-on-surface cursor-pointer disabled:opacity-50"
-          >
-            <span className={`material-symbols-outlined text-[15px] text-primary ${syncing ? 'animate-spin' : ''}`}>
-              sync
-            </span>
-            <span>{syncing ? 'Syncing...' : 'Sync Insights'}</span>
-          </button>
-        </div>
-      </div>
+            </div>
+          </>
+        }
+      />
 
       {errorMsg && (
         <div className="p-3 rounded-xl bg-error-container/35 border border-error/30 text-xs text-error flex items-center justify-between gap-2">
@@ -301,7 +299,7 @@ export default function PostAnalytics({
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E9EAF0" />
                   <XAxis dataKey="label" stroke="#85879A" fontSize={12} tickLine={false} />
-                  <YAxis stroke="#85879A" fontSize={12} tickLine={false} />
+                  <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
                   <Tooltip contentStyle={{ backgroundColor: '#ffffff', borderColor: '#E9EAF0', borderRadius: '8px', fontSize: '12px' }} />
                   <Area type="monotone" dataKey="reach" stroke="#635beb" strokeWidth={2.5} fillOpacity={1} fill="url(#colorReach)" />
                   <Area type="monotone" dataKey="saves" stroke="#008052" strokeWidth={2} fillOpacity={0} />
@@ -328,7 +326,7 @@ export default function PostAnalytics({
                 <BarChart data={formatBreakdown} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E9EAF0" />
                   <XAxis dataKey="format" stroke="#85879A" fontSize={12} tickLine={false} />
-                  <YAxis stroke="#85879A" fontSize={12} tickLine={false} />
+                  <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
                   <Tooltip contentStyle={{ backgroundColor: '#ffffff', borderColor: '#E9EAF0', borderRadius: '8px', fontSize: '12px' }} />
                   <Bar dataKey="avg_engagement" fill="#008052" radius={[6, 6, 0, 0]} name="Avg Engagement %" />
                 </BarChart>

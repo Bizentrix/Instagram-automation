@@ -5,38 +5,9 @@ import contentService, { formatMediaError, normalizeMediaAsset } from '../../ser
 import schedulingService from '../../services/schedulingService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
-import { CHANNELS_CONFIG, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
+import { CHANNELS_CONFIG, ENABLED_CHANNELS, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 
-const COMPOSER_TEMPLATES = [
-  {
-    id: 'bts',
-    title: 'Behind the Scenes',
-    tag: '#BehindTheScenes',
-    caption:
-      "A quick look behind the scenes of what we're building this week.\n\nHere's one small change that made a big impact:\n- What we tested\n- What surprised us\n\nWould you try this?",
-  },
-  {
-    id: 'tips',
-    title: '3 Actionable Tips',
-    tag: '#CreatorTips',
-    caption:
-      '3 practical lessons to ship better content in half the time:\n\n1. Hook in the first sentence\n2. Focus on one concrete takeaway\n3. End with a conversation prompt',
-  },
-  {
-    id: 'poll',
-    title: 'Audience Poll',
-    tag: '#Community',
-    caption:
-      'Quick question for your feed:\n\nWhich format gives you the best engagement right now?\nA) Reels / short video\nB) Carousel breakdowns\nC) Conversation threads',
-  },
-  {
-    id: 'spotlight',
-    title: 'Product Spotlight',
-    tag: '#Launch',
-    caption:
-      'Stop scrambling for daily posts.\n\nDraft once, preview per channel, and slot straight into your weekly queue.\n\nStart with 1 scheduled post today.',
-  },
-];
+
 
 const QUICK_EMOJIS = ['🚀', '✨', '🔥', '💡', '📌', '🎯', '❤️', '👏', '🙌', '📸', '📅', '👇'];
 
@@ -101,7 +72,6 @@ function CreatePostModalContent({ modalState, onClose }) {
   const [savedTags, setSavedTags] = useState([]);
   const [tagsMenuOpen, setTagsMenuOpen] = useState(false);
 
-  const [showTemplates, setShowTemplates] = useState(false);
   const [showAiBar, setShowAiBar] = useState(false);
   const [aiTopic, setAiTopic] = useState('');
   const [aiTone, setAiTone] = useState(AI_TONES[0]);
@@ -152,6 +122,19 @@ function CreatePostModalContent({ modalState, onClose }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    const handleWindowDrag = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('dragover', handleWindowDrag);
+    window.addEventListener('drop', handleWindowDrag);
+    return () => {
+      window.removeEventListener('dragover', handleWindowDrag);
+      window.removeEventListener('drop', handleWindowDrag);
+    };
+  }, []);
 
   const loadTags = async () => {
     try {
@@ -240,6 +223,59 @@ function CreatePostModalContent({ modalState, onClose }) {
       showToast(msg, 'error');
     } finally {
       setUploadingMedia(false);
+    }
+  };
+
+  const processDroppedData = async (dataTransfer) => {
+    if (!dataTransfer) return;
+
+    // 1. Check for real file (e.g. from desktop / file explorer)
+    let file = dataTransfer.files?.[0];
+    if (!file && dataTransfer.items) {
+      for (let i = 0; i < dataTransfer.items.length; i++) {
+        const item = dataTransfer.items[i];
+        if (item.kind === 'file') {
+          file = item.getAsFile();
+          if (file) break;
+        }
+      }
+    }
+
+    if (file) {
+      await handleFileUpload(file);
+      return;
+    }
+
+    // 2. Check for dragged image from another browser tab / webpage (e.g. Google Images)
+    const uriList = dataTransfer.getData('text/uri-list');
+    const textPlain = dataTransfer.getData('text/plain');
+    const html = dataTransfer.getData('text/html');
+
+    let imageUrl = uriList || textPlain || '';
+    if (!imageUrl && html) {
+      const match = html.match(/src=["'](https?:\/\/[^"']+)["']/i);
+      if (match) imageUrl = match[1];
+    }
+
+    if (imageUrl && /^https?:\/\//i.test(imageUrl.trim())) {
+      const cleanUrl = imageUrl.trim();
+      setUploadingMedia(true);
+      setMediaError('');
+      try {
+        const resp = await fetch(cleanUrl);
+        const blob = await resp.blob();
+        const ext = cleanUrl.split('.').pop().split('?')[0].slice(0, 4) || 'jpg';
+        const converted = new File([blob], `image.${ext}`, { type: blob.type || 'image/jpeg' });
+        await handleFileUpload(converted);
+      } catch {
+        setMediaId(null);
+        setMediaType('image');
+        setMediaUrl(cleanUrl);
+        setMediaName('Dropped Web Image');
+        showToast('Attached image', 'success');
+      } finally {
+        setUploadingMedia(false);
+      }
     }
   };
 
@@ -496,26 +532,7 @@ function CreatePostModalContent({ modalState, onClose }) {
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
-              onClick={() => {
-                setShowTemplates((p) => !p);
-                setShowAiBar(false);
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                showTemplates
-                  ? 'bg-primary/12 text-primary'
-                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">description</span>
-              <span>Templates</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowAiBar((p) => !p);
-                setShowTemplates(false);
-              }}
+              onClick={() => setShowAiBar((p) => !p)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 showAiBar
                   ? 'bg-primary/12 text-primary'
@@ -561,27 +578,7 @@ function CreatePostModalContent({ modalState, onClose }) {
           </div>
         </div>
 
-        {/* Optional Collapsible Templates / AI Assistant Drawers */}
-        {showTemplates && (
-          <div className="px-5 py-3 border-b border-outline-variant/25 bg-surface-container-low/50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-shrink-0">
-            {COMPOSER_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => {
-                  setCaption(tpl.caption);
-                  if (!tag) setTag(tpl.tag);
-                  setShowTemplates(false);
-                }}
-                className="p-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant/35 hover:border-primary text-left space-y-1 cursor-pointer"
-              >
-                <span className="text-[10px] font-bold text-primary">{tpl.tag}</span>
-                <p className="text-xs font-bold text-on-surface">{tpl.title}</p>
-                <p className="text-[11px] text-on-surface-variant line-clamp-2">{tpl.caption}</p>
-              </button>
-            ))}
-          </div>
-        )}
+        {/* AI Assistant Drawer */}
 
         {showAiBar && (
           <div className="px-5 py-3 border-b border-outline-variant/25 bg-primary/5 space-y-2.5 flex-shrink-0">
@@ -695,7 +692,7 @@ function CreatePostModalContent({ modalState, onClose }) {
                 </div>
               ) : (
                 <div className="flex items-center gap-2 flex-wrap">
-                  {CHANNELS_CONFIG.map((ch) => {
+                  {ENABLED_CHANNELS.map((ch) => {
                     const active = previewPlatform === ch.id;
                     return (
                       <button
@@ -737,7 +734,34 @@ function CreatePostModalContent({ modalState, onClose }) {
             </div>
 
             {/* Buffer Editor Card */}
-            <div className="flex-1 flex flex-col justify-between rounded-xl border border-outline-variant/45 bg-surface-container-low/35 p-4 space-y-3 min-h-[260px]">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingMedia(true);
+              }}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingMedia(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingMedia(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingMedia(false);
+                processDroppedData(e.dataTransfer);
+              }}
+              className={`flex-1 flex flex-col justify-between rounded-xl border p-4 space-y-3 min-h-[260px] transition-colors ${
+                isDraggingMedia
+                  ? 'border-primary ring-2 ring-primary/20 bg-primary/5'
+                  : 'border-outline-variant/45 bg-surface-container-low/35'
+              }`}
+            >
               <div className="relative flex-1 flex flex-col">
                 <textarea
                   ref={textareaRef}
@@ -747,16 +771,6 @@ function CreatePostModalContent({ modalState, onClose }) {
                   rows={6}
                   className="w-full flex-1 bg-transparent text-sm text-on-surface placeholder:text-on-surface-variant/65 focus:outline-none resize-none leading-relaxed"
                 />
-                {!caption && (
-                  <button
-                    type="button"
-                    onClick={() => setShowTemplates(true)}
-                    className="self-start inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer mt-1"
-                  >
-                    <span className="material-symbols-outlined text-[14px]">description</span>
-                    <span>Get inspired with Templates</span>
-                  </button>
-                )}
               </div>
 
               {/* Media Dropzone OR Attached Media Preview */}
@@ -769,7 +783,7 @@ function CreatePostModalContent({ modalState, onClose }) {
                 {aiLoading && mediaUrl && (
                   <p className="text-[11px] text-primary font-semibold flex items-center gap-1.5">
                     <span className="material-symbols-outlined text-[13px] animate-spin">progress_activity</span>
-                    <span>Gemini is analyzing uploaded media to draft caption &amp; hashtags...</span>
+                    <span>AI is analyzing uploaded media to draft caption &amp; hashtags...</span>
                   </p>
                 )}
                 {mediaUrl ? (
@@ -813,19 +827,29 @@ function CreatePostModalContent({ modalState, onClose }) {
                   <div
                     onDragOver={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       setIsDraggingMedia(true);
                     }}
-                    onDragLeave={() => setIsDraggingMedia(false)}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingMedia(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingMedia(false);
+                    }}
                     onDrop={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       setIsDraggingMedia(false);
-                      const file = e.dataTransfer.files?.[0];
-                      if (file) handleFileUpload(file);
+                      processDroppedData(e.dataTransfer);
                     }}
                     onClick={() => fileInputRef.current?.click()}
                     className={`w-44 h-24 rounded-xl border border-dashed flex flex-col items-center justify-center text-center px-2 cursor-pointer transition-colors ${
                       isDraggingMedia
-                        ? 'border-primary bg-primary/5'
+                        ? 'border-primary bg-primary/10 ring-2 ring-primary/30'
                         : 'border-outline-variant/65 hover:border-primary bg-surface-container-lowest/60'
                     }`}
                   >

@@ -1,3 +1,4 @@
+import { initialsAvatar } from '../../config/avatar';
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
@@ -5,19 +6,18 @@ import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import ConnectChannelModal from '../channels/ConnectChannelModal';
-import CreatePostModal from '../composer/CreatePostModal';
+import { ChannelBrandIcon } from '../../config/channelsConfig';
 import StreakMenuButton from './StreakMenuButton';
 
-const AVATAR_URL =
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuCv0ZB9nXUU4gm_tM5huzKxjOmMGiuaz5aX-mKimqSgpfoFgpYwWPxGZy8ADvnt9r7eeO-l07_tmfPcHvvoX4WeGkaZtW_OEVYvDDKqBThSDPO0wv3cPT4U2Szf0lQDib1TvQxu7-cRbfWzX9n0sJgzFJLON4BvqJQYTs_QzyAJEsC8Cvi-LqrVeGOGZHuJ8RhPjY1EnC3H8XBUWN_iV6pXwT3qPTqc3LkYU-QM';
 
 const PRIMARY_NAV_ITEMS = [
   { path: '/dashboard', label: 'Home', icon: 'home', matchPaths: ['/dashboard'] },
   { path: '/social-accounts', label: 'Manage All Accounts', icon: 'manage_accounts', showAccountBadge: true },
   { path: '/create-post', label: 'Create Post', icon: 'edit_square', matchPaths: ['/create-post'] },
-  { path: '/content-library', label: 'Create', icon: 'lightbulb', matchPaths: ['/content-library', '/ai-caption-generator'] },
+  { path: '/content-library', label: 'Content Library', icon: 'photo_library', matchPaths: ['/content-library', '/ai-caption-generator'] },
   { path: '/calendar', label: 'Publish', icon: 'calendar_month', showQueueBadge: true, matchPaths: ['/calendar', '/schedule-post'] },
   { path: '/comments-inbox', label: 'Community', icon: 'forum', matchPaths: ['/comments-inbox', '/ai-comment-assistant', '/automation'] },
+  { path: '/auto-dm', label: 'Auto DM', icon: 'quickreply', matchPrefix: '/auto-dm' },
   { path: '/account-analytics', label: 'Insights', icon: 'bar_chart', matchPaths: ['/account-analytics', '/post-analytics', '/best-time-to-post', '/ai-insights', '/reports'] },
 ];
 
@@ -78,6 +78,22 @@ export default function Sidebar({ isOpen, onToggle }) {
     };
   }, [newMenuOpen, orgMenuOpen]);
 
+  // Every "new post" button in the app opens the one Create Post page (pre-filled when asked).
+  useEffect(() => {
+    if (!createPostModal?.isOpen) return;
+    const m = createPostModal;
+    closeCreatePostModal();
+    navigate('/create-post', {
+      state: {
+        ideaCaption: [m.initialCaption, m.initialTag].filter(Boolean).join('\n\n') || undefined,
+        prefillAccountId: m.initialAccountId || undefined,
+        prefillDate: m.initialDate || undefined,
+        prefillTime: m.initialTime || undefined,
+        nonce: m.nonce,
+      },
+    });
+  }, [createPostModal?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const totalQueued =
     homeSummary?.queued_posts_count ??
     accounts.reduce((sum, a) => sum + (a.queued_count || 0), 0);
@@ -91,7 +107,20 @@ export default function Sidebar({ isOpen, onToggle }) {
     ])
   ).size;
 
+  const channelList = Array.from(
+    new Map(
+      accounts
+        .filter((a) => ['instagram', 'facebook'].includes(a.platform))
+        .map((a) => [`${a.platform}:${(a.account_id || a.username || '').toLowerCase()}`, a])
+    ).values()
+  ).sort((x, y) => (x.platform === y.platform ? 0 : x.platform === 'instagram' ? -1 : 1));
+  const channelLabel = (a) =>
+    a.platform === 'instagram' ? `@${String(a.username || '').replace(/^@/, '')}` : a.display_name || a.username;
+  const channelAvatar = (a) => a.profile_picture_url || a.avatar || initialsAvatar(a.display_name || a.username || '?');
+  const activeChannelId = location.pathname.startsWith('/accounts/') ? location.pathname.split('/')[2] : null;
+
   const isNavItemActive = (item) => {
+    if (item.matchPrefix && location.pathname.startsWith(item.matchPrefix)) return true;
     return (item.matchPaths || [item.path]).includes(location.pathname);
   };
 
@@ -105,7 +134,7 @@ export default function Sidebar({ isOpen, onToggle }) {
   return (
     <>
       <aside
-        className={`fixed left-3 top-3 h-[calc(100vh-1.5rem)] bg-surface-container-lowest/95 backdrop-blur-xl z-50 flex flex-col rounded-2xl border border-outline-variant/40 shadow-[0_8px_30px_rgba(24,24,48,0.08)] transition-all duration-200 ease-in-out ${isOpen
+        className={`fixed left-3 top-3 h-[calc(100dvh-1.5rem)] bg-surface-container-lowest/95 backdrop-blur-xl z-50 flex flex-col rounded-2xl border border-outline-variant/40 shadow-[0_8px_30px_rgba(24,24,48,0.08)] transition-all duration-200 ease-in-out ${isOpen
             ? 'w-[300px] translate-x-0'
             : 'w-[300px] -translate-x-[calc(100%+1.5rem)] lg:w-[76px] lg:translate-x-0'
           }`}
@@ -252,7 +281,7 @@ export default function Sidebar({ isOpen, onToggle }) {
 
         {/* Scrollable Pages Navigation (Expanded Full Sidebar OR Collapsed Mini-Rail) */}
         {!isOpen ? (
-          <div className="flex-1 overflow-y-auto px-2 py-2 flex flex-col items-center">
+          <div className="flex-1 overflow-y-auto no-scrollbar px-2 py-2 flex flex-col items-center">
             <nav className="space-y-1 flex flex-col items-center w-full">
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const isActive = isNavItemActive(item);
@@ -278,9 +307,26 @@ export default function Sidebar({ isOpen, onToggle }) {
                 );
               })}
             </nav>
+            {channelList.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-outline-variant/25 w-full flex flex-col items-center gap-1.5">
+                {channelList.map((a) => (
+                  <NavLink
+                    key={a.id}
+                    to={`/accounts/${a.id}`}
+                    title={channelLabel(a)}
+                    className={`relative rounded-full p-0.5 ${String(a.id) === activeChannelId ? 'ring-2 ring-primary' : ''}`}
+                  >
+                    <img src={channelAvatar(a)} alt="" referrerPolicy="no-referrer" className="w-8 h-8 rounded-full object-cover" />
+                    <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-surface-container-lowest">
+                      <ChannelBrandIcon platform={a.platform} size={12} rounded="rounded-full" />
+                    </span>
+                  </NavLink>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-4 py-1.5">
+          <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-1.5">
             {/* Primary Pages Navigation */}
             <nav className="space-y-1">
               {PRIMARY_NAV_ITEMS.map((item) => {
@@ -317,6 +363,65 @@ export default function Sidebar({ isOpen, onToggle }) {
                 );
               })}
             </nav>
+
+            {/* Channels: each connected account opens its own isolated page */}
+            <div className="mt-5 mb-2">
+              <div className="flex items-center justify-between px-3.5 mb-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant/80">Channels</span>
+                <button
+                  type="button"
+                  onClick={() => openConnectChannelModal(null)}
+                  title="Connect a channel"
+                  aria-label="Connect a channel"
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[17px]">add</span>
+                </button>
+              </div>
+              {channelList.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => openConnectChannelModal(null)}
+                  className="w-full text-left px-3.5 py-2 rounded-xl text-[13px] text-primary font-semibold hover:bg-primary/8 cursor-pointer"
+                >
+                  + Connect Instagram or Facebook
+                </button>
+              ) : (
+                <div className="space-y-0.5">
+                  {channelList.map((a) => {
+                    const active = String(a.id) === activeChannelId;
+                    const queued = a.queued_count || 0;
+                    return (
+                      <NavLink
+                        key={a.id}
+                        to={`/accounts/${a.id}`}
+                        title={`${channelLabel(a)} · ${a.platform === 'instagram' ? 'Instagram' : 'Facebook'}`}
+                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl transition-colors ${
+                          active ? 'bg-primary/12 text-primary font-semibold' : 'text-on-surface hover:bg-surface-container-high/70'
+                        }`}
+                      >
+                        <span className="relative flex-shrink-0">
+                          <img
+                            src={channelAvatar(a)}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="w-7 h-7 rounded-full object-cover"
+                            onError={(e) => { e.currentTarget.src = initialsAvatar(a.display_name || a.username || '?'); }}
+                          />
+                          <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-surface-container-lowest">
+                            <ChannelBrandIcon platform={a.platform} size={12} rounded="rounded-full" />
+                          </span>
+                        </span>
+                        <span className="text-[13px] truncate flex-1">{channelLabel(a)}</span>
+                        {queued > 0 && (
+                          <span className="text-[11px] font-semibold text-on-surface-variant tabular-nums">{queued}</span>
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -563,9 +668,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                 <img
                   alt="Profile"
                   className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
-                  src={user?.avatar || AVATAR_URL}
+                  src={user?.avatar || initialsAvatar(user?.name || user?.organization)}
                   onError={(e) => {
-                    e.currentTarget.src = AVATAR_URL;
+                    e.currentTarget.src = initialsAvatar(user?.name || user?.organization);
                   }}
                 />
                 <div className="min-w-0">
@@ -613,9 +718,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                 <img
                   alt="Profile"
                   className="w-9 h-9 rounded-xl object-cover"
-                  src={user?.avatar || AVATAR_URL}
+                  src={user?.avatar || initialsAvatar(user?.name || user?.organization)}
                   onError={(e) => {
-                    e.currentTarget.src = AVATAR_URL;
+                    e.currentTarget.src = initialsAvatar(user?.name || user?.organization);
                   }}
                 />
               </button>
@@ -628,13 +733,9 @@ export default function Sidebar({ isOpen, onToggle }) {
         isOpen={connectChannelModal.isOpen}
         initialPlatform={connectChannelModal.initialPlatform}
         onClose={closeConnectChannelModal}
-        onOpenBulkLookup={() => navigate('/social-accounts')}
       />
 
-      <CreatePostModal
-        modalState={createPostModal}
-        onClose={closeCreatePostModal}
-      />
+
     </>
   );
 }

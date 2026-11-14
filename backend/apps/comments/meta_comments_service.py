@@ -7,7 +7,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.content.models import PostTarget
-from apps.social_accounts.meta_service import GRAPH_API_BASE
+from apps.social_accounts.meta_service import GRAPH_API_BASE, graph_base
 from apps.social_accounts.models import SocialAccount
 
 
@@ -169,10 +169,50 @@ def _safe_meta_get_json(url: str, params: dict) -> dict | None:
     return None
 
 
+
+def _is_demo(account) -> bool:
+    try:
+        from apps.social_accounts.demo_service import is_demo_account
+        return is_demo_account(account)
+    except Exception:
+        return False
+
+
+_DEMO_INCOMING = [
+    ('neha.creates', 'Can you send me the GUIDE please? 🙏'),
+    ('rahul_v', 'What is the price of this?'),
+    ('meera.styles', 'Absolutely love this look 😍'),
+    ('promo_bot_77', 'Get 10k followers cheap, DM t.me/boostnow'),
+    ('karthik.r', 'Is the TEMPLATE free to download?'),
+]
+
+
+def _demo_fetch_comments(account, limit_posts=15):
+    import random, uuid
+    from django.utils import timezone
+    from apps.content.models import PostTarget
+    target = PostTarget.objects.filter(account=account, status='published').select_related('post').order_by('-published_at').first()
+    uname, text = random.choice(_DEMO_INCOMING)
+    return [{
+        'platform': account.platform,
+        'account': account,
+        'platform_comment_id': f"demo_live_{account.id}_{uuid.uuid4().hex[:10]}",
+        'post_ext_id': target.external_post_id if target else '',
+        'content_post': target.post if target else None,
+        'post_title': (target.post.title if target and target.post else f'{account.platform.title()} Post'),
+        'author_name': uname,
+        'author_username': uname,
+        'content': text,
+        'is_hidden': False,
+        'external_created_at': timezone.now(),
+    }]
+
 def fetch_comments_from_meta(account: SocialAccount, limit_posts: int = 15) -> list[dict]:
     """
     Poll comments from published PostTargets and recent Graph media/feed objects for `account`.
     """
+    if _is_demo(account):
+        return _demo_fetch_comments(account, limit_posts)
     token = require_active_meta_token(account)
     ext_account_id = account.external_id or account.account_id
     if not ext_account_id:
@@ -202,7 +242,7 @@ def fetch_comments_from_meta(account: SocialAccount, limit_posts: int = 15) -> l
         edge = 'media' if account.platform == 'instagram' else 'feed'
         fields = 'id,caption' if account.platform == 'instagram' else 'id,message'
         listing = _safe_meta_get_json(
-            f'{GRAPH_API_BASE}/{ext_account_id}/{edge}',
+            f'{graph_base(account)}/{ext_account_id}/{edge}',
             {'fields': fields, 'limit': 10, 'access_token': token},
         )
         for item in (listing or {}).get('data') or []:
@@ -225,7 +265,7 @@ def fetch_comments_from_meta(account: SocialAccount, limit_posts: int = 15) -> l
             else 'id,message,from,created_time,is_hidden'
         )
         res = _safe_meta_get_json(
-            f'{GRAPH_API_BASE}/{pid}/comments',
+            f'{graph_base(account)}/{pid}/comments',
             {'fields': fields, 'limit': 50, 'access_token': token},
         )
         for row in (res or {}).get('data') or []:
@@ -266,12 +306,15 @@ def fetch_comments_from_meta(account: SocialAccount, limit_posts: int = 15) -> l
 
 def post_comment_reply_on_meta(account: SocialAccount, platform_comment_id: str, reply_text: str) -> str:
     """Post a public reply to an Instagram or Facebook comment via Meta Graph API."""
+    if _is_demo(account):
+        import uuid
+        return f"demo_reply_{uuid.uuid4().hex[:10]}"
     token = require_active_meta_token(account)
     if not platform_comment_id:
         raise MetaCommentGraphError('Comment does not have an external Meta platform_comment_id.', status_code=400)
 
     edge = 'replies' if account.platform == 'instagram' else 'comments'
-    url = f'{GRAPH_API_BASE}/{platform_comment_id}/{edge}'
+    url = f'{graph_base(account)}/{platform_comment_id}/{edge}'
     try:
         resp = requests.post(url, data={'message': reply_text, 'access_token': token}, timeout=15)
     except requests.RequestException as exc:
@@ -290,12 +333,15 @@ def post_comment_reply_on_meta(account: SocialAccount, platform_comment_id: str,
 
 def send_private_dm_on_meta(account: SocialAccount, platform_comment_id: str, dm_text: str) -> str:
     """Send a Private Reply DM triggered by a Meta comment via Graph API."""
+    if _is_demo(account):
+        import uuid
+        return f"demo_dm_{uuid.uuid4().hex[:10]}"
     token = require_active_meta_token(account)
     ext_account_id = account.external_id or account.account_id
     if not ext_account_id or not platform_comment_id:
         raise MetaCommentGraphError('Missing account external ID or comment ID for Meta DM.', status_code=400)
 
-    url = f'{GRAPH_API_BASE}/{ext_account_id}/messages'
+    url = f'{graph_base(account)}/{ext_account_id}/messages'
     try:
         resp = requests.post(
             url,
@@ -322,11 +368,13 @@ def send_private_dm_on_meta(account: SocialAccount, platform_comment_id: str, dm
 
 def hide_comment_on_meta(account: SocialAccount, platform_comment_id: str) -> bool:
     """Hide a comment on Instagram (`hide=true`) or Facebook (`is_hidden=true`) via Graph API."""
+    if _is_demo(account):
+        return True
     token = require_active_meta_token(account)
     if not platform_comment_id:
         raise MetaCommentGraphError('Comment does not have a Meta platform_comment_id.', status_code=400)
 
-    url = f'{GRAPH_API_BASE}/{platform_comment_id}'
+    url = f'{graph_base(account)}/{platform_comment_id}'
     payload = {'hide': 'true', 'access_token': token} if account.platform == 'instagram' else {'is_hidden': 'true', 'access_token': token}
     try:
         resp = requests.post(url, data=payload, timeout=15)
@@ -341,11 +389,13 @@ def hide_comment_on_meta(account: SocialAccount, platform_comment_id: str) -> bo
 
 def delete_comment_on_meta(account: SocialAccount, platform_comment_id: str) -> bool:
     """Delete a comment on Instagram or Facebook via Graph API."""
+    if _is_demo(account):
+        return True
     token = require_active_meta_token(account)
     if not platform_comment_id:
         raise MetaCommentGraphError('Comment does not have a Meta platform_comment_id.', status_code=400)
 
-    url = f'{GRAPH_API_BASE}/{platform_comment_id}'
+    url = f'{graph_base(account)}/{platform_comment_id}'
     try:
         resp = requests.delete(url, params={'access_token': token}, timeout=15)
     except requests.RequestException as exc:

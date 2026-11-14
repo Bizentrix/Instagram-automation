@@ -3,23 +3,76 @@
 @tailwind utilities;
 
 @layer base {
-
   html,
-  body {
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
-    font-family: 'Inter', sans-serif;
+    overflow: hidden;
   }
 
   body {
-    overscroll-behavior: none;
+    font-family: 'Inter', sans-serif;
     background-color: #fbf8ff;
     color: #191a2d;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
+/* Dedicated, rock-solid scrollbar for the main application viewport */
+.app-main-scroll {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.app-main-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.app-main-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-main-scroll::-webkit-scrollbar-thumb {
+  background: rgba(140, 140, 170, 0.35);
+  border-radius: 9999px;
+}
+
+.app-main-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 140, 170, 0.6);
+}
+
+/* Secondary scroll container scrollbar styling */
 ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 140, 170, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 140, 170, 0.5);
+}
+
+/* Hide scrollbar utility for channels / secondary lists */
+.no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .material-symbols-outlined {

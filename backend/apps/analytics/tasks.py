@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.content.models import PostTarget
-from apps.social_accounts.meta_service import GRAPH_API_BASE
+from apps.social_accounts.meta_service import GRAPH_API_BASE, graph_base
 from apps.social_accounts.models import SocialAccount
 from .best_time_service import _compute_historical_grid, _safe_zoneinfo
 from .models import AccountInsightSnapshot, AudienceActivity, PostInsightSnapshot
@@ -38,7 +38,7 @@ def _fetch_meta_audience_grid(account: SocialAccount):
         metric = 'page_fans_online'
         period = 'day'
 
-    url = f"{GRAPH_API_BASE}/{ext_id}/insights"
+    url = f"{graph_base(account)}/{ext_id}/insights"
     try:
         resp = requests.get(
             url,
@@ -224,7 +224,7 @@ def _extract_insights_metrics(payload: dict | None) -> dict:
 def _parse_ig_demographics(account: SocialAccount, token: str) -> dict:
     ext_id = account.external_id or account.account_id
     age_gender_payload = _safe_meta_get(
-        f"{GRAPH_API_BASE}/{ext_id}/insights",
+        f"{graph_base(account)}/{ext_id}/insights",
         {
             'metric': 'follower_demographics',
             'period': 'lifetime',
@@ -234,7 +234,7 @@ def _parse_ig_demographics(account: SocialAccount, token: str) -> dict:
         },
     )
     city_payload = _safe_meta_get(
-        f"{GRAPH_API_BASE}/{ext_id}/insights",
+        f"{graph_base(account)}/{ext_id}/insights",
         {
             'metric': 'follower_demographics',
             'period': 'lifetime',
@@ -312,7 +312,7 @@ def sync_post_insights_for_account(account: SocialAccount) -> dict:
 
         if account.platform == 'instagram':
             base = _safe_meta_get(
-                f"{GRAPH_API_BASE}/{ext_id}",
+                f"{graph_base(account)}/{ext_id}",
                 {'fields': 'like_count,comments_count,media_type,permalink', 'access_token': token},
             )
             if base:
@@ -323,12 +323,12 @@ def sync_post_insights_for_account(account: SocialAccount) -> dict:
                     tgt.save(update_fields=['permalink'])
 
             ins = _safe_meta_get(
-                f"{GRAPH_API_BASE}/{ext_id}/insights",
+                f"{graph_base(account)}/{ext_id}/insights",
                 {'metric': 'reach,impressions,saved,shares,plays', 'access_token': token},
             )
             if ins is None:
                 ins = _safe_meta_get(
-                    f"{GRAPH_API_BASE}/{ext_id}/insights",
+                    f"{graph_base(account)}/{ext_id}/insights",
                     {'metric': 'reach,saved,shares,video_views', 'access_token': token},
                 )
             metrics = _extract_insights_metrics(ins)
@@ -339,7 +339,7 @@ def sync_post_insights_for_account(account: SocialAccount) -> dict:
             video_views = metrics.get('plays', metrics.get('video_views', 0))
         else:
             base = _safe_meta_get(
-                f"{GRAPH_API_BASE}/{ext_id}",
+                f"{graph_base(account)}/{ext_id}",
                 {'fields': 'likes.summary(true),comments.summary(true),shares', 'access_token': token},
             )
             if base:
@@ -348,7 +348,7 @@ def sync_post_insights_for_account(account: SocialAccount) -> dict:
                 shares = int((base.get('shares') or {}).get('count') or 0)
 
             ins = _safe_meta_get(
-                f"{GRAPH_API_BASE}/{ext_id}/insights",
+                f"{graph_base(account)}/{ext_id}/insights",
                 {'metric': 'post_impressions,post_impressions_unique,post_video_views', 'access_token': token},
             )
             metrics = _extract_insights_metrics(ins)
@@ -410,7 +410,7 @@ def sync_account_insights_for_account(account: SocialAccount) -> dict:
 
     if account.platform == 'instagram':
         prof = _safe_meta_get(
-            f"{GRAPH_API_BASE}/{ext_id}",
+            f"{graph_base(account)}/{ext_id}",
             {'fields': 'followers_count,follows_count,media_count', 'access_token': token},
         )
         if prof:
@@ -419,12 +419,12 @@ def sync_account_insights_for_account(account: SocialAccount) -> dict:
             media_count = int(prof.get('media_count') or media_count)
 
         ins = _safe_meta_get(
-            f"{GRAPH_API_BASE}/{ext_id}/insights",
+            f"{graph_base(account)}/{ext_id}/insights",
             {'metric': 'reach,profile_views,website_clicks,impressions', 'period': 'day', 'access_token': token},
         )
         if ins is None:
             ins = _safe_meta_get(
-                f"{GRAPH_API_BASE}/{ext_id}/insights",
+                f"{graph_base(account)}/{ext_id}/insights",
                 {'metric': 'reach,profile_views,website_clicks', 'period': 'day', 'access_token': token},
             )
         metrics = _extract_insights_metrics(ins)
@@ -435,14 +435,14 @@ def sync_account_insights_for_account(account: SocialAccount) -> dict:
         demographics = _parse_ig_demographics(account, token)
     else:
         prof = _safe_meta_get(
-            f"{GRAPH_API_BASE}/{ext_id}",
+            f"{graph_base(account)}/{ext_id}",
             {'fields': 'followers_count,fan_count', 'access_token': token},
         )
         if prof:
             followers_count = int(prof.get('followers_count') or prof.get('fan_count') or followers_count)
 
         ins = _safe_meta_get(
-            f"{GRAPH_API_BASE}/{ext_id}/insights",
+            f"{graph_base(account)}/{ext_id}/insights",
             {'metric': 'page_impressions,page_views_total,page_impressions_unique', 'period': 'day', 'access_token': token},
         )
         metrics = _extract_insights_metrics(ins)

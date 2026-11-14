@@ -31,7 +31,7 @@ export function ToastProvider({ children }) {
           showToast(parsed.message, parsed.type || 'success');
         }
       }
-    } catch (e) {
+    } catch {
       // ignore parsing error
     }
   }, [showToast]);

@@ -216,7 +216,7 @@ export default function ContentCalendar() {
       setNoDatePosts(Array.isArray(payload?.no_date_posts) ? payload.no_date_posts : []);
       setAvailableTags(Array.isArray(payload?.tags) ? payload.tags : []);
     } catch {
-      showToast('Could not load calendar feed from PostgreSQL', 'error');
+      showToast('Could not load the calendar. Please refresh.', 'error');
     } finally {
       setIsLoading(false);
     }
@@ -308,7 +308,7 @@ export default function ContentCalendar() {
   const handleScheduleToSlot = async (payload) => {
     const res = await schedulingService.schedulePost(payload);
     showToast(
-      res?.confirmation?.confirmation_message || 'Post scheduled to PostgreSQL queue!',
+      res?.confirmation?.confirmation_message || 'Post scheduled!',
       'success'
     );
     await Promise.all([loadCalendarFeed(), fetchAccounts(), fetchHomeSummary()]);
@@ -355,10 +355,21 @@ export default function ContentCalendar() {
     await Promise.all([loadCalendarFeed(), fetchAccounts(), fetchHomeSummary()]);
   };
 
+  const confirmAndDelete = async (ev) => {
+    if (!ev) return;
+    const ok = window.confirm('Delete this post? It will be removed from the schedule and will not be published.');
+    if (!ok) return;
+    try {
+      await handleDeleteSchedule(ev.id, ev);
+    } catch {
+      showToast('Could not delete the post. Please try again.', 'error');
+    }
+  };
+
   const handleDeleteSchedule = async (scheduleId, eventObj = inspectedEvent) => {
     const postId = eventObj?.extendedProps?.post_id;
     await schedulingService.deleteScheduledPost(scheduleId, postId);
-    showToast('Removed post from schedule', 'info');
+    showToast('Post deleted', 'success');
     setInspectedEvent(null);
     await Promise.all([loadCalendarFeed(), fetchAccounts(), fetchHomeSummary()]);
   };
@@ -479,8 +490,21 @@ export default function ContentCalendar() {
       );
     }
 
+    const chipEvent = events.find((e) => String(e.id) === String(props.schedule_id || arg.event.id));
     return (
-      <div className="w-full text-left px-2 py-1 rounded-lg bg-surface-container border border-primary/25 hover:border-primary shadow-2xs transition-all cursor-pointer flex items-center gap-1.5">
+      <div className="group/chip relative w-full text-left px-2 py-1 rounded-lg bg-surface-container border border-primary/25 hover:border-primary shadow-2xs transition-all cursor-pointer flex items-center gap-1.5">
+        <button
+          type="button"
+          title="Delete post"
+          aria-label="Delete post"
+          onClick={(e) => {
+            e.stopPropagation();
+            confirmAndDelete(chipEvent);
+          }}
+          className="absolute -top-1.5 -right-1.5 hidden group-hover/chip:flex w-4 h-4 rounded-full bg-error text-white items-center justify-center shadow cursor-pointer z-10"
+        >
+          <span className="material-symbols-outlined text-[12px]">close</span>
+        </button>
         <ChannelBrandIcon platform={props.platform || 'instagram'} size={15} rounded="rounded" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
@@ -505,22 +529,13 @@ export default function ContentCalendar() {
     <div className="flex flex-col w-full space-y-4">
       {/* 1. Buffer-Style Publish Top Bar: Title Left | List/Calendar Toggle + New Post Right */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-primary/12 text-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">calendar_month</span>
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-headline-lg text-2xl text-on-surface font-bold tracking-tight">
-                Publish
-              </h1>
-              <span className="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant text-xs font-bold">
-                {queuedCount} queued
-              </span>
-            </div>
-            <p className="text-xs text-on-surface-variant">
-              Weekly queue calendar &amp; chronological broadcast schedule
-            </p>
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-on-surface">Publish</h1>
+          <div className="mt-1 flex items-center gap-2 flex-wrap text-sm text-on-surface-variant">
+            <span>Plan, reschedule and track every post across your channels</span>
+            <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-semibold">
+              {queuedCount} queued
+            </span>
           </div>
         </div>
 
@@ -970,8 +985,9 @@ export default function ContentCalendar() {
 
       {/* 3. Main Workspace: CALENDAR (Week / Month) OR CHRONOLOGICAL LIST */}
       {isLoading && events.length === 0 ? (
-        <div className="p-12 rounded-2xl bg-surface-container-lowest border border-outline-variant/35 text-center text-sm text-on-surface-variant">
-          Loading schedule timeline...
+        <div className="p-12 rounded-2xl bg-surface-container-lowest border border-outline-variant/35 text-center text-sm text-on-surface-variant min-h-[500px] flex flex-col items-center justify-center gap-2">
+          <span className="material-symbols-outlined text-[28px] text-primary animate-spin">progress_activity</span>
+          <span>Loading schedule timeline...</span>
         </div>
       ) : viewMode === 'calendar' ? (
         /* FULLCALENDAR VIEW reading /api/posts/calendar/ with drag-drop PATCH rescheduling */
@@ -1116,6 +1132,15 @@ export default function ContentCalendar() {
                                 className="px-3 py-1.5 rounded-lg border border-outline-variant/45 hover:bg-surface-container text-xs font-semibold text-on-surface cursor-pointer"
                               >
                                 Details
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => confirmAndDelete(ev)}
+                                title="Delete post"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-error/30 text-error hover:bg-error-container/30 text-xs font-semibold cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">delete</span>
+                                Delete
                               </button>
                             </div>
                           </div>

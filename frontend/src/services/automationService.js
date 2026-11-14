@@ -28,6 +28,16 @@ export const automationService = {
     return response.data;
   },
 
+  // ---- Comment-to-DM flows
+  getDmFlows: async (params = {}) => (await api.get('/api/automation/dm-flows/', { params })).data,
+  getDmFlow: async (id) => (await api.get(`/api/automation/dm-flows/${id}/`)).data,
+  createDmFlow: async (data) => (await api.post('/api/automation/dm-flows/', data)).data,
+  updateDmFlow: async (id, data) => (await api.patch(`/api/automation/dm-flows/${id}/`, data)).data,
+  deleteDmFlow: async (id) => (await api.delete(`/api/automation/dm-flows/${id}/`)).data,
+  testDmFlow: async (id, data) => (await api.post(`/api/automation/dm-flows/${id}/test/`, data)).data,
+  getDmFlowPosts: async (accountId) => (await api.get('/api/automation/dm-flows/posts/', { params: { account: accountId } })).data,
+  getDmFlowSetup: async () => (await api.get('/api/automation/dm-flows/setup/')).data,
+
   getLogs: async (params = {}) => {
     const response = await api.get('/api/automation/logs/', { params });
     return response.data;

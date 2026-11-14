@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { NavLink, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
@@ -364,7 +365,7 @@ export default function SchedulePost({ embedded = false }) {
       });
       setChannelSlots(res.data?.slots || []);
       setNextAvailableSlot(res.data?.next_available_slot || null);
-    } catch (err) {
+    } catch {
       showToast('Could not update time slot.', 'error');
     }
   };
@@ -374,7 +375,7 @@ export default function SchedulePost({ embedded = false }) {
       const res = await api.delete(`/api/scheduling/slots/${slotAccountId}/?slot_id=${slotId}`);
       setChannelSlots(res.data?.slots || []);
       setNextAvailableSlot(res.data?.next_available_slot || null);
-    } catch (err) {
+    } catch {
       showToast('Could not delete time slot.', 'error');
     }
   };
@@ -386,7 +387,7 @@ export default function SchedulePost({ embedded = false }) {
       const res = await api.patch(`/api/scheduling/slots/${slotAccountId}/`, { timezone: nextTz });
       setNextAvailableSlot(res.data?.next_available_slot || null);
       showToast(`Channel timezone updated to ${nextTz}`, 'success');
-    } catch (err) {
+    } catch {
       showToast('Failed to update timezone.', 'error');
     }
   };
@@ -400,41 +401,39 @@ export default function SchedulePost({ embedded = false }) {
     <div className={`flex flex-col w-full space-y-6 ${embedded ? '' : 'max-w-5xl mx-auto'}`}>
       {/* Header + Channel Switcher Bar */}
       {!embedded && (
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-              Publish Queue &amp; Posting Schedule
-            </h1>
-            <p className="font-body-md text-body-md text-on-surface-variant">
-              Manage upcoming queued posts, prioritize Share Next, and customize recurring channel time slots.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <NavLink
-              to="/calendar"
-              className="px-3.5 py-2 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container-high transition-colors flex items-center gap-1.5"
-            >
-              <span className="material-symbols-outlined text-[18px] text-primary">calendar_view_week</span>
-              <span>Calendar</span>
-            </NavLink>
-            <NavLink
-              to="/create-post"
-              className="px-4 py-2 rounded-xl bg-primary text-on-primary text-sm font-semibold hover:opacity-95 transition-opacity flex items-center gap-1.5 shadow-xs"
-            >
-              <span className="material-symbols-outlined text-[18px]">post_add</span>
-              <span>New Post</span>
-            </NavLink>
-            <button
-              type="button"
-              onClick={() => openConnectChannelModal(null)}
-              className="px-3.5 py-2 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container-high transition-colors flex items-center gap-1.5 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[18px]">add_circle</span>
-              <span>Connect Channel</span>
-            </button>
-          </div>
-        </div>
+        <PageHeader
+          title={<>Queue & Schedule</>}
+          subtitle={<>Manage upcoming posts and the weekly time slots for each channel.</>}
+          actions={
+            <>
+    
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <NavLink
+                  to="/calendar"
+                  className="px-3.5 py-2 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container-high transition-colors flex items-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[18px] text-primary">calendar_view_week</span>
+                  <span>Calendar</span>
+                </NavLink>
+                <NavLink
+                  to="/create-post"
+                  className="px-4 py-2 rounded-xl bg-primary text-on-primary text-sm font-semibold hover:opacity-95 transition-opacity flex items-center gap-1.5 shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-[18px]">post_add</span>
+                  <span>New Post</span>
+                </NavLink>
+                <button
+                  type="button"
+                  onClick={() => openConnectChannelModal(null)}
+                  className="px-3.5 py-2 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container-high transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">add_circle</span>
+                  <span>Connect Channel</span>
+                </button>
+              </div>
+            </>
+          }
+        />
       )}
 
       {uniqueAccounts.length === 0 ? (
@@ -444,7 +443,7 @@ export default function SchedulePost({ embedded = false }) {
           </div>
           <h3 className="font-headline-sm text-lg font-bold text-on-surface">No Channels Connected</h3>
           <p className="text-sm text-on-surface-variant max-w-md mx-auto">
-            Connect at least one social channel to set weekly posting time slots and build your Buffer publishing queue.
+            Connect at least one social channel to set weekly posting time slots and build your publishing queue.
           </p>
           <button
             type="button"
@@ -565,7 +564,7 @@ export default function SchedulePost({ embedded = false }) {
                   rows={3}
                   value={draftCaption}
                   onChange={(e) => setDraftCaption(e.target.value)}
-                  placeholder="Write a quick update to drop into your next Buffer queue slot..."
+                  placeholder="Write a quick update to add to your next queue slot..."
                   className="w-full p-3 rounded-xl border border-outline-variant/40 bg-surface-container-low/40 text-sm text-on-surface focus:outline-none focus:border-primary"
                 />
 

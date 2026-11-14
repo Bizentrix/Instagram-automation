@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import reportService from '../../services/reportService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
@@ -161,15 +162,7 @@ export default function Reports() {
 
   return (
     <div className="flex flex-col w-full space-y-space-xl">
-      {/* Header */}
-      <div>
-        <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-          Reports
-        </h1>
-        <p className="font-body-md text-body-md text-on-surface-variant">
-          Automated executive performance summaries, white-labeled client briefs, and direct PDF/Excel exports.
-        </p>
-      </div>
+      <PageHeader compact title="Reports" subtitle="Download performance reports as PDF or Excel to share with your team or clients." />
 
       {notification && (
         <div className="p-3.5 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed font-label-md text-label-md flex items-center gap-2 shadow-xs">
@@ -265,7 +258,7 @@ export default function Reports() {
               { id: 'followers', label: 'Follower Velocity' },
               { id: 'top_posts', label: 'Top Posts Ranked' },
               { id: 'demographics', label: 'Audience Geo/Age' },
-              { id: 'ai_insights', label: 'Gemini AI Insights' },
+              { id: 'ai_insights', label: 'AI Insights' },
             ].map((m) => {
               const checked = selectedMetrics.includes(m.id);
               return (
@@ -393,8 +386,8 @@ export default function Reports() {
                         {r.title}
                       </p>
                       <p className="font-caption text-caption text-on-surface-variant truncate">
-                        {getChannelsDisplay(r)} &bull; {formatDisplayDate(r.created_at)}
-                        {r.file_size ? ` &bull; ${r.file_size}` : ''}
+                        {getChannelsDisplay(r)} · {formatDisplayDate(r.created_at)}
+                        {r.file_size ? ` · ${r.file_size}` : ''}
                       </p>
                     </div>
                   </div>

@@ -12,10 +12,19 @@ from .models import SocialAccount, OAuthCredential, MetaOAuthSession, ChannelSch
 from .crypto import decrypt_token
 from apps.accounts.models import Organization
 
-GRAPH_API_VERSION = "v19.0"
+# Meta retires Graph API versions ~2 years after release; override with META_GRAPH_VERSION in backend/.env
+GRAPH_API_VERSION = (os.getenv("META_GRAPH_VERSION") or "v25.0").strip()
 GRAPH_API_BASE = f"https://graph.facebook.com/{GRAPH_API_VERSION}"
 OAUTH_DIALOG_URL = f"https://www.facebook.com/{GRAPH_API_VERSION}/dialog/oauth"
 INSTAGRAM_LOGIN_DIALOG_URL = "https://www.instagram.com/oauth/authorize"
+INSTAGRAM_GRAPH_BASE = f"https://graph.instagram.com/{GRAPH_API_VERSION}"
+
+
+def graph_base(account=None):
+    """Accounts connected with Instagram Login use graph.instagram.com; everything else graph.facebook.com."""
+    if account is not None and getattr(account, "connection_source", "") == "instagram_login":
+        return INSTAGRAM_GRAPH_BASE
+    return GRAPH_API_BASE
 
 INSTAGRAM_DIRECT_SCOPES = [
     "instagram_business_basic",
@@ -42,6 +51,19 @@ FACEBOOK_SCOPES = [
     "read_insights",
 ]
 
+# Scopes requested at login (verified working with Business-type Meta apps).
+LOGIN_SCOPES = [
+    "pages_show_list",
+    "pages_read_engagement",
+    "pages_manage_posts",
+    "pages_manage_engagement",
+    "instagram_basic",
+    "instagram_content_publish",
+    "instagram_manage_comments",
+    "instagram_manage_insights",
+    "business_management",
+]
+
 DEFAULT_PERMISSIONS = [
     "instagram_basic",
     "instagram_content_publish",
@@ -53,6 +75,12 @@ DEFAULT_PERMISSIONS = [
     "business_management",
     "public_profile",
 ]
+
+# DM automation (Comment-to-DM flows) needs messaging permissions. They are only requested when
+# META_ENABLE_MESSAGING=True, because Meta rejects the whole login if the app has not added them yet.
+if str(os.getenv("META_ENABLE_MESSAGING", "False")).lower() in ("1", "true", "yes"):
+    LOGIN_SCOPES = LOGIN_SCOPES + ["instagram_manage_messages", "pages_messaging"]
+    INSTAGRAM_DIRECT_SCOPES = INSTAGRAM_DIRECT_SCOPES + ["instagram_business_manage_messages"]
 
 def generate_state(platform="instagram", user_id=None, org_id=None):
     """Generate a tamper-proof signed state token for OAuth CSRF protection."""
@@ -95,6 +123,60 @@ def is_meta_configured():
     app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
     return bool(app_id and app_secret)
 
+def get_instagram_unified_config_id() -> str:
+    """Configuration ID of the Instagram API 'Unified login' configuration (META_INSTAGRAM_LOGIN_CONFIG_ID)."""
+    return (getattr(settings, "META_INSTAGRAM_LOGIN_CONFIG_ID", "") or os.getenv("META_INSTAGRAM_LOGIN_CONFIG_ID", "")).strip()
+
+
+def fetch_unified_instagram_accounts(access_token):
+    """
+    Unified login returns a system-user token scoped to the Instagram account(s) the person chose.
+    Discover them with /me/assigned_instagram_accounts (no Facebook Page involved).
+    """
+    fields = "id,username,name,profile_picture_url,followers_count,follows_count,media_count,biography"
+    resp = requests.get(
+        f"{GRAPH_API_BASE}/me/assigned_instagram_accounts",
+        params={"fields": fields, "access_token": access_token, "limit": 50},
+        timeout=12,
+    ).json()
+    if "error" in resp:
+        # Some versions only return ids on this edge: retry with ids, then look each one up
+        resp = requests.get(
+            f"{GRAPH_API_BASE}/me/assigned_instagram_accounts",
+            params={"access_token": access_token, "limit": 50},
+            timeout=12,
+        ).json()
+        if "error" in resp:
+            raise ValueError(f"Instagram (Unified login) Error: {resp['error'].get('message')}")
+    accounts = []
+    for row in resp.get("data") or []:
+        ig_id = str(row.get("id") or "")
+        if not ig_id:
+            continue
+        if not row.get("username"):
+            detail = requests.get(
+                f"{GRAPH_API_BASE}/{ig_id}", params={"fields": fields, "access_token": access_token}, timeout=10
+            ).json()
+            if "error" not in detail:
+                row = {**row, **detail}
+        accounts.append({
+            "id": ig_id,
+            "username": row.get("username") or ig_id,
+            "name": row.get("name") or row.get("username") or ig_id,
+            "biography": row.get("biography", ""),
+            "profile_picture_url": row.get("profile_picture_url", ""),
+            "followers_count": int(row.get("followers_count") or 0),
+            "follows_count": int(row.get("follows_count") or 0),
+            "media_count": int(row.get("media_count") or 0),
+            "account_tier": "business",
+            "page_id": "",
+            "page_name": "",
+            "access_token": access_token,
+            "connection_source": "meta_unified",
+        })
+    return {"facebook_pages": [], "instagram_accounts": accounts}
+
+
 def get_meta_oauth_url(platform="instagram", redirect_uri=None, user_id=None, org_id=None, scopes=None, custom_state=None):
     """Construct the official Meta OAuth authorization URL."""
     app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
@@ -109,17 +191,63 @@ def get_meta_oauth_url(platform="instagram", redirect_uri=None, user_id=None, or
             "message": "Meta App ID & Secret are not configured in backend/.env.",
         }
 
-    target_scopes = scopes or (INSTAGRAM_SCOPES + [s for s in FACEBOOK_SCOPES if s not in INSTAGRAM_SCOPES] if platform == 'all' else (INSTAGRAM_SCOPES if platform == 'instagram' else FACEBOOK_SCOPES))
+    # One login asks for both Instagram and Page permissions, so Instagram accounts and their linked
+    # Facebook Pages are discovered together (like Buffer). Override with META_OAUTH_SCOPES if needed.
+    # Instagram button + Unified Login configuration ("Instagram Login Compatible"): people log in
+    # with their Instagram account directly, no Facebook Page needed. Built exactly like the
+    # Login URL Meta shows under Use cases -> Instagram API -> API setup with Unified login.
+    unified_cfg = get_instagram_unified_config_id()
+    if platform == 'instagram' and unified_cfg:
+        from urllib.parse import quote
+        oauth_url = (
+            "https://www.facebook.com/dialog/oauth?"
+            f"client_id={app_id}&"
+            f"config_id={quote(unified_cfg, safe='')}&"
+            "override_default_response_type=true&"
+            f"redirect_uri={quote(base_redirect, safe='')}&"
+            "response_type=code&"
+            # prompt=login shows Meta's "Continue with Facebook / Continue with Instagram" screen, so any
+            # Instagram account can be logged in and connected - not only the ones in the business portfolio
+            "prompt=login&"
+            f"state={quote(state, safe='')}"
+        )
+        return {
+            "oauth_url": oauth_url,
+            "is_configured": True,
+            "state": state,
+            "app_id": app_id,
+            "redirect_uri": base_redirect,
+            "login_type": "instagram_unified",
+        }
+
+    env_scopes = (getattr(settings, "META_OAUTH_SCOPES", "") or os.getenv("META_OAUTH_SCOPES", "")).strip()
+    target_scopes = scopes or (
+        [x.strip() for x in env_scopes.split(',') if x.strip()] if env_scopes else LOGIN_SCOPES
+    )
     scope_str = ",".join(target_scopes)
     from urllib.parse import quote
+
+    # Facebook Login for Business apps use a Configuration ID (set up in the Meta dashboard)
+    # instead of a scope list. META_INSTAGRAM_CONFIG_ID overrides it for Instagram connects.
+    # Configuration IDs are used only when META_USE_CONFIG_ID=True (plain scopes are the reliable default)
+    use_config = str(os.getenv("META_USE_CONFIG_ID", "False")).strip().lower() == "true"
+    config_id = (getattr(settings, "META_CONFIG_ID", "") or os.getenv("META_CONFIG_ID", "")).strip() if use_config else ""
+
+    if platform == 'instagram' and use_config:
+        config_id = (getattr(settings, "META_INSTAGRAM_CONFIG_ID", "") or os.getenv("META_INSTAGRAM_CONFIG_ID", "")).strip() or config_id
+    login_param = (
+        f"config_id={quote(config_id, safe='')}&override_default_response_type=true&"
+        if config_id
+        else f"scope={quote(scope_str, safe=',')}&"
+    )
     oauth_url = (
         f"{OAUTH_DIALOG_URL}?"
         f"client_id={app_id}&"
         f"redirect_uri={quote(base_redirect, safe='')}&"
-        f"scope={quote(scope_str, safe=',')}&"
+        f"{login_param}"
         f"response_type=code&"
-        f"state={quote(state, safe='')}&"
-        f"auth_type=rerequest"
+        f"state={quote(state, safe='')}"
+        + ("" if config_id else "&auth_type=rerequest")
     )
 
     return {
@@ -168,7 +296,8 @@ def exchange_code_for_token(code, redirect_uri=None):
     long_resp = requests.get(exchange_url, params=exchange_params, timeout=12)
     long_data = long_resp.json()
     if "error" in long_data:
-        return short_token, int(data.get("expires_in") or 3600)
+        # System-user tokens (Unified login) never expire and can't be exchanged
+        return short_token, int(data.get("expires_in") or 315360000)
 
     long_token = long_data.get("access_token", short_token)
     expires_in = int(long_data.get("expires_in") or 5184000)
@@ -485,13 +614,17 @@ def get_instagram_login_oauth_url(redirect_uri=None, user_id=None, custom_state=
         }
 
     scope_str = ",".join(INSTAGRAM_DIRECT_SCOPES)
+    from urllib.parse import quote
     oauth_url = (
         f"{INSTAGRAM_LOGIN_DIALOG_URL}?"
         f"client_id={ig_app_id}&"
-        f"redirect_uri={base_redirect}&"
-        f"scope={scope_str}&"
+        f"redirect_uri={quote(base_redirect, safe='')}&"
+        f"scope={quote(scope_str, safe=',')}&"
         f"response_type=code&"
-        f"state={state}"
+        f"enable_fb_login=0&"
+        # Always show Instagram's login / account chooser, so a different account can be added each time
+        f"force_reauth=true&"
+        f"state={quote(state, safe='')}"
     )
     return {
         "oauth_url": oauth_url,
@@ -544,7 +677,7 @@ def exchange_instagram_code_for_token(code, redirect_uri=None):
 def fetch_instagram_direct_profile(access_token):
     """Fetch authenticated profile from graph.instagram.com/me for Direct Instagram Login."""
     resp = requests.get(
-        "https://graph.instagram.com/v19.0/me",
+        f"https://graph.instagram.com/{GRAPH_API_VERSION}/me",
         params={
             "fields": "id,user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count",
             "access_token": access_token,
@@ -619,7 +752,7 @@ def sync_connected_account(account_id, org=None):
     if account.platform == "instagram":
         data = None
         if account.connection_source in ("meta_oauth", "instagram_login"):
-            base_url = "https://graph.instagram.com/v19.0/me" if account.connection_source == "instagram_login" else f"{GRAPH_API_BASE}/{account.account_id}"
+            base_url = f"https://graph.instagram.com/{GRAPH_API_VERSION}/me" if account.connection_source == "instagram_login" else f"{GRAPH_API_BASE}/{account.account_id}"
             params = {
                 "fields": "id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url",
                 "access_token": decrypted_token,

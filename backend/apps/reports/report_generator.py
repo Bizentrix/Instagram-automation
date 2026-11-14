@@ -55,7 +55,7 @@ def get_report_analytics_payload(report: Report) -> dict:
     end_d = report.date_range_end
     
     # Selected accounts filter
-    account_ids = list(report.accounts.values_list('id', flat=True))
+    account_ids = list(report.accounts.values_list('id', flat=True)) if report.pk else []
     primary_acc_id = account_ids[0] if len(account_ids) == 1 else None
     
     payload = build_analytics_payload(
@@ -125,6 +125,7 @@ def generate_pdf_report(report: Report) -> bytes:
         leading=13,
         textColor=colors.HexColor("#334155"),
     )
+    header_cell_style = ParagraphStyle('RepHeaderCell', parent=body_style, textColor=colors.white)
     callout_style = ParagraphStyle(
         'RepCallout',
         parent=styles['Normal'],
@@ -139,7 +140,7 @@ def generate_pdf_report(report: Report) -> bytes:
     date_str = f"{report.date_range_start.strftime('%b %d, %Y')} – {report.date_range_end.strftime('%b %d, %Y')}"
     
     # Account handles included
-    included_accounts = list(report.accounts.all())
+    included_accounts = list(report.accounts.all()) if report.pk else []
     if not included_accounts:
         account_names = "All Connected Meta Channels"
     else:
@@ -180,10 +181,10 @@ def generate_pdf_report(report: Report) -> bytes:
 
     kpi_rows = [
         [
-            Paragraph("<b>Metric</b>", body_style),
-            Paragraph("<b>Current Period</b>", body_style),
-            Paragraph("<b>Previous Period</b>", body_style),
-            Paragraph("<b>Growth Delta</b>", body_style),
+            Paragraph("<b>Metric</b>", header_cell_style),
+            Paragraph("<b>Current Period</b>", header_cell_style),
+            Paragraph("<b>Previous Period</b>", header_cell_style),
+            Paragraph("<b>Growth Delta</b>", header_cell_style),
         ]
     ]
 
@@ -232,11 +233,11 @@ def generate_pdf_report(report: Report) -> bytes:
         story.append(Paragraph("Content Format Breakdown", section_style))
         fmt_rows = [
             [
-                Paragraph("<b>Format</b>", body_style),
-                Paragraph("<b>Posts</b>", body_style),
-                Paragraph("<b>Total Reach</b>", body_style),
-                Paragraph("<b>Total Likes</b>", body_style),
-                Paragraph("<b>Avg. Engagement</b>", body_style),
+                Paragraph("<b>Format</b>", header_cell_style),
+                Paragraph("<b>Posts</b>", header_cell_style),
+                Paragraph("<b>Total Reach</b>", header_cell_style),
+                Paragraph("<b>Total Likes</b>", header_cell_style),
+                Paragraph("<b>Avg. Engagement</b>", header_cell_style),
             ]
         ]
         for f in formats:
@@ -266,12 +267,12 @@ def generate_pdf_report(report: Report) -> bytes:
         story.append(Paragraph("Top Ranked Content", section_style))
         post_rows = [
             [
-                Paragraph("<b>#</b>", body_style),
-                Paragraph("<b>Title / Caption</b>", body_style),
-                Paragraph("<b>Platform</b>", body_style),
-                Paragraph("<b>Reach</b>", body_style),
-                Paragraph("<b>Interactions</b>", body_style),
-                Paragraph("<b>Eng. Rate</b>", body_style),
+                Paragraph("<b>#</b>", header_cell_style),
+                Paragraph("<b>Title / Caption</b>", header_cell_style),
+                Paragraph("<b>Platform</b>", header_cell_style),
+                Paragraph("<b>Reach</b>", header_cell_style),
+                Paragraph("<b>Interactions</b>", header_cell_style),
+                Paragraph("<b>Eng. Rate</b>", header_cell_style),
             ]
         ]
         for idx, p in enumerate(top_posts[:5], start=1):

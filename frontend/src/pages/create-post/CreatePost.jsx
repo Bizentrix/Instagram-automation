@@ -1,14 +1,18 @@
+import EmojiPicker from '../../components/composer/EmojiPicker';
+import LocationPicker from '../../components/composer/LocationPicker';
+import PageHeader from '../../components/common/PageHeader';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import aiService, { formatAiError } from '../../services/aiService';
 import contentService, { formatMediaError, normalizeMediaAsset } from '../../services/contentService';
 import schedulingService from '../../services/schedulingService';
+import analyticsService from '../../services/analyticsService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
 import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 import logo from '../../assets/logo.png';
 
-const AI_TONES = ['Viral Hook', 'Educational', 'Minimalist', 'Professional', 'Casual'];
+const AI_TONES = ['Engaging'];
 
 export default function CreatePost() {
   const {
@@ -28,6 +32,19 @@ export default function CreatePost() {
   const [mobileTab, setMobileTab] = useState('edit'); // 'edit' or 'preview'
   const [mediaId, setMediaId] = useState(null);
   const [mediaType, setMediaType] = useState('image');
+  const [igFormat, setIgFormat] = useState('auto'); // 'auto' | 'feed' | 'reel'
+  // Choose the Instagram-supported frame closest to the uploaded media's real shape
+  const pickRatioFromSize = (w, h) => {
+    if (!w || !h) return;
+    const r = w / h;
+    const options = [
+      { id: '1:1', v: 1 },
+      { id: '4:5', v: 0.8 },
+      { id: '9:16', v: 0.5625 },
+    ];
+    const best = options.reduce((a, b) => (Math.abs(b.v - r) < Math.abs(a.v - r) ? b : a));
+    setAspectRatio(best.id);
+  };
   const [mediaName, setMediaName] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaThumbnail, setMediaThumbnail] = useState('');
@@ -36,10 +53,13 @@ export default function CreatePost() {
   const [uploadProgress, setUploadProgress] = useState(null);
   const [mediaUploadError, setMediaUploadError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
-  const [aiTone, setAiTone] = useState(AI_TONES[0]);
+  const [aiTone] = useState(AI_TONES[0]);
   const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
   const [aiCaptionError, setAiCaptionError] = useState('');
   const [aiCaptionMeta, setAiCaptionMeta] = useState(null);
+  const [captionVariations, setCaptionVariations] = useState([]);
+  const [photoNote, setPhotoNote] = useState('');
+  const [topHashtags, setTopHashtags] = useState([]);
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [libraryAssets, setLibraryAssets] = useState([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
@@ -51,9 +71,13 @@ export default function CreatePost() {
   );
   const [customTime, setCustomTime] = useState('18:00');
   const [statusMessage, setStatusMessage] = useState('');
+  const [bestTime, setBestTime] = useState(null);
+  const [scheduleConfirmation, setScheduleConfirmation] = useState(null);
+  const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [publishedResult, setPublishedResult] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const captionRef = useRef(caption);
+  const captionBoxRef = useRef(null);
   const fileInputRef = useRef(null);
   const location = useLocation();
 
@@ -141,19 +165,12 @@ export default function CreatePost() {
         const cfg = getChannelConfig(acc.platform);
         const label = acc.name || acc.username;
         if (acc.platform === 'instagram') {
+          // One card per Instagram account; Post vs Reel is chosen below (auto from the media type)
           return [
             {
-              id: `ig_${acc.id}_feed`,
-              name: `${label} Feed`,
-              badge: 'IG Feed',
-              handle: label,
-              platform: 'instagram',
-              account: acc,
-            },
-            {
-              id: `ig_${acc.id}_reel`,
-              name: `${label} Reel`,
-              badge: 'IG Reel',
+              id: `ig_${acc.id}`,
+              name: label,
+              badge: 'Instagram',
               handle: label,
               platform: 'instagram',
               account: acc,
@@ -209,6 +226,66 @@ export default function CreatePost() {
     () => publishingTargets.filter((t) => selectedPlatforms.includes(t.id)),
     [publishingTargets, selectedPlatforms]
   );
+  const hasInstagramSelected = selectedTargets.some((t) => t.platform === 'instagram');
+  const effectiveIgFormat = igFormat === 'auto' ? (mediaType === 'video' ? 'reel' : 'feed') : igFormat;
+
+  // Most-used hashtags for the selected accounts
+  const selectedAccountKey = Array.from(new Set(selectedTargets.map((t) => t.account.id))).sort().join(',');
+  useEffect(() => {
+    let cancelled = false;
+    aiService
+      .getTopHashtags(selectedAccountKey ? selectedAccountKey.split(',') : [])
+      .then((d) => { if (!cancelled) setTopHashtags(Array.isArray(d?.hashtags) ? d.hashtags : []); })
+      .catch(() => { if (!cancelled) setTopHashtags([]); });
+    return () => { cancelled = true; };
+  }, [selectedAccountKey]);
+
+  const toggleHashtag = (tag) => {
+    const has = new RegExp(`(^|\\s)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'i');
+    const apply = (prev) => {
+      const text = prev || '';
+      if (has.test(text)) return text.replace(has, ' ').replace(/[ \t]{2,}/g, ' ').trimEnd();
+      const sep = /#\w+\s*$/.test(text.trim()) ? ' ' : text.trim() ? '\n\n' : '';
+      return `${text.trimEnd()}${sep}${tag}`;
+    };
+    if (customizePerNetwork && activeNetworkAccountId) {
+      setPerChannelCaptions((p) => ({ ...p, [String(activeNetworkAccountId)]: apply(getCaptionForAccount(activeNetworkAccountId)) }));
+    } else {
+      setCaption((p) => apply(p));
+    }
+  };
+
+  // Fetch peak audience time for the first selected channel so users can schedule at the best time
+  const primaryTargetAccountId = selectedTargets[0]?.account?.id || null;
+  useEffect(() => {
+    let cancelled = false;
+    if (!primaryTargetAccountId) { setBestTime(null); return undefined; }
+    analyticsService
+      .getBestTimeToPost(primaryTargetAccountId, userTz)
+      .then((data) => {
+        if (cancelled) return;
+        const slot = data?.top_slots?.[0];
+        setBestTime(data?.has_data && slot ? { ...slot, peakLabel: data.peak_label, username: data.username } : null);
+      })
+      .catch(() => { if (!cancelled) setBestTime(null); });
+    return () => { cancelled = true; };
+  }, [primaryTargetAccountId, userTz]);
+
+  // Next calendar date/time (local) matching the peak weekday + hour
+  const applyBestTime = () => {
+    if (!bestTime) return;
+    const now = new Date();
+    const jsTarget = (bestTime.weekday + 1) % 7; // backend 0=Mon -> JS 0=Sun
+    const d = new Date(now);
+    d.setHours(bestTime.hour, 0, 0, 0);
+    let add = (jsTarget - now.getDay() + 7) % 7;
+    if (add === 0 && d <= now) add = 7;
+    d.setDate(d.getDate() + add);
+    const pad = (n) => String(n).padStart(2, '0');
+    setCustomDate(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+    setCustomTime(`${pad(bestTime.hour)}:00`);
+    setShowCustomSchedule(true);
+  };
 
   const selectedChannelAccounts = useMemo(
     () =>
@@ -254,10 +331,9 @@ export default function CreatePost() {
       : selectedChannelAccounts[0]
         ? getChannelConfig(selectedChannelAccounts[0].platform)?.name
         : 'Instagram Reel';
-    const currentText = captionRef.current.trim();
 
-    if (!assetId && !assetUrl && !currentText && !locationTag.trim()) {
-      setAiCaptionError('Upload media or enter a caption prompt first so Gemini has context.');
+    if (!assetId && !assetUrl && !photoNote.trim() && !locationTag.trim()) {
+      setAiCaptionError('Upload a photo or video, or describe your post in a few words.');
       showToast('Upload media or enter a caption topic first.', 'info');
       return;
     }
@@ -268,11 +344,17 @@ export default function CreatePost() {
       const data = await aiService.generateCaption({
         media_id: assetId,
         media_url: !assetId ? assetUrl : null,
-        topic: isAutoFill ? locationTag.trim() : currentText || locationTag.trim(),
+        topic: photoNote.trim() || locationTag.trim(),
         tone,
         platform: activePlatformName || 'Instagram Reel',
       });
       const tags = Array.isArray(data?.hashtags) ? data.hashtags : [];
+      setCaptionVariations(
+        (Array.isArray(data?.variations) ? data.variations : []).map((v) => ({
+          text: (v.hashtags || []).length ? `${v.caption}\n\n${v.hashtags.join(' ')}` : v.caption,
+          score: v.viral_score ?? v.score ?? null,
+        }))
+      );
       const fullCopy = tags.length > 0 ? `${data.caption}\n\n${tags.join(' ')}` : (data?.caption || '');
       if (fullCopy) {
         if (!isAutoFill || !captionRef.current.trim()) {
@@ -291,9 +373,11 @@ export default function CreatePost() {
         tone,
         framesAnalyzed: data?.media_frames_analyzed || 0,
         brandVoiceApplied: Boolean(data?.brand_voice_applied),
+        engine: data?.ai_engine || 'builtin',
+        imageUnderstood: Boolean(data?.image_understood),
       });
       showToast(
-        isAutoFill ? 'AI caption & hashtags auto-filled from media!' : 'AI caption generated via Gemini!',
+        isAutoFill ? 'AI caption & hashtags auto-filled from media!' : 'AI caption generated!',
         'success'
       );
     } catch (err) {
@@ -422,8 +506,7 @@ export default function CreatePost() {
 
     const targetAccountIds = Array.from(new Set(selectedTargets.map((t) => t.account.id)));
     const targetNames = Array.from(new Set(selectedTargets.map((t) => t.handle)));
-    const hasReel = selectedTargets.some((t) => t.id.includes('_reel'));
-    const formatType = hasReel ? 'reel' : 'feed';
+    const formatType = effectiveIgFormat;
     const resolvedPerChannel = {};
     if (customizePerNetwork) {
       targetAccountIds.forEach((aid) => {
@@ -457,7 +540,7 @@ export default function CreatePost() {
         dispatch_type: dispatchType,
         scheduled_time: scheduledIso,
         per_channel_captions: resolvedPerChannel,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        timezone: userTz,
       });
 
       if (dispatchType === 'now') {
@@ -477,6 +560,9 @@ export default function CreatePost() {
         setStatusMessage(confirmMsg);
         showToast(confirmMsg, 'success');
         setShowCustomSchedule(false);
+        if (res?.confirmation) {
+          setScheduleConfirmation({ ...res.confirmation, targets: targetNames.join(', '), scheduleId: res.schedule_id, postId: res.post_id });
+        }
       }
 
       await fetchAccounts();
@@ -507,7 +593,7 @@ export default function CreatePost() {
         media_url: mediaUrl,
         account_ids: selectedChannelAccounts.map((a) => a.id),
       });
-      setStatusMessage('Draft saved to PostgreSQL. Find it anytime in Content Library or Calendar.');
+      setStatusMessage('Draft saved. Find it anytime in Content Library or Calendar.');
       showToast('Draft saved to Content Library!', 'success');
       await fetchHomeSummary();
     } catch (err) {
@@ -522,22 +608,20 @@ export default function CreatePost() {
   return (
     <div className="flex flex-col w-full space-y-space-lg">
       {/* Mobile Tab Switcher */}
-      <div className="lg:hidden sticky top-16 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 bg-surface-container-lowest/95 backdrop-blur border-b border-outline-variant/20 flex items-center justify-between">
+      <div className="lg:hidden sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 bg-surface-container-lowest/95 backdrop-blur border-b border-outline-variant/20 flex items-center justify-between">
         <div className="grid grid-cols-2 p-1 bg-surface-container rounded-xl w-full">
           <button
             onClick={() => setMobileTab('edit')}
-            className={`py-1.5 px-3 rounded-lg font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-all ${
-              mobileTab === 'edit' ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'
-            }`}
+            className={`py-1.5 px-3 rounded-lg font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-all ${mobileTab === 'edit' ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'
+              }`}
           >
             <span className="material-symbols-outlined text-[16px] text-primary">edit_note</span>
             <span>Edit Content</span>
           </button>
           <button
             onClick={() => setMobileTab('preview')}
-            className={`py-1.5 px-3 rounded-lg font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-all ${
-              mobileTab === 'preview' ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'
-            }`}
+            className={`py-1.5 px-3 rounded-lg font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-all ${mobileTab === 'preview' ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'
+              }`}
           >
             <span className="material-symbols-outlined text-[16px] text-primary">smartphone</span>
             <span>Live Device Preview</span>
@@ -552,27 +636,25 @@ export default function CreatePost() {
         </div>
       )}
 
+      {/* Page Header (Full Width above workspace) */}
+      <PageHeader
+        title={<>Create Post</>}
+        subtitle={<>Write once, preview and publish to Instagram and Facebook.</>}
+        actions={
+          <NavLink
+            to="/ai-caption-generator"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container text-primary font-label-md text-label-md font-semibold transition-colors"
+          >
+            <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
+            <span>Open AI Caption Studio</span>
+          </NavLink>
+        }
+      />
+
       {/* Main 12-Column Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
         {/* LEFT COLUMN: Composer Form (7 cols) */}
         <div className={`lg:col-span-7 flex flex-col space-y-space-lg ${mobileTab === 'preview' ? 'hidden lg:flex' : 'flex'}`}>
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="font-headline-xl text-headline-xl text-on-surface font-bold">Create Post</h1>
-              <p className="font-body-md text-body-md text-on-surface-variant">
-                Craft, preview, and deploy high-impact visual posts across Instagram &amp; Facebook.
-              </p>
-            </div>
-
-            <NavLink
-              to="/ai-caption-generator"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container text-primary font-label-md text-label-md font-semibold transition-colors"
-            >
-              <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-              <span>Open AI Caption Studio</span>
-            </NavLink>
-          </div>
 
           {/* Publishing Targets Card */}
           <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
@@ -618,16 +700,15 @@ export default function CreatePost() {
                     <label
                       key={target.id}
                       onClick={() => togglePlatform(target.id)}
-                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all ${
-                        isChecked
-                          ? 'border-primary-container bg-primary-fixed/20 shadow-xs'
-                          : 'border-outline-variant/30 hover:bg-surface-container-low'
-                      }`}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all ${isChecked
+                        ? 'border-primary-container bg-primary-fixed/20 shadow-xs'
+                        : 'border-outline-variant/30 hover:bg-surface-container-low'
+                        }`}
                     >
                       <input
                         type="checkbox"
                         checked={isChecked}
-                        onChange={() => {}}
+                        onChange={() => { }}
                         className="w-4 h-4 rounded text-primary focus:ring-primary flex-shrink-0"
                       />
                       <ChannelBrandIcon platform={target.platform} size={22} rounded="rounded-md" />
@@ -637,11 +718,12 @@ export default function CreatePost() {
                             {target.handle}
                           </p>
                           <span
-                            className={`px-1 py-0.2 rounded text-[9px] font-bold ${
-                              isReminder ? 'bg-amber-500/15 text-amber-800' : 'bg-emerald-500/15 text-emerald-700'
-                            }`}
+                            className={`px-1 py-0.2 rounded text-[9px] font-bold ${isReminder ? 'bg-amber-500/15 text-amber-800' : 'bg-emerald-500/15 text-emerald-700'
+                              }`}
                           >
-                            {target.badge}
+                            {target.platform === 'instagram'
+                              ? effectiveIgFormat === 'reel' ? 'Reel' : 'Post'
+                              : 'Page'}
                           </span>
                         </div>
                         <p className="font-caption text-[11px] text-on-surface-variant truncate">
@@ -653,6 +735,34 @@ export default function CreatePost() {
                 })
               )}
             </div>
+
+            {hasInstagramSelected && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-outline-variant/25">
+                <div className="text-xs text-on-surface-variant">
+                  <span className="font-semibold text-on-surface">Instagram format:</span>{' '}
+                  {igFormat === 'auto'
+                    ? `Auto — ${mediaType === 'video' ? 'video detected, posts as a Reel' : 'image detected, posts to the Feed'}`
+                    : effectiveIgFormat === 'reel' ? 'Reel (vertical video, shown in Reels tab)' : 'Feed post (shown on your profile grid)'}
+                </div>
+                <div className="inline-flex p-0.5 rounded-lg bg-surface-container border border-outline-variant/30">
+                  {[
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'feed', label: 'Post' },
+                    { id: 'reel', label: 'Reel' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setIgFormat(opt.id)}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${igFormat === opt.id ? 'bg-surface-container-lowest text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
+                        }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Media Canvas Card */}
@@ -675,11 +785,10 @@ export default function CreatePost() {
                     key={ratio}
                     type="button"
                     onClick={() => setAspectRatio(ratio)}
-                    className={`px-2 py-0.5 rounded text-caption font-semibold cursor-pointer ${
-                      aspectRatio === ratio
-                        ? 'bg-primary-container text-on-primary'
-                        : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
-                    }`}
+                    className={`px-2 py-0.5 rounded text-caption font-semibold cursor-pointer ${aspectRatio === ratio
+                      ? 'bg-primary-container text-on-primary'
+                      : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                      }`}
                   >
                     {ratio}
                   </button>
@@ -715,9 +824,8 @@ export default function CreatePost() {
                 const dropped = e.dataTransfer.files?.[0];
                 if (dropped) handleMediaFile(dropped);
               }}
-              className={`relative group rounded-xl overflow-hidden border transition-colors bg-surface-container min-h-56 max-h-80 flex items-center justify-center ${
-                isDragging ? 'border-primary ring-2 ring-primary/25 bg-primary/5' : 'border-outline-variant/30'
-              }`}
+              className={`relative group rounded-xl overflow-hidden border transition-colors bg-surface-container min-h-56 max-h-[480px] flex items-center justify-center ${isDragging ? 'border-primary ring-2 ring-primary/25 bg-primary/5' : 'border-outline-variant/30'
+                }`}
             >
               <input
                 ref={fileInputRef}
@@ -734,13 +842,15 @@ export default function CreatePost() {
                       src={mediaUrl}
                       poster={mediaThumbnail || undefined}
                       controls
-                      className="w-full h-full object-cover max-h-80"
+                      onLoadedMetadata={(e) => pickRatioFromSize(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+                      className="w-full max-h-[460px] object-contain bg-neutral-900/90"
                     />
                   ) : (
                     <img
                       alt={mediaName || 'Creative preview'}
-                      className="w-full h-full object-cover max-h-80"
+                      className="w-full max-h-[460px] object-contain bg-surface-container"
                       src={mediaUrl}
+                      onLoad={(e) => pickRatioFromSize(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
                     />
                   )}
                   <div className="absolute top-2.5 right-2.5 flex items-center gap-2 opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
@@ -787,7 +897,7 @@ export default function CreatePost() {
                       {isDragging ? 'Drop media to upload & auto-caption' : 'Drag & drop an image or video (Reel / Feed)'}
                     </p>
                     <p className="text-xs text-on-surface-variant">
-                      Supports JPG, PNG, WEBP (up to 15 MB) &amp; MP4, MOV, WEBM (up to 100 MB). Gemini auto-fills a caption on drop.
+                      Supports JPG, PNG, WEBP (up to 15 MB) &amp; MP4, MOV, WEBM (up to 100 MB). AI auto-fills a caption on drop.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -814,8 +924,8 @@ export default function CreatePost() {
             {mediaType === 'video' && mediaFrames.length > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-on-surface-variant">
-                  <span className="font-semibold text-on-surface">Extracted Video Frames (ffmpeg)</span>
-                  <span>{mediaFrames.length} frames ready for Gemini AI</span>
+                  <span className="font-semibold text-on-surface">Video frames used for the AI caption</span>
+                  <span>{mediaFrames.length} frames ready for AI</span>
                 </div>
                 <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
                   {mediaFrames.map((frameUrl, idx) => (
@@ -918,74 +1028,94 @@ export default function CreatePost() {
                     <span>Customize for each network</span>
                   </label>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const hook = " Drop a 'YES' below if you want the full step-by-step blueprint!";
-                    if (customizePerNetwork && activeNetworkAccountId) {
-                      setPerChannelCaptions((prev) => ({
-                        ...prev,
-                        [String(activeNetworkAccountId)]: `${getCaptionForAccount(activeNetworkAccountId)}${hook}`,
-                      }));
-                    } else {
-                      setCaption((prev) => `${prev}${hook}`);
-                    }
-                  }}
-                  className="px-2 py-0.5 rounded bg-surface-container text-primary font-caption text-[11px] font-semibold hover:bg-surface-container-high transition-colors cursor-pointer"
-                >
-                  + Add Hook CTA
-                </button>
               </div>
             </div>
 
-            {/* AI Caption Bar (Tone + Generate + Viral Score / Graceful Error) */}
-            <div className="p-2.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-bold text-on-surface flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[15px] text-primary">auto_awesome</span>
-                  <span>Gemini Tone:</span>
-                </span>
-                <select
-                  value={aiTone}
-                  onChange={(e) => setAiTone(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-xs text-on-surface focus:outline-none focus:border-primary"
-                >
-                  {AI_TONES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                {aiCaptionMeta?.viralScore !== null && aiCaptionMeta?.viralScore !== undefined && (
-                  <span className="px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary text-[11px] font-bold">
-                    Viral Score: {aiCaptionMeta.viralScore}/100
-                  </span>
-                )}
-                {aiCaptionMeta?.brandVoiceApplied && (
-                  <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold">
-                    Brand Voice Applied
-                  </span>
-                )}
+            {/* AI caption helper */}
+            <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/15 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-sm font-semibold text-on-surface flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[18px] text-primary">auto_awesome</span>
+                  AI caption writer
+                </p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {aiCaptionMeta?.imageUnderstood && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 text-[11px] font-semibold">
+                      Written from your photo
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <button
-                type="button"
-                disabled={isGeneratingCaption}
-                onClick={() => runAiCaption({ assetId: mediaId, assetUrl: mediaUrl, tone: aiTone, isAutoFill: false })}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary-container text-on-primary text-xs font-semibold hover:bg-primary transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {isGeneratingCaption ? (
-                  <>
-                    <span className="material-symbols-outlined text-[14px] animate-spin">progress_activity</span>
-                    <span>Analyzing Media...</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
-                    <span>Generate AI Caption</span>
-                  </>
-                )}
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={photoNote}
+                  onChange={(e) => setPhotoNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      runAiCaption({ assetId: mediaId, assetUrl: mediaUrl, tone: aiTone, isAutoFill: false });
+                    }
+                  }}
+                  placeholder="What's this post about? e.g. pink roses for Valentine's Day (optional)"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary"
+                />
+                <button
+                  type="button"
+                  disabled={isGeneratingCaption}
+                  onClick={() => runAiCaption({ assetId: mediaId, assetUrl: mediaUrl, tone: aiTone, isAutoFill: false })}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <span className={`material-symbols-outlined text-[16px] ${isGeneratingCaption ? 'animate-spin' : ''}`}>
+                    {isGeneratingCaption ? 'progress_activity' : 'auto_awesome'}
+                  </span>
+                  {isGeneratingCaption ? 'Writing...' : captionVariations.length ? 'Regenerate' : 'Write caption'}
+                </button>
+              </div>
+
+              {captionVariations.length > 1 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wide">Pick a caption</p>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    {captionVariations.map((v, i) => {
+                      const active = (caption || '').trim() === v.text.trim();
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => {
+                            if (customizePerNetwork && activeNetworkAccountId) {
+                              setPerChannelCaptions((p) => ({ ...p, [String(activeNetworkAccountId)]: v.text }));
+                            } else {
+                              setCaption(v.text);
+                            }
+                          }}
+                          className={`text-left p-2.5 rounded-lg border text-xs leading-relaxed cursor-pointer transition-colors ${active
+                            ? 'border-primary bg-surface-container-lowest ring-2 ring-primary/20'
+                            : 'border-outline-variant/35 bg-surface-container-lowest hover:border-primary/50'
+                            }`}
+                        >
+                          <span className="block mb-1">
+                            <span className="font-semibold text-on-surface">Option {i + 1}</span>
+                          </span>
+                          <span className="line-clamp-3 text-on-surface-variant">{v.text.split('\n')[0]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {aiCaptionMeta && aiCaptionMeta.engine !== 'gemini' && mediaUrl && (
+                <p className="text-[11px] text-on-surface-variant flex items-start gap-1.5">
+                  <span className="material-symbols-outlined text-[14px] text-amber-600 mt-px">info</span>
+                  <span>
+                    The built-in AI can't see images, so describe your post above for a better caption. To get captions written
+                    from the photo itself, add a free <b>GEMINI_API_KEY</b> in backend/.env.
+                  </span>
+                </p>
+              )}
             </div>
 
             {aiCaptionError && (
@@ -1019,11 +1149,10 @@ export default function CreatePost() {
                         setActiveNetworkAccountId(acc.id);
                         setActivePreviewAccountId(acc.id);
                       }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-primary bg-primary/10 text-primary'
-                          : 'border-outline-variant/40 text-on-surface-variant hover:bg-surface-container'
-                      }`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${active
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-outline-variant/40 text-on-surface-variant hover:bg-surface-container'
+                        }`}
                     >
                       <ChannelBrandIcon platform={acc.platform} size={14} rounded="rounded" />
                       <span className="truncate max-w-[110px]">{acc.username}</span>
@@ -1037,6 +1166,7 @@ export default function CreatePost() {
             )}
 
             <textarea
+              ref={captionBoxRef}
               rows={6}
               value={
                 customizePerNetwork && activeNetworkAccountId
@@ -1058,17 +1188,74 @@ export default function CreatePost() {
               placeholder="Write your post caption here or customize per channel..."
             />
 
+            <div className="flex items-center gap-2 -mt-1">
+              <EmojiPicker
+                onPick={(em) => {
+                  const el = captionBoxRef.current;
+                  const perNet = customizePerNetwork && activeNetworkAccountId;
+                  const current = (perNet ? getCaptionForAccount(activeNetworkAccountId) : caption) || '';
+                  const start = el ? el.selectionStart ?? current.length : current.length;
+                  const end = el ? el.selectionEnd ?? current.length : current.length;
+                  const next = current.slice(0, start) + em + current.slice(end);
+                  if (perNet) {
+                    setPerChannelCaptions((p) => ({ ...p, [String(activeNetworkAccountId)]: next }));
+                  } else {
+                    setCaption(next);
+                  }
+                  requestAnimationFrame(() => {
+                    if (el) {
+                      el.focus();
+                      const pos = start + em.length;
+                      el.setSelectionRange(pos, pos);
+                    }
+                  });
+                }}
+              />
+              <span className="text-[11px] text-outline">Click where you want the emoji in the caption, then pick one.</span>
+            </div>
+
+            {topHashtags.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wide flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[14px]">tag</span>
+                  Your most-used hashtags
+                  <span className="normal-case font-normal tracking-normal text-outline">· tap to add or remove</span>
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {topHashtags.map(({ tag, count }) => {
+                    const text = (customizePerNetwork && activeNetworkAccountId ? getCaptionForAccount(activeNetworkAccountId) : caption) || '';
+                    const used = text.toLowerCase().split(/\s+/).includes(tag.toLowerCase());
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => toggleHashtag(tag)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${used
+                          ? 'bg-primary text-on-primary border-primary'
+                          : 'bg-surface-container-lowest text-on-surface border-outline-variant/40 hover:border-primary/50'
+                          }`}
+                        title={`Used ${count} time${count === 1 ? '' : 's'}`}
+                      >
+                        {used && <span className="material-symbols-outlined text-[13px]">check</span>}
+                        {tag}
+                        <span className={used ? 'opacity-80' : 'text-outline'}>{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Per-Network Validation Pills */}
             {networkValidations.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {networkValidations.map((v) => (
                   <span
                     key={v.account.id}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1 ${
-                      v.valid
-                        ? 'bg-surface-container text-on-surface-variant'
-                        : 'bg-red-500/10 text-red-700 font-semibold'
-                    }`}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1 ${v.valid
+                      ? 'bg-surface-container text-on-surface-variant'
+                      : 'bg-red-500/10 text-red-700 font-semibold'
+                      }`}
                   >
                     <ChannelBrandIcon platform={v.account.platform} size={12} rounded="rounded-xs" />
                     <span>{v.config.name}: {v.length}/{v.maxChars} chars</span>
@@ -1078,17 +1265,8 @@ export default function CreatePost() {
               </div>
             )}
 
-            {/* Location Tag */}
-            <div className="flex items-center gap-2 pt-1">
-              <span className="material-symbols-outlined text-[18px] text-outline">location_on</span>
-              <input
-                type="text"
-                value={locationTag}
-                onChange={(e) => setLocationTag(e.target.value)}
-                placeholder="Add location tag..."
-                className="flex-1 py-1 px-2 rounded-lg bg-surface-container-low text-body-sm text-body-sm border border-outline-variant/20 focus:outline-none"
-              />
-            </div>
+            {/* Location */}
+            <LocationPicker value={locationTag} onChange={setLocationTag} />
           </div>
 
           {/* Post-publish status & link banner */}
@@ -1139,6 +1317,21 @@ export default function CreatePost() {
                   Cancel
                 </button>
               </div>
+              {bestTime && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
+                  <span className="text-xs text-on-surface">
+                    <span className="material-symbols-outlined text-[16px] text-emerald-600 mr-1">schedule</span>
+                    Peak audience time for <b>{bestTime.username}</b>: <b>{bestTime.weekday_name} at {bestTime.time_label}</b>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={applyBestTime}
+                    className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold hover:opacity-90 cursor-pointer"
+                  >
+                    Use best time
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input
                   type="date"
@@ -1165,7 +1358,7 @@ export default function CreatePost() {
           )}
 
           {/* Buffer 4-Action Dispatch Bar */}
-          <div className="p-4 rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
+          <div className="p-3.5 rounded-xl bg-surface-container-lowest/95 backdrop-blur-md border border-outline-variant/40 shadow-md sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={handleSaveDraft}
@@ -1207,6 +1400,19 @@ export default function CreatePost() {
                 <span>Schedule</span>
               </button>
 
+              {bestTime && (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={applyBestTime}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600/10 text-emerald-700 hover:bg-emerald-600/20 font-label-md text-label-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+                  title={`Peak audience: ${bestTime.weekday_name} ${bestTime.time_label}`}
+                >
+                  <span className="material-symbols-outlined text-[17px]">trending_up</span>
+                  <span>Best Time ({bestTime.weekday_short} {bestTime.time_label})</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => handleDispatch('now')}
@@ -1219,10 +1425,61 @@ export default function CreatePost() {
               </button>
             </div>
           </div>
+
+          {scheduleConfirmation && (
+            <div
+              role="status"
+              className={`p-4 rounded-xl border shadow-sm flex items-start gap-3 ${scheduleConfirmation.is_peak_window && scheduleConfirmation.best_time_has_data ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-amber-500/10 border-amber-500/30'}`}
+            >
+              <span className={`material-symbols-outlined text-[22px] ${scheduleConfirmation.is_peak_window ? 'text-emerald-600' : 'text-amber-600'}`}>
+                {scheduleConfirmation.is_peak_window ? 'verified' : 'tips_and_updates'}
+              </span>
+              <div className="flex-1 text-sm text-on-surface space-y-1">
+                <p className="font-bold">Post scheduled ✓</p>
+                <p>
+                  Goes live <b>{scheduleConfirmation.formatted_time}</b> on {scheduleConfirmation.targets}.
+                </p>
+                <p>
+                  {!scheduleConfirmation.best_time_has_data ? (
+                    <>Peak audience time will appear once this account has a few posts with engagement.</>
+                  ) : (<>
+                    Peak audience time: <b>{scheduleConfirmation.peak_audience_time}</b>.{' '}
+                    {scheduleConfirmation.is_peak_window
+                      ? 'Great timing — this is inside your peak window, so it should reach the most people.'
+                      : 'Your time is outside the peak window. Reschedule from the calendar to reach more people.'}
+                  </>)}
+                </p>
+              </div>
+              {scheduleConfirmation.scheduleId && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!window.confirm('Delete this scheduled post? It will not be published.')) return;
+                    try {
+                      await schedulingService.deleteScheduledPost(scheduleConfirmation.scheduleId, scheduleConfirmation.postId);
+                      setScheduleConfirmation(null);
+                      setStatusMessage('');
+                      showToast('Scheduled post deleted', 'success');
+                      await fetchHomeSummary();
+                    } catch {
+                      showToast('Could not delete the post. Please try again.', 'error');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-error/30 text-error hover:bg-error-container/30 text-xs font-semibold cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">delete</span>
+                  Delete
+                </button>
+              )}
+              <button type="button" onClick={() => setScheduleConfirmation(null)} className="text-on-surface-variant hover:text-on-surface cursor-pointer" aria-label="Dismiss">
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* RIGHT COLUMN: Pixel-Accurate Device Preview Simulator (5 cols) */}
-        <div className={`lg:col-span-5 flex flex-col items-center space-y-4 ${mobileTab === 'edit' ? 'hidden lg:flex' : 'flex'}`}>
+        <div className={`lg:col-span-5 flex flex-col items-center space-y-3 lg:sticky lg:top-4 self-start ${mobileTab === 'edit' ? 'hidden lg:flex' : 'flex'}`}>
           {/* Dynamic Channel Preview Tab Switcher */}
           <div className="flex items-center gap-1.5 flex-wrap justify-center p-1 bg-surface-container-low rounded-xl max-w-full">
             {(selectedChannelAccounts.length > 0 ? selectedChannelAccounts : uniqueAccounts).slice(0, 4).map((acc) => {
@@ -1233,11 +1490,10 @@ export default function CreatePost() {
                   key={acc.id}
                   type="button"
                   onClick={() => setActivePreviewAccountId(acc.id)}
-                  className={`px-2.5 py-1.5 rounded-lg font-label-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    isActive
-                      ? 'bg-surface-container-lowest text-primary shadow-xs'
-                      : 'text-on-surface-variant'
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg font-label-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${isActive
+                    ? 'bg-surface-container-lowest text-primary shadow-xs'
+                    : 'text-on-surface-variant'
+                    }`}
                 >
                   <ChannelBrandIcon platform={acc.platform} size={14} rounded="rounded" />
                   <span>{cfg.name}</span>
@@ -1260,81 +1516,80 @@ export default function CreatePost() {
               : 'No Channel Connected';
 
             return (
-              <div className="w-full max-w-[360px] bg-surface-container-lowest rounded-[36px] p-3 shadow-2xl border-[6px] border-outline-variant/30 overflow-hidden relative">
-                <div className="w-24 h-4 bg-outline-variant/40 rounded-full mx-auto mb-2 flex items-center justify-center">
-                  <div className="w-2.5 h-2.5 rounded-full bg-outline-variant/80"></div>
+              <div className="w-full max-w-[320px] bg-surface-container-lowest rounded-[32px] p-2.5 shadow-xl border-[5px] border-outline-variant/35 overflow-hidden relative">
+                <div className="w-20 h-3.5 bg-outline-variant/40 rounded-full mx-auto mb-1.5 flex items-center justify-center">
+                  <div className="w-2 h-2 rounded-full bg-outline-variant/80"></div>
                 </div>
 
                 {/* Account Header */}
-                <div className="flex items-center justify-between px-2 py-1.5">
+                <div className="flex items-center justify-between px-2 py-1">
                   <div className="flex items-center gap-2 min-w-0">
                     <img
                       alt="Profile"
                       referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-full object-cover ring-1 ring-primary-container bg-surface-container flex-shrink-0"
+                      className="w-6 h-6 rounded-full object-cover ring-1 ring-primary-container bg-surface-container flex-shrink-0"
                       src={previewAvatar}
                       onError={(e) => {
                         e.currentTarget.src = logo;
                       }}
                     />
                     <div className="min-w-0">
-                      <p className="font-label-sm text-[12px] font-bold text-on-surface leading-none truncate">
+                      <p className="font-label-sm text-[11px] font-bold text-on-surface leading-none truncate">
                         {previewHandle}
                       </p>
-                      <p className="font-caption text-[10px] text-on-surface-variant leading-none mt-0.5 truncate">
+                      <p className="font-caption text-[9px] text-on-surface-variant leading-none mt-0.5 truncate">
                         {locationTag || (previewAcc ? getChannelConfig(previewAcc.platform).name : 'SocialSync')}
                       </p>
                     </div>
                   </div>
-                  <span className="material-symbols-outlined text-[18px] text-on-surface-variant">more_horiz</span>
+                  <span className="material-symbols-outlined text-[16px] text-on-surface-variant">more_horiz</span>
                 </div>
 
                 {/* Creative Canvas */}
                 {mediaUrl ? (
                   <div
-                    className={`${
-                      aspectRatio === '1:1'
-                        ? 'aspect-square'
-                        : aspectRatio === '9:16'
-                          ? 'aspect-[9/16] max-h-96'
-                          : 'aspect-[4/5]'
-                    } bg-surface-container overflow-hidden rounded-md my-1 mx-auto`}
+                    className={`${aspectRatio === '1:1'
+                      ? 'aspect-square max-h-56'
+                      : aspectRatio === '9:16'
+                        ? 'aspect-[9/16] max-h-60'
+                        : 'aspect-[4/5] max-h-56'
+                      } bg-neutral-900/5 overflow-hidden rounded-md my-1 mx-auto flex items-center justify-center`}
                   >
                     {mediaType === 'video' ? (
                       <video
                         src={mediaUrl}
                         poster={mediaThumbnail || undefined}
                         controls
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain"
                       />
                     ) : (
-                      <img alt="Post feed asset" className="w-full h-full object-cover" src={mediaUrl} />
+                      <img alt="Post feed asset" className="w-full h-full object-contain" src={mediaUrl} />
                     )}
                   </div>
                 ) : (
-                  <div className="aspect-[4/5] bg-surface-container/60 rounded-md my-1 flex flex-col items-center justify-center text-on-surface-variant p-4 text-center">
-                    <span className="material-symbols-outlined text-[28px] opacity-50">perm_media</span>
-                    <span className="text-[11px] mt-1">Upload or drop media on the left</span>
+                  <div className="h-44 bg-surface-container/60 rounded-md my-1 flex flex-col items-center justify-center text-on-surface-variant p-3 text-center">
+                    <span className="material-symbols-outlined text-[24px] opacity-50">perm_media</span>
+                    <span className="text-[10px] mt-1">Upload or drop media on the left</span>
                   </div>
                 )}
 
                 {/* Engagement Action Bar */}
                 <div className="flex items-center justify-between px-2 py-1 text-on-surface">
-                  <div className="flex items-center gap-3">
-                    <span className="material-symbols-outlined text-[20px] text-rose-500">favorite</span>
-                    <span className="material-symbols-outlined text-[20px]">chat_bubble_outline</span>
-                    <span className="material-symbols-outlined text-[20px]">send</span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="material-symbols-outlined text-[18px] text-rose-500">favorite</span>
+                    <span className="material-symbols-outlined text-[18px]">chat_bubble_outline</span>
+                    <span className="material-symbols-outlined text-[18px]">send</span>
                   </div>
-                  <span className="material-symbols-outlined text-[20px]">bookmark_border</span>
+                  <span className="material-symbols-outlined text-[18px]">bookmark_border</span>
                 </div>
 
                 {/* Live Caption */}
-                <div className="px-2 pb-2 space-y-1">
-                  <p className="font-body-sm text-[12px] text-on-surface line-clamp-4 leading-relaxed">
-                    <span className="font-bold mr-1.5">{previewHandle}</span>
+                <div className="px-2 pb-1.5 space-y-1">
+                  <p className="font-body-sm text-[11px] text-on-surface line-clamp-3 leading-relaxed">
+                    <span className="font-bold mr-1">{previewHandle}</span>
                     {previewCaption || 'Start typing your caption on the left...'}
                   </p>
-                  <p className="font-caption text-[10px] text-on-surface-variant uppercase tracking-wider pt-0.5">
+                  <p className="font-caption text-[9px] text-on-surface-variant uppercase tracking-wider pt-0.5">
                     {previewAcc?.publishing_mode === 'notification' ? 'Queue & Reminder Mode' : 'Automatic Publishing Preview'}
                   </p>
                 </div>

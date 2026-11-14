@@ -11,19 +11,16 @@ import AppLayout from './components/layout/AppLayout';
 import LoginSignup from './pages/authentication/LoginSignup';
 import Dashboard from './pages/dashboard/Dashboard';
 import SocialAccounts from './pages/social-accounts/SocialAccounts';
+import AccountDetail from './pages/social-accounts/AccountDetail';
+import AutoDmList from './pages/auto-dm/AutoDmList';
+import AutoDmBuilder from './pages/auto-dm/AutoDmBuilder';
 import ContentLibrary from './pages/content-library/ContentLibrary';
 import CreatePost from './pages/create-post/CreatePost';
 import AiCaptionGenerator from './pages/ai-caption/AiCaptionGenerator';
 import ContentCalendar from './pages/calendar/ContentCalendar';
 import SchedulePost from './pages/scheduling/SchedulePost';
-import BestTimeToPost from './pages/analytics/BestTimeToPost';
-import PostAnalytics from './pages/analytics/PostAnalytics';
 import AccountAnalytics from './pages/analytics/AccountAnalytics';
-import AiInsights from './pages/ai-insights/AiInsights';
 import CommentsInbox from './pages/comments/CommentsInbox';
-import AiCommentAssistant from './pages/comments/AiCommentAssistant';
-import WorkflowAutomation from './pages/automation/WorkflowAutomation';
-import Reports from './pages/reports/Reports';
 import Notifications from './pages/notifications/Notifications';
 import SettingsProfile from './pages/settings/SettingsProfile';
 
@@ -34,7 +31,7 @@ function ProtectedRoute() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background text-on-surface">
+      <div className="h-full w-full flex items-center justify-center bg-background text-on-surface">
         <div className="flex flex-col items-center gap-3">
           <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin"></div>
           <span className="font-label-md text-label-md text-on-surface-variant font-medium">Authenticating...</span>
@@ -66,19 +63,23 @@ export default function App() {
               <Route path="/" element={<Navigate to="/dashboard" replace />} />
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/social-accounts" element={<SocialAccounts />} />
+              <Route path="/accounts/:id" element={<AccountDetail />} />
+              <Route path="/auto-dm" element={<AutoDmList />} />
+              <Route path="/auto-dm/new" element={<AutoDmBuilder />} />
+              <Route path="/auto-dm/:id" element={<AutoDmBuilder />} />
               <Route path="/content-library" element={<ContentLibrary />} />
               <Route path="/create-post" element={<CreatePost />} />
               <Route path="/ai-caption-generator" element={<AiCaptionGenerator />} />
               <Route path="/calendar" element={<ContentCalendar />} />
               <Route path="/schedule-post" element={<SchedulePost />} />
-              <Route path="/best-time-to-post" element={<BestTimeToPost />} />
-              <Route path="/post-analytics" element={<PostAnalytics />} />
+              <Route path="/best-time-to-post" element={<Navigate to="/account-analytics?tab=best-time" replace />} />
+              <Route path="/post-analytics" element={<Navigate to="/account-analytics?tab=posts" replace />} />
               <Route path="/account-analytics" element={<AccountAnalytics />} />
-              <Route path="/ai-insights" element={<AiInsights />} />
+              <Route path="/ai-insights" element={<Navigate to="/account-analytics?tab=ai" replace />} />
               <Route path="/comments-inbox" element={<CommentsInbox />} />
-              <Route path="/ai-comment-assistant" element={<AiCommentAssistant />} />
-              <Route path="/automation" element={<WorkflowAutomation />} />
-              <Route path="/reports" element={<Reports />} />
+              <Route path="/ai-comment-assistant" element={<Navigate to="/comments-inbox?tab=ai-assistant" replace />} />
+              <Route path="/automation" element={<Navigate to="/comments-inbox?tab=automation" replace />} />
+              <Route path="/reports" element={<Navigate to="/account-analytics?tab=reports" replace />} />
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/settings-profile" element={<SettingsProfile />} />
             </Route>

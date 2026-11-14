@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
@@ -8,9 +9,9 @@ import AiCommentAssistant from './AiCommentAssistant';
 import WorkflowAutomation from '../automation/WorkflowAutomation';
 
 const COMMUNITY_TABS = [
-  { id: 'inbox', label: 'Comments & Inbox', icon: 'forum' },
-  { id: 'ai-assistant', label: 'AI Comment Assistant', icon: 'smart_toy' },
-  { id: 'automation', label: 'Automation Rules', icon: 'account_tree' },
+  { id: 'inbox', label: 'Inbox', icon: 'forum' },
+  { id: 'ai-assistant', label: 'AI Replies', icon: 'smart_toy' },
+  { id: 'automation', label: 'Automation', icon: 'account_tree' },
 ];
 
 const SENTIMENT_LABELS = {
@@ -125,7 +126,7 @@ export default function CommentsInbox() {
       );
       triggerReload();
     } catch (err) {
-      const msg = formatCommentError(err, 'Failed to sync comments from Meta Graph API.');
+      const msg = formatCommentError(err, 'Could not sync comments. Please try again.');
       setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -141,10 +142,10 @@ export default function CommentsInbox() {
       const updated = await commentService.replyToComment(activeThread.id, replyText.trim(), false);
       setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       setReplyText('');
-      showToast('Reply deployed via Meta Graph API!', 'success');
+      showToast('Reply sent!', 'success');
       triggerReload();
     } catch (err) {
-      const msg = formatCommentError(err, 'Meta Graph API rejected reply dispatch.');
+      const msg = formatCommentError(err, 'Meta could not send this reply. Please try again.');
       setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -159,7 +160,7 @@ export default function CommentsInbox() {
     try {
       const data = await commentService.suggestReply(activeThread.id);
       setReplyText(data.suggested_reply || data.reply || '');
-      showToast('Gemini drafted an on-brand reply.', 'success');
+      showToast('AI drafted an on-brand reply.', 'success');
     } catch (err) {
       const msg = formatAiError(err, 'Failed to draft AI reply.');
       setErrorMsg(msg);
@@ -174,7 +175,7 @@ export default function CommentsInbox() {
     setErrorMsg('');
     try {
       await commentService.hideComment(id);
-      showToast('Comment hidden via Meta Graph API.', 'success');
+      showToast('Comment hidden.', 'success');
       triggerReload();
     } catch (err) {
       const msg = formatCommentError(err, 'Unable to hide comment on Meta.');
@@ -190,7 +191,7 @@ export default function CommentsInbox() {
     setErrorMsg('');
     try {
       await commentService.deleteComment(id);
-      showToast('Comment deleted via Meta Graph API.', 'success');
+      showToast('Comment deleted.', 'success');
       triggerReload();
     } catch (err) {
       const msg = formatCommentError(err, 'Unable to delete comment on Meta.');
@@ -203,49 +204,13 @@ export default function CommentsInbox() {
 
   return (
     <div className="flex flex-col w-full space-y-space-md">
-      {/* Community Header & Center Panel Module Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-primary/12 text-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">forum</span>
-          </div>
-          <div>
-            <h1 className="font-headline-lg text-2xl text-on-surface tracking-tight font-bold">
-              Community
-            </h1>
-            <p className="text-xs text-on-surface-variant">
-              Multi-channel comment moderation, AI reply assistant &amp; workflow automation rules
-            </p>
-          </div>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label="Community workspace tabs"
-          className="inline-flex items-center flex-wrap gap-1 p-1 rounded-xl bg-surface-container-low border border-outline-variant/35"
-        >
-          {COMMUNITY_TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => switchTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  active
-                    ? 'bg-primary-container text-on-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container/60'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[15px]">{tab.icon}</span>
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <PageHeader
+        title="Community"
+        subtitle="Reply to comments, let AI draft responses and automate replies across all your channels"
+        tabs={COMMUNITY_TABS}
+        activeTab={activeTab}
+        onTabChange={switchTab}
+      />
 
       {activeTab === 'ai-assistant' ? (
         <AiCommentAssistant />
@@ -362,7 +327,7 @@ export default function CommentsInbox() {
             </div>
 
             {/* Rail 2: Threads List (4 cols) */}
-            <div className="lg:col-span-4 border-r border-outline-variant/20 overflow-y-auto divide-y divide-outline-variant/20 max-h-[640px]">
+            <div className="lg:col-span-4 border-r border-outline-variant/20 overflow-y-auto overscroll-contain divide-y divide-outline-variant/20 max-h-[640px]">
               {loading ? (
                 <div className="p-4 space-y-3">
                   {[1, 2, 3].map((k) => (
@@ -451,7 +416,7 @@ export default function CommentsInbox() {
                   <span className="material-symbols-outlined text-[40px] text-outline mb-2">mark_chat_read</span>
                   <p className="font-label-md text-label-md font-semibold text-on-surface">Select a comment thread</p>
                   <p className="font-caption text-caption max-w-xs mt-1">
-                    Review Gemini sentiment tags, generate brand-tone replies, or moderate spam directly via Meta Graph API.
+                    Review sentiment tags, draft replies with AI, or hide spam.
                   </p>
                 </div>
               ) : (
@@ -547,7 +512,7 @@ export default function CommentsInbox() {
                         className="inline-flex items-center gap-1 text-primary hover:underline font-label-sm text-label-sm font-bold disabled:opacity-50"
                       >
                         <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-                        <span>{draftingAi ? 'Drafting with Gemini...' : 'Draft with Gemini AI'}</span>
+                        <span>{draftingAi ? 'Drafting with AI...' : 'Draft with AI'}</span>
                       </button>
                     </div>
 
@@ -555,7 +520,7 @@ export default function CommentsInbox() {
                       rows={3}
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
-                      placeholder="Type your official Meta Graph API response..."
+                      placeholder="Write a reply..."
                       className="w-full p-3 rounded-xl border border-outline-variant/30 bg-surface-container-low/30 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
                     />
 

@@ -47,14 +47,16 @@ frontend/
 ├── src/
 │   ├── components/
 │   │   ├── layout/
-│   │   │   ├── Sidebar.jsx        # 260px fixed sidebar with 7 navigation clusters
-│   │   │   ├── Header.jsx         # 64px fixed header with breadcrumbs, search, user pill
-│   │   │   └── AppLayout.jsx      # Unified responsive layout wrapper
-│   │   └── common/                # Reusable UI cards, badges, modals
+│   │   │   ├── Sidebar.jsx        # Navigation + per-account Channels list
+│   │   │   └── AppLayout.jsx      # Layout wrapper with per-page error boundary
+│   │   ├── channels/              # Connect Instagram / Facebook modal
+│   │   ├── composer/              # Emoji picker, location picker
+│   │   └── common/                # PageHeader, ErrorBoundary
 │   ├── pages/
 │   │   ├── authentication/        # Page 01: Login & Signup dual-mode
 │   │   ├── dashboard/             # Page 02: Operational command center
-│   │   ├── social-accounts/       # Page 03: Meta OAuth account management
+│   │   ├── social-accounts/       # Page 03: Manage accounts + per-account detail page
+│   │   ├── auto-dm/               # Auto DM: comment -> DM flow list & builder
 │   │   ├── content-library/       # Page 04: Media asset library with storage gauge
 │   │   ├── create-post/           # Page 05: Multi-channel composer & simulated frames
 │   │   ├── ai-caption/            # Page 06: Tone-based AI caption generator
@@ -69,7 +71,6 @@ frontend/
 │   │   └── settings/              # Page 18: Organization, brand voice & Meta credentials
 │   ├── services/
 │   │   ├── api.js                 # Axios instance with JWT interceptors
-│   │   ├── authService.js         # Session persistence and token refresh
 │   │   ├── socialService.js       # Meta channel operations
 │   │   ├── contentService.js       # Media asset management and post drafting
 │   │   ├── schedulingService.js   # Celery scheduling API
@@ -109,11 +110,10 @@ backend/
 │   ├── analytics/                 # PostAnalytics, AccountAnalytics aggregations
 │   ├── ai_assistant/              # Google Gemini API client & tone generator
 │   ├── comments/                  # Comment, CommentReply, sentiment classifications
-│   ├── automation/                # AutomationRule, AutomationLog
+│   ├── automation/                # AutomationRule, AutomationLog, Auto DM flows (DMFlowRun)
 │   ├── reports/                   # Report, ReportLab PDF & OpenPyXL Excel views
 │   └── notifications/             # Notification model & alert feeds
-├── seed_data.py                   # Initial agency data seeder
-└── test_workflows.py              # Automated 8-phase test verification suite
+└── seed_data.py                   # Initial agency data seeder (demo login)
 ```
 
 ---

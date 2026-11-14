@@ -274,8 +274,14 @@ def serialize_calendar_event(schedule: ScheduledPost) -> dict:
 def build_schedule_confirmation(scheduled_dt: datetime, tz_name: str, primary_account: SocialAccount | None) -> dict:
     formatted_x = format_local_schedule_time(scheduled_dt, tz_name)
     in_peak, best_info = is_datetime_near_peak(scheduled_dt, primary_account, tz_name=tz_name)
+    in_peak = bool(in_peak and best_info.get('has_data'))
     peak_y = best_info.get('peak_label') or 'Insufficient engagement history yet'
-    message = f"Your post will go live at {formatted_x} ({tz_name}). Peak audience time for this account is {peak_y}."
+    if not best_info.get('has_data'):
+        message = f"Scheduled for {formatted_x} ({tz_name}). We'll show your peak audience time once there's enough engagement data."
+    elif in_peak:
+        message = f"Scheduled for {formatted_x} ({tz_name}) — great timing! This is inside your peak audience window ({peak_y})."
+    else:
+        message = f"Scheduled for {formatted_x} ({tz_name}). Tip: your peak audience time is {peak_y} — reschedule to reach more people."
     return {
         'scheduled_at': scheduled_dt.isoformat(),
         'formatted_time': formatted_x,
@@ -312,7 +318,13 @@ def _attach_media_to_post(post: Post, org, media_ids=None, media_id=None):
 
 
 def normalize_dispatch_mode(raw_mode: str | None, raw_dispatch: str | None, scheduled_time_str: str | None):
-    token = (raw_mode or raw_dispatch or '').strip().lower()
+    mode_tok = (raw_mode or '').strip().lower()
+    disp_tok = (raw_dispatch or '').strip().lower()
+    # mode='schedule' is generic: honour a specific dispatch_type (queue / next / custom) when provided
+    if mode_tok == 'schedule' and disp_tok in ('queue', 'next', 'custom'):
+        token = disp_tok
+    else:
+        token = mode_tok or disp_tok
     if token in ('draft', 'save_draft', 'save-draft'):
         return 'draft', 'draft'
     if token in ('now', 'publish_now', 'publish-now', 'publish'):

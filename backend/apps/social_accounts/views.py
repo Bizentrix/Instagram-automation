@@ -24,6 +24,8 @@ from .meta_service import (
     is_instagram_direct_configured,
     exchange_instagram_code_for_token,
     fetch_instagram_direct_profile,
+    fetch_unified_instagram_accounts,
+    get_instagram_unified_config_id,
     refresh_meta_access_token,
     seed_default_channel_slots,
     verify_state,
@@ -40,6 +42,7 @@ from .meta_service import (
 from .tasks import attempt_account_token_refresh
 from .crypto import encrypt_token, decrypt_token
 from .publish_service import publish_to_meta
+from .demo_service import is_demo_mode, demo_raw_meta, DEMO_TOKEN, DEMO_SOURCE
 
 # In-memory cache backed by MetaOAuthSession DB model
 OAUTH_WIZARD_SESSIONS = {}
@@ -241,6 +244,28 @@ class MetaConnectUrlView(views.APIView):
         if platform not in ('instagram', 'facebook', 'all'):
             platform = 'all'
         redirect_uri = request.query_params.get('redirect_uri') or None
+
+        # Instagram button: log in directly with Instagram (no Facebook Page needed) when
+        # INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET are set. Whatever account is logged in to
+        # Instagram in the browser is connected automatically on return.
+        if platform == 'instagram' and is_instagram_direct_configured():
+            session_id = uuid.uuid4().hex
+            MetaOAuthSession.objects.update_or_create(
+                session_id=session_id,
+                defaults={'organization': org, 'platform': 'instagram', 'mode': 'live', 'answers': {}, 'raw_meta_data': {}},
+            )
+            ig = get_instagram_login_oauth_url(
+                redirect_uri=redirect_uri, user_id=request.user.id,
+                custom_state=f"{session_id}:instagram:ig_direct",
+            )
+            return Response({
+                **ig,
+                'url': ig.get('oauth_url'),
+                'auth_url': ig.get('oauth_url'),
+                'auth_provider': 'instagram_login',
+                'instagram_direct_configured': True,
+            }, status=status.HTTP_200_OK)
+
         state = generate_state(platform=platform, user_id=request.user.id, org_id=org.id)
         info = get_meta_oauth_url(
             platform=platform,
@@ -339,7 +364,16 @@ class MetaCallbackView(views.APIView):
                 meta_data = fetch_instagram_direct_profile(long_token)
             else:
                 long_token, expires_in = exchange_code_for_token(code, redirect_uri=redirect_uri)
-                meta_data = fetch_meta_user_accounts(long_token)
+                meta_data = None
+                if req_platform == 'instagram' and get_instagram_unified_config_id():
+                    try:
+                        meta_data = fetch_unified_instagram_accounts(long_token)
+                    except Exception:
+                        meta_data = None
+                    if meta_data and not meta_data.get('instagram_accounts'):
+                        meta_data = None
+                if meta_data is None:
+                    meta_data = fetch_meta_user_accounts(long_token)
         except Exception as exc:
             return Response({'success': False, 'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -387,6 +421,11 @@ class MetaCallbackView(views.APIView):
         connected_objs = []
         fb_count = 0
         ig_count = 0
+        # Connect only what the user asked for: Instagram button -> Instagram accounts, Facebook button -> Pages
+        if req_platform == 'instagram':
+            meta_data = {**meta_data, 'facebook_pages': []}
+        elif req_platform == 'facebook':
+            meta_data = {**meta_data, 'instagram_accounts': []}
         for fb in meta_data.get('facebook_pages', []):
             fb_item = {**fb, 'platform': 'facebook', 'account_tier': 'page', 'connection_source': 'meta_oauth'}
             acc = _upsert_social_account(org, fb_item, fallback_token=long_token, expires_in=expires_in)
@@ -536,7 +575,7 @@ class ConnectStartView(views.APIView):
             custom_state=f"{session_id}:{platform}",
         )
         is_live = oauth_info.get('is_configured', False)
-        mode = 'live' if is_live else 'unconfigured'
+        mode = 'live' if is_live else ('demo' if is_demo_mode() else 'unconfigured')
 
         MetaOAuthSession.objects.update_or_create(
             session_id=session_id,
@@ -558,7 +597,8 @@ class ConnectStartView(views.APIView):
             'mode': mode,
             'instagram_direct_configured': is_instagram_direct_configured(),
             'auth_url': oauth_info.get('oauth_url'),
-            'message': 'Official Meta OAuth authorization URL generated.' if is_live else 'Meta App credentials not set in backend/.env.',
+            'message': 'Official Meta OAuth authorization URL generated.' if is_live else ('Demo Mode: choose sample accounts to try SocialSync.' if mode == 'demo' else 'Meta App credentials not set in backend/.env.'),
+            'demo_mode': mode == 'demo',
         }, status=status.HTTP_200_OK)
 
 
@@ -622,6 +662,24 @@ class ConnectAvailableView(views.APIView):
             active_ids=active_ids,
             active_handles=active_handles,
         )
+
+        if is_demo_mode():
+            demo_accounts = _build_discovered_accounts(
+                demo_raw_meta(), target_platform,
+                active_ids=active_ids, active_handles=active_handles,
+            )
+            for a in demo_accounts:
+                a['connection_source'] = DEMO_SOURCE
+            return Response({
+                'success': True,
+                'session_id': session_obj.session_id if session_obj else (session_id or ''),
+                'platform': target_platform,
+                'mode': 'demo',
+                'demo_mode': True,
+                'requires_oauth': False,
+                'accounts': demo_accounts,
+                'message': 'Demo Mode: sample accounts shown because Meta App keys are not set in backend/.env.',
+            })
 
         if not session_obj or (not live_accounts and not user_token):
             return Response({
@@ -754,13 +812,22 @@ class ConnectConfirmView(views.APIView):
         for item in selected_accounts:
             acc_id = str(item.get('id') or item.get('account_id') or '')
             tok = item.get('access_token') or token_by_account_id.get(acc_id) or fallback_token
+            if is_demo_mode() and acc_id.startswith('demo_'):
+                item = dict(item, connection_source=DEMO_SOURCE)
+                tok = DEMO_TOKEN
             acc = _upsert_social_account(org, item, fallback_token=tok)
+            if tok == DEMO_TOKEN:
+                try:
+                    from .demo_service import seed_demo_history
+                    seed_demo_history(acc, user=request.user)
+                except Exception as exc:  # demo data is best-effort
+                    print(f"[demo] seeding failed for {acc.username}: {exc}")
             connected.append(acc)
 
         all_accounts = _get_org_accounts_queryset(org)
         return Response({
             'success': True,
-            'message': f"Successfully connected {len(connected)} real account(s) via Meta Graph API.",
+            'message': (f"Connected {len(connected)} demo account(s)." if is_demo_mode() else f"Successfully connected {len(connected)} real account(s) via Meta Graph API."),
             'connected_accounts': SocialAccountSerializer(connected, many=True).data,
             'all_accounts': SocialAccountSerializer(all_accounts, many=True).data,
         }, status=status.HTTP_201_CREATED)
@@ -1311,3 +1378,100 @@ class HomeSummaryView(views.APIView):
             org.weekly_posting_goal = parsed
             org.save(update_fields=['weekly_posting_goal', 'updated_at'])
         return self.get(request)
+
+
+class AccountOverviewView(views.APIView):
+    """Everything about ONE connected account, strictly isolated to that account."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        from django.db.models import Sum, Count, Max
+        from django.utils import timezone as dj_tz
+        from apps.content.models import PostTarget
+        from apps.comments.models import Comment
+        from apps.analytics.models import PostAnalytics, AccountAnalytics
+
+        org = _get_request_org(request)
+        try:
+            acc = SocialAccount.objects.get(pk=pk, organization=org)
+        except SocialAccount.DoesNotExist:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        def media_of(post):
+            item = post.media_items.select_related('media_file').order_by('order').first()
+            if not item:
+                return None, None
+            mf = item.media_file
+            url = mf.external_url or (request.build_absolute_uri(mf.file.url) if mf.file else '')
+            return url, mf.file_type
+
+        def target_row(t):
+            url, kind = media_of(t.post)
+            stats = PostAnalytics.objects.filter(account=acc, post=t.post).aggregate(
+                likes=Max('likes'), comments=Max('comments'), reach=Max('reach'),
+                shares=Max('shares'), saves=Max('saves'))
+            return {
+                'target_id': t.id,
+                'post_id': t.post_id,
+                'caption': (t.custom_caption or t.post.caption_text or '')[:400],
+                'post_type': t.post.post_type,
+                'status': t.status,
+                'scheduled_at': t.scheduled_at or t.post.scheduled_at,
+                'published_at': t.published_at,
+                'permalink': t.permalink,
+                'error': t.error_message,
+                'media_url': url,
+                'media_type': kind,
+                'stats': {k: (v or 0) for k, v in stats.items()},
+            }
+
+        targets = PostTarget.objects.filter(account=acc).select_related('post')
+        upcoming_q = targets.filter(status__in=['queued', 'publishing', 'reminder_sent']).order_by('scheduled_at')
+        sent_q = targets.filter(status='published').order_by('-published_at', '-updated_at')
+        failed_q = targets.filter(status='failed').order_by('-updated_at')
+        drafts_q = targets.filter(status='draft').order_by('-updated_at')
+
+        totals = PostAnalytics.objects.filter(account=acc).aggregate(
+            likes=Sum('likes'), comments=Sum('comments'), reach=Sum('reach'),
+            impressions=Sum('impressions'), shares=Sum('shares'), saves=Sum('saves'))
+        totals = {k: (v or 0) for k, v in totals.items()}
+        snaps = list(AccountAnalytics.objects.filter(social_account=acc).order_by('snapshot_at')
+                     .values('snapshot_at', 'followers_count', 'engagement_rate', 'reach_30d'))[-30:]
+        latest = snaps[-1] if snaps else {}
+        growth = (snaps[-1]['followers_count'] - snaps[0]['followers_count']) if len(snaps) > 1 else 0
+
+        comments = Comment.objects.filter(social_account=acc).exclude(status='deleted')
+        comment_counts = dict(comments.values_list('status').annotate(n=Count('id')))
+        sentiment = dict(comments.values_list('sentiment').annotate(n=Count('id')))
+        recent_comments = [{
+            'id': c.id, 'author': c.author_username or c.author_name, 'avatar': c.author_avatar,
+            'text': c.content[:300], 'sentiment': c.sentiment, 'status': c.status,
+            'post_title': c.post_title, 'created_at': c.external_created_at or c.created_at,
+        } for c in comments.order_by('-created_at')[:15]]
+
+        slots = [{'day': s.day_of_week, 'time': s.time_slot.strftime('%H:%M')}
+                 for s in acc.schedule_slots.filter(is_active=True).order_by('day_of_week', 'time_slot')]
+
+        return Response({
+            'account': SocialAccountSerializer(acc).data,
+            'counts': {
+                'upcoming': upcoming_q.count(), 'sent': sent_q.count(),
+                'failed': failed_q.count(), 'drafts': drafts_q.count(),
+                'comments_total': comments.count(), 'comments_unread': comment_counts.get('unread', 0),
+            },
+            'upcoming': [target_row(t) for t in upcoming_q[:20]],
+            'sent': [target_row(t) for t in sent_q[:20]],
+            'failed': [target_row(t) for t in failed_q[:10]],
+            'drafts': [target_row(t) for t in drafts_q[:10]],
+            'analytics': {
+                'totals': totals,
+                'followers': acc.followers_count,
+                'follower_growth_30d': growth,
+                'engagement_rate': latest.get('engagement_rate', 0),
+                'reach_30d': latest.get('reach_30d', 0),
+                'history': snaps,
+            },
+            'comments': {'recent': recent_comments, 'by_status': comment_counts, 'by_sentiment': sentiment},
+            'schedule_slots': slots,
+            'generated_at': dj_tz.now(),
+        })

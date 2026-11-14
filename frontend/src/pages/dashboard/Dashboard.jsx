@@ -147,48 +147,6 @@ export default function Dashboard() {
   const sampleCurl = `curl -X GET "http://127.0.0.1:8000/api/social/home-summary/" \\
   -H "Accept: application/json"`;
 
-  const dashboardTemplates = [
-    {
-      id: 'bts',
-      title: 'Behind the Scenes',
-      tag: '#BehindTheScenes',
-      subtitle: 'Share a quick look inside your workflow or team',
-      caption:
-        "A quick look behind the scenes of what we're working on this week.\n\nHere's one detail that made all the difference:\n- What we tested\n- What we learned\n\nWould you try this workflow?",
-    },
-    {
-      id: 'tips',
-      title: '3 Actionable Tips',
-      tag: '#Tips',
-      subtitle: 'Teach one practical takeaway in three crisp points',
-      caption:
-        '3 simple habits that leveled up our consistency this month:\n\n1. Start with a 1-sentence hook\n2. Focus on a single clear takeaway\n3. End with a conversation prompt',
-    },
-    {
-      id: 'poll',
-      title: 'Audience Question',
-      tag: '#Community',
-      subtitle: 'Spark replies & boost your Comment Score fast',
-      caption:
-        "Quick poll for your feed today:\n\nWhich content format performs best for you right now?\nA) Short-form video / Reels\nB) Educational carousels\nC) Behind-the-scenes stories\n\nDrop your vote below!",
-    },
-    {
-      id: 'launch',
-      title: 'Weekly Spotlight',
-      tag: '#Spotlight',
-      subtitle: 'Highlight a customer win, feature, or milestone',
-      caption:
-        "This week's highlight:\n\nConsistency beats perfection every single time. Pick your weekly posting goal, load your queue, and let your streak grow.",
-    },
-  ];
-
-  const openTemplateInComposer = (tpl) => {
-    openCreatePostModal({
-      initialCaption: tpl.caption,
-      initialTag: tpl.tag,
-    });
-  };
-
   return (
     <div className="flex flex-col w-full space-y-6 max-w-6xl mx-auto">
       {/* 1. Buffer-Style Personalized Greeting Header */}
@@ -368,7 +326,7 @@ export default function Dashboard() {
                 </span>
               </div>
               <p className="text-xs text-on-surface-variant leading-relaxed">
-                Personalize your profile to make the most out of SocialSync across Instagram, Threads, LinkedIn &amp; more.
+                Connect your Instagram accounts and Facebook Pages to start publishing.
               </p>
             </div>
             <div>
@@ -414,11 +372,11 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Card 3: Explore SocialSync API */}
+          {/* Card 3: Automate replies */}
           <div className="p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/35 shadow-xs flex flex-col justify-between space-y-4">
             <div className="space-y-1.5">
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-base font-bold text-on-surface">3. Explore SocialSync API</h3>
+                <h3 className="text-base font-bold text-on-surface">3. Automate replies</h3>
                 <span
                   className={`material-symbols-outlined text-[20px] ${
                     step3Done ? 'text-emerald-600' : 'text-outline-variant'
@@ -430,17 +388,17 @@ export default function Dashboard() {
                 </span>
               </div>
               <p className="text-xs text-on-surface-variant leading-relaxed">
-                Connect to your agents, automation rules, queue endpoints, and more.
+                Reply to keyword comments and send DMs automatically, even while you sleep.
               </p>
             </div>
             <div>
               <button
                 type="button"
-                onClick={() => setApiModalOpen(true)}
+                onClick={() => navigate('/comments-inbox?tab=automation')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-outline-variant/45 bg-surface-container-low/50 hover:bg-surface-container text-xs font-semibold text-on-surface transition-colors cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[16px]">code</span>
-                <span>Get Started</span>
+                <span className="material-symbols-outlined text-[16px]">account_tree</span>
+                <span>Set up automation</span>
               </button>
             </div>
           </div>
@@ -574,43 +532,6 @@ export default function Dashboard() {
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* 5. Templates Section (Matches Buffer Home Bottom Fold) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-on-surface">Templates</h2>
-          <NavLink
-            to="/ai-caption-generator"
-            className="text-xs font-semibold text-primary hover:underline"
-          >
-            AI Caption Generator →
-          </NavLink>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {dashboardTemplates.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => openTemplateInComposer(tpl)}
-              className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/35 hover:border-primary/60 shadow-2xs text-left flex flex-col justify-between gap-3 transition-all cursor-pointer group"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-bold">
-                    {tpl.tag}
-                  </span>
-                  <span className="material-symbols-outlined text-[16px] text-outline group-hover:text-primary transition-colors">
-                    arrow_forward
-                  </span>
-                </div>
-                <h3 className="text-sm font-bold text-on-surface pt-1">{tpl.title}</h3>
-                <p className="text-xs text-on-surface-variant line-clamp-2">{tpl.subtitle}</p>
-              </div>
-            </button>
-          ))}
         </div>
       </div>
 

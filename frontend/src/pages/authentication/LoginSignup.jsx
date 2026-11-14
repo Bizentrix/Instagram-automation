@@ -63,7 +63,7 @@ export default function LoginSignup() {
   };
 
   return (
-    <div className="bg-background font-body-md text-on-surface antialiased min-h-screen flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8">
+    <div className="h-full w-full overflow-y-auto app-main-scroll bg-background font-body-md text-on-surface antialiased flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8">
       <main className="w-full max-w-7xl mx-auto flex flex-col justify-center items-center">
         {/* Meta Flow & State Indicator */}
         <div className="w-full flex items-center justify-between mb-8">

@@ -93,6 +93,30 @@ def rule_matches_comment(rule: AutomationRule, comment: Comment) -> bool:
     trig = (rule.trigger_type or 'keyword_match').lower()
     act = (rule.action_type or '').lower()
 
+    if act == 'dm_flow':
+        from .dm_flow import merged_flow
+        from .models import DMFlowRun
+        if comment.sentiment == 'spam' or not keywords:
+            return False
+        posts = [str(p) for p in (rule.post_ids or []) if str(p).strip()]
+        if posts and str(comment.post_id or '') not in posts:
+            return False
+        flow = merged_flow(rule)
+        words = re.findall(r"[\w#@']+", text_lower)
+        if flow.get('match') == 'exact':
+            hit = text_lower.strip(' .!?') in keywords
+        else:
+            hit = any((kw in words) if ' ' not in kw else (kw in text_lower) for kw in keywords)
+        if not hit:
+            return False
+        if flow.get('once_per_user', True):
+            who = comment.author_username or comment.author_name
+            if who and DMFlowRun.objects.filter(
+                rule=rule, commenter_username=who, post_id=comment.post_id or '', is_test=False,
+            ).exclude(stage='failed').exists():
+                return False
+        return True
+
     if trig == 'spam_link_shield' or act in ('hide_comment', 'delete_comment'):
         if comment.sentiment == 'spam' or URL_SPAM_RE.search(text_lower):
             return True
@@ -172,6 +196,11 @@ def execute_rule_on_comment(rule: AutomationRule, comment: Comment) -> Automatio
             comment.status = 'deleted'
             comment.save(update_fields=['is_hidden', 'status', 'updated_at'])
             details_parts.append('Deleted comment via Meta Graph API')
+
+        elif act == 'dm_flow':
+            from .dm_flow import start_flow
+            run = start_flow(rule, comment)
+            details_parts.append(f'Comment-to-DM flow: {run.get_stage_display()} for @{run.commenter_username}')
 
         elif act == 'auto_dm':
             dm_text = _format_rule_text(rule.action_payload, comment)

@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CHANNELS_CONFIG, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
+import { ENABLED_CHANNELS, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 
 export default function ConnectChannelModal({
   isOpen,
   onClose,
   initialPlatform = null,
-  onOpenBulkLookup = null,
 }) {
   const navigate = useNavigate();
   const {
@@ -20,6 +19,8 @@ export default function ConnectChannelModal({
     pendingOAuthConfirmation,
     clearPendingOAuthConfirmation,
     instagramDirectConfigured,
+    metaConfigured,
+    startConnectFlow,
   } = useSocialAccounts();
 
   const [selectedPlatform, setSelectedPlatform] = useState(initialPlatform);
@@ -106,6 +107,9 @@ export default function ConnectChannelModal({
     setErrorMsg('');
     setHandleInput('');
     setDisplayNameInput('');
+    if (['instagram', 'facebook'].includes(channel.id)) {
+      handleOAuthConnect(channel.id, channel.tiers[0].id);
+    }
   };
 
   const handleOAuthConnect = async (platformOverride = null, tierOverride = null) => {
@@ -114,11 +118,27 @@ export default function ConnectChannelModal({
     try {
       sessionStorage.setItem('socialsync_oauth_platform', targetPlat);
       sessionStorage.setItem('socialsync_oauth_tier', targetTier);
-    } catch (e) {
+    } catch {
       // ignore storage errors
     }
     setSubmitting(true);
     setErrorMsg('');
+    if (!metaConfigured) {
+      // No Meta keys yet: demo mode lets people pick sample accounts and try everything.
+      const demo = await startConnectFlow(targetPlat, { account_type: targetTier });
+      setSubmitting(false);
+      if (demo?.success && demo.data?.mode === 'demo') {
+        handleCloseAll();
+        navigate(`/social-accounts?session=${demo.data.session_id}&step=select&platform=${targetPlat}`);
+        return;
+      }
+      if (demo?.success && demo.data?.auth_url) {
+        window.location.href = demo.data.auth_url;
+        return;
+      }
+      setErrorMsg(demo?.error || 'Add META_APP_ID and META_APP_SECRET to backend/.env to connect real accounts.');
+      return;
+    }
     const res = await connectAccount(targetPlat);
     setSubmitting(false);
     if (!res?.redirected && res?.success) {
@@ -182,7 +202,7 @@ export default function ConnectChannelModal({
       setIgSelectedIds(res.accounts.map((a) => String(a.id || a.account_id)));
     } else {
       setErrorMsg(
-        res.error || 'Authorize a Meta account via Meta OAuth first so Graph API discovery can inspect Business/Creator handles.'
+        res.error || 'Connect a Meta account first so we can find your Instagram Business/Creator accounts.'
       );
     }
   };
@@ -422,7 +442,7 @@ export default function ConnectChannelModal({
               {showRecommendedHelp && (
                 <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs text-on-surface-variant space-y-1">
                   <p>
-                    <strong>Recommended Times</strong> automatically configure your weekly Buffer Queue slots based on your target cadence (e.g., <strong>3x/week</strong> schedules Mon 09:30, Wed 12:30, Fri 09:30 in {goalSetupAccount.timezone || 'UTC'}).
+                    <strong>Recommended Times</strong> automatically configure your weekly queue slots based on your target cadence (e.g., <strong>3x/week</strong> schedules Mon 09:30, Wed 12:30, Fri 09:30 in {goalSetupAccount.timezone || 'UTC'}).
                   </p>
                   <p>You can customize, pause, or add extra slots anytime under <strong>Publish Queue &amp; Posting Schedule</strong>.</p>
                 </div>
@@ -719,8 +739,8 @@ export default function ConnectChannelModal({
           {!selectedPlatform ? (
             <>
               {/* Buffer 3x3 Provider Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                {CHANNELS_CONFIG.map((ch) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {ENABLED_CHANNELS.map((ch) => (
                   <div
                     key={ch.id}
                     role="button"
@@ -768,25 +788,6 @@ export default function ConnectChannelModal({
                 ))}
               </div>
 
-              <div className="mt-5 pt-4 border-t border-outline-variant/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[16px] text-primary">verified_user</span>
-                  Instagram Business/Creator &amp; Facebook Pages support Automatic Publishing via Meta OAuth. Personal &amp; other channels use Queue &amp; Reminder Mode.
-                </p>
-                {onOpenBulkLookup && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCloseAll();
-                      onOpenBulkLookup();
-                    }}
-                    className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">group_add</span>
-                    Bulk Meta Discovery
-                  </button>
-                )}
-              </div>
             </>
           ) : isInstagramView ? (
             /* =============================================================== */
@@ -947,7 +948,7 @@ export default function ConnectChannelModal({
                         • <strong>Professional (Business/Creator):</strong> Uses official Meta OAuth so SocialSync fetches your real profile, followers, post count, and lets you auto-publish &amp; confirm exact account (`Is this the account you want to connect?`).
                       </p>
                       <p>
-                        • <strong>Personal:</strong> Meta Graph API restricts direct auto-publishing on Personal accounts, so SocialSync sets up weekly Queue Slots and sends actionable Reminders when posts are due.
+                        • <strong>Personal:</strong> Meta does not allow automatic publishing on Personal accounts, so SocialSync sets up weekly Queue Slots and sends actionable Reminders when posts are due.
                       </p>
                     </div>
                   )}
@@ -1078,7 +1079,7 @@ export default function ConnectChannelModal({
                     Lookup Other Instagram Business / Creator Accounts
                   </h3>
                   <p className="text-xs text-on-surface-variant mt-0.5">
-                    Fetch real public business profiles live from Meta Graph API (`business_discovery`).
+                    Look up public Instagram Business profiles.
                   </p>
                 </div>
 
@@ -1297,7 +1298,7 @@ export default function ConnectChannelModal({
                       }`}
                     >
                       {activeTierObj?.publishingMode === 'automatic'
-                        ? 'Automatic Publishing (Meta Graph API)'
+                        ? 'Automatic publishing'
                         : 'Queue & Reminder Mode'}
                     </span>
                   </div>
@@ -1373,7 +1374,7 @@ export default function ConnectChannelModal({
                     <div>
                       <p className="font-semibold">Notification &amp; Queue Scheduling Mode</p>
                       <p className="mt-0.5 opacity-90">
-                        Schedule posts against this channel&apos;s weekly Buffer slots and receive ready-to-post reminders inside SocialSync.
+                        Schedule posts against this channel&apos;s weekly time slots and receive ready-to-post reminders inside SocialSync.
                       </p>
                     </div>
                   </div>

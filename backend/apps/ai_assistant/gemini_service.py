@@ -21,6 +21,13 @@ class GeminiServiceError(Exception):
     """Raised when Gemini API fails or returns unparseable output."""
 
 
+def _gemini_configured() -> bool:
+    """True when Gemini should be used. Without a key we use the built-in local AI (unless disabled)."""
+    if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+        return True  # behave as before: get_gemini_client() raises GeminiConfigError if key is missing
+    return bool((getattr(settings, 'GEMINI_API_KEY', '') or os.getenv('GEMINI_API_KEY', '')).strip())
+
+
 def get_gemini_client():
     api_key = (getattr(settings, 'GEMINI_API_KEY', '') or os.getenv('GEMINI_API_KEY', '')).strip()
     if not api_key or api_key.startswith('your_'):
@@ -32,16 +39,53 @@ def get_gemini_client():
 
 FLASH_MODELS = [
     os.getenv('GEMINI_MODEL', '').strip() or 'gemini-3.5-flash',
+    'gemini-flash-latest',
+    'gemini-3.8-flash',
     'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash',
+    'gemini-flash-lite-latest',
 ]
 # Remove duplicates while preserving priority order
 FLASH_MODELS = list(dict.fromkeys([m for m in FLASH_MODELS if m]))
 
 
+def _fast_config(config=None):
+    """Turn off 'thinking' so captions/replies come back in ~2s instead of ~60s."""
+    try:
+        tc = types.ThinkingConfig(thinking_budget=0)
+        if config is None:
+            return types.GenerateContentConfig(thinking_config=tc)
+        if getattr(config, 'thinking_config', None) is None:
+            config.thinking_config = tc
+    except Exception:
+        pass
+    return config
+
+
+def _shrink_image_part(part):
+    """Downscale large images to 768px JPEG so uploads to Gemini are small and fast."""
+    try:
+        import io
+        from PIL import Image
+        blob = getattr(part, 'inline_data', None)
+        if not blob or not (blob.mime_type or '').startswith('image/'):
+            return part
+        im = Image.open(io.BytesIO(blob.data))
+        if max(im.size) <= 768 and len(blob.data) < 300_000:
+            return part
+        im = im.convert('RGB')
+        im.thumbnail((768, 768))
+        buf = io.BytesIO()
+        im.save(buf, format='JPEG', quality=82)
+        return types.Part.from_bytes(data=buf.getvalue(), mime_type='image/jpeg')
+    except Exception:
+        return part
+
+
 def _call_gemini_with_fallback(client, contents, config=None):
     last_exc = None
+    config = _fast_config(config)
+    if isinstance(contents, list):
+        contents = [_shrink_image_part(c) if not isinstance(c, str) else c for c in contents]
     for model_name in FLASH_MODELS:
         try:
             return client.models.generate_content(
@@ -132,7 +176,7 @@ def collect_media_parts(media_asset=None, media_url='', direct_file=None):
 
     if media_asset is not None:
         if media_asset.file_type == 'video':
-            frame_urls = list(media_asset.frames or [])[:5]
+            frame_urls = list(media_asset.frames or [])[:3]
             for furl in frame_urls:
                 raw, mime = _read_storage_url_bytes(furl)
                 if raw and mime and mime.startswith('image/'):
@@ -393,7 +437,11 @@ def generate_ai_captions(
     brand_voice='',
     brand_voice_settings=None,
     media_parts=None,
+    media_kind='',
 ):
+    if not _gemini_configured():
+        from .local_ai import local_captions
+        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind)
     client = get_gemini_client()
 
     bvs = brand_voice_settings or {}
@@ -502,6 +550,9 @@ def generate_comment_reply(
     author_name='',
     sentiment='',
 ):
+    if not _gemini_configured():
+        from .local_ai import local_reply
+        return local_reply(comment_text, author_name=author_name, sentiment=sentiment, post_title=post_title)
     client = get_gemini_client()
     bvs = brand_voice_settings or {}
     voice_prompt = bvs.get('brand_prompt') or brand_voice or 'Warm, authoritative, concise and polite'
@@ -552,6 +603,9 @@ def classify_comment_sentiment(comment_text: str) -> str:
     if not clean_text:
         return 'neutral'
 
+    if not _gemini_configured():
+        from .local_ai import local_sentiment
+        return local_sentiment(clean_text)
     client = get_gemini_client()
     prompt = f"""
 Classify the following social media comment into EXACTLY ONE category from:
@@ -597,6 +651,9 @@ def generate_analytics_insights(analytics_context: dict, brand_voice_settings: d
     - recommendations (content strategy recommendations)
     - content_ideas (actionable next-week post ideas)
     """
+    if not _gemini_configured():
+        from .local_ai import local_insights
+        return local_insights(analytics_context or {})
     client = get_gemini_client()
     bvs = brand_voice_settings or {}
     voice_prompt = bvs.get('brand_prompt') or 'Data-driven modern social strategy voice'

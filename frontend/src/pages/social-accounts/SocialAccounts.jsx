@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
-import { CHANNELS_CONFIG, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
+import { ENABLED_CHANNELS, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 import logo from '../../assets/logo.png';
 
 export default function SocialAccounts() {
@@ -16,7 +16,6 @@ export default function SocialAccounts() {
   const {
     accounts,
     accountsError,
-    selectedAccount,
     loading,
     metaConfigured,
     fetchAccounts,
@@ -64,6 +63,8 @@ export default function SocialAccounts() {
 
   // 4-Step Guided Modal Wizard State
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [platformFilter, setPlatformFilter] = useState('all'); // 'all' | 'instagram' | 'facebook'
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [wizardPlatform, setWizardPlatform] = useState('instagram'); // 'instagram' | 'facebook'
   const [wizardStep, setWizardStep] = useState(1); // 1: Questions, 2: Authorize, 3: Select, 4: Success
   const [wizardSessionId, setWizardSessionId] = useState('');
@@ -90,24 +91,7 @@ export default function SocialAccounts() {
   // Step 4: Newly connected accounts for success screen
   const [newlyConnected, setNewlyConnected] = useState([]);
 
-  // Open the wizard with specific platform
-  const openWizard = (platform = 'instagram') => {
-    setWizardPlatform(platform);
-    setWizardStep(1);
-    setWizardError(null);
-    setWizardBlockedHelp(null);
-    setSelectedAccountIds([]);
-    setNewlyConnected([]);
-    if (platform === 'instagram') {
-      setIgAccountType('creator');
-      setIgIsLinkedToPage('yes');
-      setIgUseFor('both');
-    } else {
-      setFbAccountType('page');
-      setFbUseFor('both');
-    }
-    setWizardOpen(true);
-  };
+
 
   // Close the wizard and refresh cards
   const closeWizard = () => {
@@ -133,11 +117,10 @@ export default function SocialAccounts() {
       setMultiRequiresOAuth(Boolean(igRes?.requires_oauth && detected.length === 0));
 
       // Merge any custom already-connected real accounts not duplicated
-      const seen = new Set(detected.map((a) => String(a.id || a.account_id)));
       const merged = [...detected];
       setMultiAccountsList(merged);
       setMultiSelectedIds(merged.map((a) => String(a.id || a.account_id)));
-    } catch (err) {
+    } catch {
       setMultiAccountsList([]);
       setMultiRequiresOAuth(true);
     } finally {
@@ -227,7 +210,7 @@ export default function SocialAccounts() {
         setLookupError(res.data.errors.join(' | '));
       }
     } else {
-      setLookupError(res?.error || 'Could not verify username on Meta Graph API.');
+      setLookupError(res?.error || 'Could not find that Instagram account.');
       if (res?.requires_oauth) {
         setMultiRequiresOAuth(true);
       }
@@ -313,8 +296,8 @@ export default function SocialAccounts() {
         setAvailableAccounts([]);
         setWizardError('No Meta accounts or pages were found. Make sure your account has admin access.');
       }
-    } catch (err) {
-      setWizardError('Failed to load accounts from Meta Graph API. Please try again.');
+    } catch {
+      setWizardError('Could not load your accounts from Meta. Please try again.');
     } finally {
       setIsWizardLoading(false);
     }
@@ -375,9 +358,9 @@ export default function SocialAccounts() {
       }
     } else {
       if (fbAccountType === 'profile') {
-        setWizardError('Personal Facebook Profiles are not supported by Meta Graph API.');
+        setWizardError('Personal Facebook profiles are not supported.');
         setWizardBlockedHelp(
-          'Meta Graph API only permits posting, scheduling, and insights on Facebook Pages. Personal profiles are not supported.'
+          'Meta only allows posting, scheduling and insights on Facebook Pages.'
         );
         return;
       }
@@ -535,149 +518,132 @@ export default function SocialAccounts() {
   // Dynamic counts calculated from real saved accounts
   const instagramCount = uniqueAccounts.filter((a) => a.platform === 'instagram').length;
   const facebookCount = uniqueAccounts.filter((a) => a.platform === 'facebook').length;
-  const otherCount = uniqueAccounts.length - instagramCount - facebookCount;
   const totalCount = uniqueAccounts.length;
-
-  const summaryText =
-    totalCount === 0
-      ? '0 channels connected'
-      : `${totalCount} channel${totalCount === 1 ? '' : 's'} connected (${instagramCount} IG • ${facebookCount} FB${otherCount > 0 ? ` • ${otherCount} Other` : ''})`;
 
   return (
     <div className="flex flex-col w-full space-y-space-lg">
       {/* ========================================================================= */}
-      {/* 1. TOP HEADER & TWO DISTINCT CONNECT BUTTONS                              */}
+      {/* 1. HEADER                                                                 */}
       {/* ========================================================================= */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-space-base">
-        <div>
-          <h1 className="font-headline-xl text-2xl sm:text-3xl text-on-surface tracking-tight font-bold">
-            Manage All Accounts
-          </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant mt-0.5">
-            {summaryText} · Connect channels or jump straight to creating posts
-          </p>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-on-surface">Manage All Accounts</h1>
+          <div className="mt-1.5 flex items-center gap-2 flex-wrap text-sm text-on-surface-variant">
+            <span>
+              {totalCount} connected
+              {totalCount > 0 && (
+                <span className="text-outline"> · {instagramCount} Instagram · {facebookCount} Facebook</span>
+              )}
+            </span>
+            <span className="hidden sm:inline text-outline-variant">|</span>
+            <button
+              type="button"
+              onClick={() => setShowSetupGuide(!showSetupGuide)}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${
+                metaConfigured ? 'bg-emerald-500/10 text-emerald-700' : 'bg-amber-500/12 text-amber-800'
+              }`}
+              title={metaConfigured ? 'Connected to your Meta app' : 'Add META_APP_ID & META_APP_SECRET in backend/.env to connect real accounts'}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${metaConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+              {metaConfigured ? 'Meta connected' : 'Demo mode'}
+            </button>
+          </div>
         </div>
 
-        {/* Distinct Main Connect & Create Actions */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {/* Primary Buffer-style 5-Channel Connect Modal Trigger */}
-          <button
-            type="button"
-            onClick={() => openConnectChannelModal(null)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-on-primary font-label-md text-label-md font-bold hover:opacity-95 transition-all shadow-md cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
-          >
-            <span className="material-symbols-outlined text-[19px]">add_circle</span>
-            <span>Connect a New Channel</span>
-          </button>
-
-          {/* Main Create Post Shortcut */}
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => openCreatePostModal()}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-primary/35 bg-primary/8 text-primary hover:bg-primary/14 font-label-md text-label-md font-bold transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container transition-colors cursor-pointer"
           >
             <span className="material-symbols-outlined text-[18px]">edit_square</span>
-            <span>Create Post</span>
+            Create post
           </button>
-
-          {/* Connect Multiple Accounts (Live Multi-Account Switcher) */}
           <button
             type="button"
-            onClick={openMultiAccountModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-700 via-indigo-600 to-blue-600 hover:from-purple-800 hover:to-blue-700 text-white font-label-md text-label-md font-bold transition-all shadow-md cursor-pointer hover:scale-[1.02] active:scale-[0.98] ring-2 ring-purple-400/30"
+            onClick={() => openConnectChannelModal(null)}
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[19px]">switch_account</span>
-            <span>Connect Multiple Accounts</span>
-            <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-bold uppercase tracking-wider">
-              Multi
-            </span>
+            <span className="material-symbols-outlined text-[18px]">add</span>
+            Connect channel
           </button>
-
-          {/* Remove All Accounts Button (shown when accounts are connected) */}
-          {uniqueAccounts.length > 0 && (
+          <div className="relative">
             <button
               type="button"
-              disabled={isRemovingAll}
-              onClick={handleDisconnectAll}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-error/40 text-error hover:bg-error-container/30 font-label-md text-label-md font-semibold transition-all cursor-pointer shadow-xs active:scale-[0.98] disabled:opacity-50"
-              title="Remove all connected accounts"
+              onClick={() => setHeaderMenuOpen((v) => !v)}
+              className="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container cursor-pointer"
+              aria-label="More actions"
             >
-              <span className={`material-symbols-outlined text-[18px] ${isRemovingAll ? 'animate-spin' : ''}`}>
-                {isRemovingAll ? 'progress_activity' : 'delete_sweep'}
-              </span>
-              <span>{isRemovingAll ? 'Removing...' : 'Remove All'}</span>
+              <span className="material-symbols-outlined text-[20px]">more_horiz</span>
             </button>
-          )}
+            {headerMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setHeaderMenuOpen(false)} />
+                <div className="absolute right-0 mt-2 w-60 z-40 rounded-xl border border-outline-variant/40 bg-surface-container-lowest shadow-lg py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setHeaderMenuOpen(false); openMultiAccountModal(); }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-on-surface hover:bg-surface-container cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px] text-on-surface-variant">switch_account</span>
+                    Connect multiple accounts
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setHeaderMenuOpen(false); setShowSetupGuide(true); }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-on-surface hover:bg-surface-container cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px] text-on-surface-variant">menu_book</span>
+                    Meta setup guide
+                  </button>
+                  {uniqueAccounts.length > 0 && (
+                    <>
+                      <div className="my-1.5 border-t border-outline-variant/30" />
+                      <button
+                        type="button"
+                        disabled={isRemovingAll}
+                        onClick={() => { setHeaderMenuOpen(false); handleDisconnectAll(); }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-error hover:bg-error-container/30 cursor-pointer disabled:opacity-50"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">delete_sweep</span>
+                        {isRemovingAll ? 'Removing…' : 'Disconnect all channels'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Center Panel Hub Switcher: Connected Accounts | Connect Channels */}
-      <div
-        role="tablist"
-        aria-label="Accounts and connect view switcher"
-        className="inline-flex self-start items-center p-1 rounded-xl bg-surface-container-low border border-outline-variant/35"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeHubTab === 'accounts'}
-          onClick={() => switchHubTab('accounts')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-            activeHubTab === 'accounts'
-              ? 'bg-primary-container text-on-primary shadow-xs'
-              : 'text-on-surface-variant hover:text-on-surface'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[16px]">manage_accounts</span>
-          <span>Connected Accounts ({uniqueAccounts.length})</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeHubTab === 'connect'}
-          onClick={() => switchHubTab('connect')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-            activeHubTab === 'connect'
-              ? 'bg-primary-container text-on-primary shadow-xs'
-              : 'text-on-surface-variant hover:text-on-surface'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[16px]">add_link</span>
-          <span>Connect Channels ({CHANNELS_CONFIG.length})</span>
-        </button>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* 2. SINGLE-LINE MODE BANNER & REAL TOKEN-EXPIRY / ERROR WARNINGS           */}
-      {/* ========================================================================= */}
-      <div
-        className={`px-4 py-2.5 rounded-xl border flex items-center justify-between text-body-sm shadow-xs ${metaConfigured
-          ? 'bg-primary/5 border-primary/20 text-on-surface'
-          : 'bg-amber-500/10 border-amber-500/20 text-on-surface'
-          }`}
-      >
-        <div className="flex items-center gap-2 truncate mr-2">
-          <span
-            className={`w-2 h-2 rounded-full flex-shrink-0 ${metaConfigured ? 'bg-primary' : 'bg-amber-500'
+      {/* Platform filter */}
+      {uniqueAccounts.length > 0 && (
+        <div className="flex items-center gap-1.5 border-b border-outline-variant/30">
+          {[
+            { id: 'all', label: 'All channels', count: uniqueAccounts.length },
+            { id: 'instagram', label: 'Instagram', count: instagramCount },
+            { id: 'facebook', label: 'Facebook', count: facebookCount },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => { setPlatformFilter(tab.id); if (activeHubTab !== 'accounts') switchHubTab('accounts'); }}
+              className={`relative -mb-px inline-flex items-center gap-2 px-3 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                platformFilter === tab.id
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-on-surface-variant hover:text-on-surface'
               }`}
-          />
-          <span className="font-bold text-on-surface whitespace-nowrap">
-            {metaConfigured ? 'Live Meta OAuth Ready' : 'Meta OAuth Not Configured'}
-          </span>
-          <span className="text-on-surface-variant text-caption truncate hidden sm:inline">
-            — {metaConfigured
-              ? 'Connected to live Meta Graph API application credentials.'
-              : 'Configure META_APP_ID & META_APP_SECRET in backend/.env for automatic publishing.'}
-          </span>
+            >
+              {tab.id !== 'all' && <ChannelBrandIcon platform={tab.id} size={16} rounded="rounded" />}
+              {tab.label}
+              <span className={`px-1.5 rounded-md text-[11px] ${platformFilter === tab.id ? 'bg-primary/10' : 'bg-surface-container'}`}>
+                {tab.count}
+              </span>
+            </button>
+          ))}
         </div>
-        <button
-          type="button"
-          onClick={() => setShowSetupGuide(!showSetupGuide)}
-          className="text-primary hover:underline text-caption font-semibold flex-shrink-0 cursor-pointer"
-        >
-          {showSetupGuide ? 'Hide Guide' : 'Meta Setup Guide'}
-        </button>
-      </div>
+      )}
 
       {(accountsError || actionError) && (
         <div className="px-4 py-3 rounded-xl bg-error-container/35 border border-error/30 text-error text-xs flex flex-wrap items-center justify-between gap-3">
@@ -791,7 +757,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
       {activeHubTab === 'connect' ? (
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {CHANNELS_CONFIG.map((ch) => {
+            {ENABLED_CHANNELS.map((ch) => {
               const connectedForPlatform = uniqueAccounts.filter((a) => a.platform === ch.id);
               return (
                 <div
@@ -843,9 +809,23 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
           </div>
         </div>
       ) : loading ? (
-        <div className="py-16 flex flex-col items-center justify-center gap-3">
-          <div className="w-10 h-10 border-3 border-primary border-t-transparent rounded-full animate-spin" />
-          <p className="font-body-sm text-body-sm text-on-surface-variant">Loading social accounts...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-5 space-y-4 animate-pulse min-h-[220px]"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-full bg-surface-container-low" />
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-4 bg-surface-container-low rounded w-1/2" />
+                  <div className="h-3 bg-surface-container-low rounded w-1/3" />
+                </div>
+              </div>
+              <div className="h-10 bg-surface-container-low rounded-xl" />
+              <div className="h-8 bg-surface-container-low rounded-lg w-2/3" />
+            </div>
+          ))}
         </div>
       ) : uniqueAccounts.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-outline-variant/50 bg-surface-container-lowest p-10 text-center space-y-4">
@@ -857,7 +837,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
               No channels connected yet
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Connect your Instagram, Threads, LinkedIn, Facebook, or YouTube account to manage schedules, inbox replies, and insights from one hub.
+              Connect your Instagram accounts and Facebook Pages to schedule posts, reply to comments and track insights in one place.
             </p>
           </div>
           <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
@@ -880,14 +860,15 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
           </div>
         </div>
       ) : (
-        /* Account Cards Grid - Each account appears strictly once */
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-space-lg">
-          {uniqueAccounts.map((acc) => {
+        /* Account cards */
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {uniqueAccounts
+            .filter((a) => platformFilter === 'all' || a.platform === platformFilter)
+            .map((acc) => {
             const channelCfg = getChannelConfig(acc.platform);
             const isSyncing = syncingId === acc.id;
             const isReconnecting = reconnectingId === acc.id;
             const isDisconnecting = disconnectingId === acc.id;
-            const isSelected = selectedAccount?.id === acc.id || (selectedAccount?.name === acc.name && selectedAccount?.platform === acc.platform);
             const isReminderMode = acc.publishing_mode === 'notification';
             const statusLabel = acc.status || (isReminderMode ? 'Reminder Mode' : 'Active');
             const isExpired = Boolean(acc.is_token_expired || statusLabel.toLowerCase() === 'expired');
@@ -895,237 +876,197 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
             const daysLeft = acc.tokenDaysLeft;
             const avatarSrc = acc.avatar || acc.profile_picture_url || '';
             const isVerified = Boolean(acc.is_verified);
+            const displayName = acc.name || acc.username;
+            const followers = Number(acc.followers_count || 0);
+            const fmt = (n) => (n >= 1000000 ? `${(n / 1000000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`);
+            const tierLabel = acc.platform === 'facebook'
+              ? 'Facebook Page'
+              : `Instagram ${acc.account_tier ? acc.account_tier.charAt(0).toUpperCase() + acc.account_tier.slice(1) : 'Business'}`;
+            const status = isExpired
+              ? { label: 'Reconnect needed', cls: 'bg-error-container/60 text-error', dot: 'bg-error' }
+              : isExpiringSoon
+                ? { label: 'Expiring soon', cls: 'bg-amber-500/12 text-amber-800', dot: 'bg-amber-500' }
+                : isReminderMode
+                  ? { label: 'Reminder mode', cls: 'bg-amber-500/12 text-amber-800', dot: 'bg-amber-500' }
+                  : { label: 'Connected', cls: 'bg-emerald-500/10 text-emerald-700', dot: 'bg-emerald-500' };
 
             return (
               <div
                 key={acc.id}
-                className={`bg-surface-container-lowest p-space-lg rounded-xl border shadow-sm hover:shadow-md transition-all flex flex-col justify-between space-y-4 ${isSelected ? 'border-primary ring-2 ring-primary/20' : 'border-outline-variant/30'
-                  }`}
+                className="group bg-surface-container-lowest rounded-2xl border border-outline-variant/35 hover:border-outline-variant/70 hover:shadow-md transition-all flex flex-col overflow-hidden"
               >
-                {/* Top row: Avatar, Name/@username, Platform badge, Account tier/mode, Status */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                {/* Brand accent */}
+                <div className="h-1 w-full" style={{ background: channelCfg.gradient }} />
+
+                <div className="p-5 flex flex-col gap-4 flex-1">
+                  {/* Identity */}
+                  <div className="flex items-start gap-3.5">
                     <div className="relative flex-shrink-0">
                       {avatarSrc ? (
                         <img
-                          alt={acc.name || acc.username}
+                          alt={displayName}
                           referrerPolicy="no-referrer"
-                          className="w-12 h-12 rounded-full object-cover ring-2 ring-outline-variant/30 bg-surface-container"
+                          className="w-14 h-14 rounded-full object-cover bg-surface-container ring-1 ring-outline-variant/40"
                           src={avatarSrc}
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
                         />
                       ) : (
-                        <div className="w-12 h-12 rounded-full bg-surface-container flex items-center justify-center ring-2 ring-outline-variant/30">
-                          <ChannelBrandIcon platform={acc.platform} size={44} rounded="rounded-full" />
+                        <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-lg font-bold text-on-surface-variant ring-1 ring-outline-variant/40">
+                          {(displayName || '?').replace('@', '').charAt(0).toUpperCase()}
                         </div>
                       )}
-                      <div className="absolute -bottom-1 -right-1 ring-2 ring-white rounded-full">
+                      <div className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-surface-container-lowest">
                         <ChannelBrandIcon platform={acc.platform} size={20} rounded="rounded-full" />
                       </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h3 className="font-headline-md text-headline-md text-on-surface font-bold truncate">
-                          {acc.name || acc.username}
-                        </h3>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/accounts/${acc.id}`)}
+                          className="text-[15px] font-bold text-on-surface truncate hover:text-primary hover:underline cursor-pointer text-left"
+                          title="Open account details"
+                        >
+                          {displayName}
+                        </button>
                         {isVerified && (
-                          <span
-                            className="material-symbols-outlined text-[#1877F2] text-[18px]"
-                            style={{ fontVariationSettings: "'FILL' 1" }}
-                            title="Verified Account"
-                          >
+                          <span className="material-symbols-outlined text-[#1877F2] text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }} title="Verified">
                             verified
                           </span>
                         )}
-                        <span
-                          className="px-2 py-0.5 rounded-full text-white font-caption text-[10px] font-bold"
-                          style={{ background: channelCfg.gradient }}
-                        >
-                          {channelCfg.name}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-caption text-[10px] font-semibold ${isReminderMode
-                            ? 'bg-amber-500/15 text-amber-800'
-                            : 'bg-emerald-500/15 text-emerald-700'
-                            }`}
-                        >
-                          {isReminderMode ? 'Reminder Mode' : 'Auto-Publish'}
-                        </span>
-                        {isSelected && (
-                          <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary font-caption text-[10px] font-bold">
-                            Active
-                          </span>
-                        )}
                       </div>
-                      {acc.display_name && acc.display_name !== (acc.name || acc.username) && (
-                        <p className="font-label-sm text-label-sm font-semibold text-on-surface truncate mt-0.5">
-                          {acc.display_name}
-                        </p>
-                      )}
-                      <p className="font-caption text-caption text-on-surface-variant mt-0.5 truncate flex items-center gap-1.5 flex-wrap">
-                        <span>{acc.type || channelCfg.subtitle}</span>
-                        <span>•</span>
-                        <span>{acc.followers || `${acc.followers_count?.toLocaleString() || 0} followers`}</span>
-                        {acc.posts_count > 0 && (
-                          <>
-                            <span>•</span>
-                            <span>{acc.posts_count.toLocaleString()} posts</span>
-                          </>
-                        )}
-                        {acc.queued_count > 0 && (
-                          <span className="px-1.5 py-0.2 rounded bg-primary/10 text-primary font-semibold text-[10px]">
-                            {acc.queued_count} queued
-                          </span>
-                        )}
-                        {acc.category && (
-                          <span className="px-1.5 py-0.2 rounded bg-surface-container font-medium text-[10px] text-on-surface-variant">
-                            {acc.category}
-                          </span>
-                        )}
+                      <p className="text-xs text-on-surface-variant truncate mt-0.5">
+                        {tierLabel}
+                        {acc.display_name && acc.display_name !== displayName ? ` · ${acc.display_name}` : ''}
                       </p>
-                      <p className="font-mono text-[10px] text-outline truncate">
-                        ID: {acc.account_id}{acc.linked_page_name ? ` • Linked Page: ${acc.linked_page_name}` : ''}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Status Badge: Active / Reminder Mode / Expiring Soon / Expired */}
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full font-label-sm text-label-sm font-semibold flex items-center gap-1 flex-shrink-0 ${isReminderMode
-                      ? 'bg-amber-100 text-amber-800'
-                      : isExpired
-                        ? 'bg-error-container text-error'
-                        : isExpiringSoon
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-tertiary-fixed text-on-tertiary-fixed'
-                      }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${isReminderMode ? 'bg-amber-600' : isExpired ? 'bg-error' : isExpiringSoon ? 'bg-amber-600' : 'bg-tertiary'
-                        }`}
-                    />
-                    {statusLabel}
-                  </span>
-                </div>
-
-                {/* Token Validity bar (Auto) OR Weekly Queue Schedule summary (Reminder) */}
-                {isReminderMode ? (
-                  <div className="p-2.5 rounded-lg bg-surface-container-low/60 border border-outline-variant/25 flex items-center justify-between text-caption">
-                    <span className="text-on-surface-variant flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[15px] text-amber-600">schedule</span>
-                      {acc.schedule_slots?.filter((s) => s.is_active).length || 0} active queue slots ({acc.timezone || 'UTC'})
-                    </span>
-                    <span className="font-semibold text-on-surface">
-                      {acc.queued_count || 0} in queue
-                    </span>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-caption font-medium">
-                      <span className="text-on-surface-variant">OAuth Token Validity:</span>
-                      <span
-                        className={
-                          isExpired || (daysLeft !== null && daysLeft <= 7)
-                            ? 'text-error font-bold'
-                            : 'text-on-surface font-semibold'
-                        }
-                      >
-                        {isExpired
-                          ? 'Expired — Reconnect required'
-                          : daysLeft !== null && daysLeft !== undefined
-                            ? `${daysLeft} days remaining`
-                            : 'Expiry unknown'}
+                      <span className={`mt-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${status.cls}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
+                        {status.label}
                       </span>
                     </div>
-                    <div className="w-full bg-surface-container h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${isExpired || (daysLeft !== null && daysLeft <= 7) ? 'bg-error' : 'bg-primary-container'
-                          }`}
-                        style={{
-                          width: `${isExpired ? 100 : daysLeft !== null && daysLeft !== undefined ? Math.max(4, Math.min(100, (daysLeft / 60) * 100)) : 0}%`,
-                        }}
-                      />
-                    </div>
-                    {acc.token_warning && (
-                      <p className="text-[11px] font-medium text-error">{acc.token_warning}</p>
-                    )}
                   </div>
-                )}
 
-                {/* Card Action Buttons: Post, Queue & Slots, Reconnect/Sync, Disconnect */}
-                <div className="pt-2 border-t border-outline-variant/20 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedAccount(acc);
-                        navigate('/create-post');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-colors flex items-center gap-1 cursor-pointer shadow-xs"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">edit</span>
-                      <span>Post</span>
-                    </button>
+                  {/* Stats */}
+                  <div className="grid grid-cols-3 rounded-xl bg-surface-container-low/70 border border-outline-variant/25 divide-x divide-outline-variant/25">
+                    {[
+                      { label: 'Followers', value: fmt(followers) },
+                      { label: 'Posts', value: fmt(Number(acc.posts_count || acc.media_count || 0)) },
+                      { label: 'Queued', value: acc.queued_count || 0 },
+                    ].map((st) => (
+                      <div key={st.label} className="py-2.5 text-center">
+                        <p className="text-base font-bold text-on-surface leading-tight">{st.value}</p>
+                        <p className="text-[11px] text-on-surface-variant mt-0.5">{st.label}</p>
+                      </div>
+                    ))}
+                  </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedAccount(acc);
-                        navigate(`/schedule-post?account=${acc.id}`);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-outline-variant/40 text-on-surface hover:bg-surface-container font-label-md text-label-md font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">calendar_clock</span>
-                      <span>Queue ({acc.queued_count || 0})</span>
-                    </button>
-
+                  {/* Details */}
+                  <div className="space-y-1.5 text-xs">
+                    {acc.linked_page_name && (
+                      <div className="flex items-center gap-1.5 text-on-surface-variant">
+                        <span className="material-symbols-outlined text-[15px]">link</span>
+                        <span className="truncate">Linked to <span className="font-semibold text-on-surface">{acc.linked_page_name}</span></span>
+                      </div>
+                    )}
+                    {acc.category && (
+                      <div className="flex items-center gap-1.5 text-on-surface-variant">
+                        <span className="material-symbols-outlined text-[15px]">sell</span>
+                        <span className="truncate">{acc.category}</span>
+                      </div>
+                    )}
                     {!isReminderMode && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isReconnecting}
-                          onClick={() => handleReconnect(acc.id)}
-                          className="px-2.5 py-1.5 rounded-lg border border-primary/40 text-primary hover:bg-primary/10 font-label-md text-label-md font-semibold transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        >
-                          <span className={`material-symbols-outlined text-[16px] ${isReconnecting ? 'animate-spin' : ''}`}>
-                            {isReconnecting ? 'progress_activity' : 'refresh'}
-                          </span>
-                          <span>{isReconnecting ? 'Reconnecting...' : 'Reconnect'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleSync(acc.id)}
-                          disabled={isSyncing}
-                          className="px-2.5 py-1.5 rounded-lg border border-outline-variant/30 hover:bg-surface-container font-label-md text-label-md text-on-surface transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        >
-                          <span
-                            className={`material-symbols-outlined text-[16px] ${isSyncing ? 'animate-spin text-primary' : ''
-                              }`}
-                          >
-                            sync
-                          </span>
-                          <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
-                        </button>
-                      </>
+                      <div className="flex items-center gap-1.5 text-on-surface-variant">
+                        <span className="material-symbols-outlined text-[15px]">key</span>
+                        <span className={isExpired || (daysLeft !== null && daysLeft !== undefined && daysLeft <= 7) ? 'text-error font-semibold' : ''}>
+                          {isExpired
+                            ? 'Access expired — reconnect to keep publishing'
+                            : daysLeft !== null && daysLeft !== undefined
+                              ? daysLeft > 365 ? 'Access never expires' : `Access valid for ${daysLeft} days`
+                              : 'Access active'}
+                        </span>
+                      </div>
                     )}
+                    {acc.token_warning && <p className="text-[11px] font-medium text-error">{acc.token_warning}</p>}
                   </div>
+                </div>
 
-                  {/* Disconnect Button (asks confirmation) */}
+                {/* Actions */}
+                <div className="px-5 py-3 border-t border-outline-variant/25 bg-surface-container-low/40 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedAccount(acc); navigate('/create-post', { state: { prefillAccountId: acc.id } }); }}
+                    className="flex-1 min-w-0 whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-2 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[17px]">edit</span>
+                    Post
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/accounts/${acc.id}`)}
+                    className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-outline-variant/50 text-sm font-semibold text-on-surface hover:bg-surface-container-low cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[17px]">insights</span>
+                    Details
+                  </button>
+                  {!isReminderMode && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleSync(acc.id)}
+                        disabled={isSyncing}
+                        className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50"
+                        title="Sync latest data"
+                        aria-label="Sync"
+                      >
+                        <span className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin text-primary' : ''}`}>sync</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReconnect(acc.id)}
+                        disabled={isReconnecting}
+                        className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border cursor-pointer disabled:opacity-50 ${
+                          isExpired || isExpiringSoon
+                            ? 'border-error/40 text-error bg-error-container/20 hover:bg-error-container/40'
+                            : 'border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                        }`}
+                        title="Reconnect"
+                        aria-label="Reconnect"
+                      >
+                        <span className={`material-symbols-outlined text-[18px] ${isReconnecting ? 'animate-spin' : ''}`}>
+                          {isReconnecting ? 'progress_activity' : 'link'}
+                        </span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     disabled={isDisconnecting}
-                    onClick={() => handleDisconnect(acc.id, acc.name || acc.username)}
-                    className="px-2.5 py-1.5 rounded-lg text-error hover:bg-error-container/30 font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    onClick={() => handleDisconnect(acc.id, displayName)}
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-error hover:border-error/40 hover:bg-error-container/20 cursor-pointer disabled:opacity-50"
+                    title="Disconnect"
+                    aria-label="Disconnect"
                   >
-                    {isDisconnecting ? 'Disconnecting...' : 'Disconnect'}
+                    <span className={`material-symbols-outlined text-[18px] ${isDisconnecting ? 'animate-spin' : ''}`}>
+                      {isDisconnecting ? 'progress_activity' : 'link_off'}
+                    </span>
                   </button>
                 </div>
               </div>
             );
           })}
+
+          {/* Add channel tile */}
+          <button
+            type="button"
+            onClick={() => openConnectChannelModal(platformFilter === 'all' ? null : platformFilter)}
+            className="min-h-[260px] rounded-2xl border-2 border-dashed border-outline-variant/50 hover:border-primary/50 hover:bg-primary/5 text-on-surface-variant hover:text-primary flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <span className="w-11 h-11 rounded-full bg-surface-container flex items-center justify-center">
+              <span className="material-symbols-outlined text-[22px]">add</span>
+            </span>
+            <span className="text-sm font-semibold">Connect another channel</span>
+            <span className="text-xs text-outline">Instagram or Facebook</span>
+          </button>
         </div>
       )}
 
@@ -1218,7 +1159,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                   <div className="mt-2 pt-2.5 border-t border-error/20 space-y-2.5">
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <p className="font-caption text-caption text-on-surface-variant font-medium">
-                        Verify handle(s) via Meta Graph API (or open Multi-Account Hub):
+                        Find accounts by username:
                       </p>
                       <button
                         type="button"
@@ -1419,7 +1360,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                             Personal Facebook Profiles are not supported.
                           </p>
                           <p className="leading-relaxed">
-                            Official Meta Graph API policies strictly restrict automated posting, scheduling, and analytics to Facebook Pages. Personal profiles cannot be connected.
+                            Meta only allows automated posting, scheduling and analytics on Facebook Pages. Personal profiles cannot be connected.
                           </p>
                         </div>
                       )}
@@ -1543,7 +1484,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
 
                 <div className="p-3 rounded-xl bg-surface-container text-caption text-on-surface-variant flex items-center gap-2">
                   <span className="material-symbols-outlined text-[16px] text-tertiary">lock</span>
-                  <span>Tokens are encrypted using AES Fernet in PostgreSQL. Passwords are never requested.</span>
+                  <span>Tokens are encrypted (AES Fernet) in the database. Passwords are never requested.</span>
                 </div>
 
                 {/* Step 2 Actions: Continue with Meta */}
@@ -1921,7 +1862,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
               <div className="py-12 flex flex-col items-center justify-center gap-3">
                 <div className="w-10 h-10 border-3 border-primary border-t-transparent rounded-full animate-spin" />
                 <p className="font-body-sm text-body-sm text-on-surface-variant">
-                  Fetching your real accounts from Meta Graph API...
+                  Loading your accounts from Meta...
                 </p>
               </div>
             ) : multiRequiresOAuth && multiAccountsList.length === 0 ? (
@@ -2051,7 +1992,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold">
-                              Live Meta
+                              {acc.connection_source === 'demo' ? 'Demo' : 'Live Meta'}
                             </span>
                           )}
                         </div>
@@ -2103,7 +2044,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                     <p className="text-[11px] text-error font-medium">{lookupError}</p>
                   )}
                   <p className="text-[10px] text-on-surface-variant">
-                    Fetches authentic profile picture, followers, and posts directly from Meta Graph API.
+                    Shows the profile picture, followers and posts from Instagram.
                   </p>
                 </div>
 
@@ -2152,7 +2093,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
             <div>
               <h4 className="font-headline-sm text-headline-sm font-bold text-on-surface">Connecting Meta Accounts</h4>
               <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-                Authenticating permissions with Meta Graph API...
+                Connecting your accounts...
               </p>
             </div>
           </div>

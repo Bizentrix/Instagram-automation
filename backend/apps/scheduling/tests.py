@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
-from django.test import override_settings
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -122,9 +122,9 @@ class Step4SchedulingAndPublishingTests(APITestCase):
         self.assertEqual(ScheduledJob.objects.filter(post_id=sched_res.data['post_id']).count(), 2)
         self.assertEqual(PostTarget.objects.filter(post_id=sched_res.data['post_id']).count(), 2)
         confirm = sched_res.data['confirmation']
-        self.assertIn('Your post will go live at', confirm['confirmation_message'])
+        self.assertIn('Scheduled for', confirm['confirmation_message'])
         self.assertIn('Asia/Kolkata', confirm['confirmation_message'])
-        self.assertIn('Peak audience time for this account is Wednesday at 6:00 PM', confirm['confirmation_message'])
+        self.assertIn('peak audience time is Wednesday at 6:00 PM', confirm['confirmation_message'])
 
         # 3. Mode: publish now (mocking Meta Graph API)
         with patch('apps.social_accounts.publish_service.requests.request') as mock_req:
@@ -359,3 +359,23 @@ class Step4SchedulingAndPublishingTests(APITestCase):
         self.assertEqual(api_res.status_code, 200)
         self.assertEqual(api_res.data['best_day'], 'Tuesday')
 
+
+
+class LocalSchedulerTests(TestCase):
+    def test_not_started_during_tests_or_management_commands(self):
+        from apps.scheduling import local_scheduler
+        import sys
+        old = sys.argv
+        try:
+            sys.argv = ['manage.py', 'test']
+            self.assertFalse(local_scheduler.should_start())
+            sys.argv = ['manage.py', 'migrate']
+            self.assertFalse(local_scheduler.should_start())
+        finally:
+            sys.argv = old
+
+    def test_publish_job_runs_due_posts(self):
+        from apps.scheduling.local_scheduler import JOBS, _resolve
+        fn = _resolve(dict((n, p) for n, _, p in JOBS)['publish due posts'])
+        result = fn()
+        self.assertIn('processed', result)

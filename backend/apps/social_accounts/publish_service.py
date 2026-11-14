@@ -4,12 +4,13 @@ import uuid
 
 import requests
 from django.conf import settings
+from django.db import models
 from django.utils import timezone
 
 from apps.notifications.models import Notification
 from apps.content.models import PostTarget
 from apps.scheduling.models import PublishingHistory
-from .meta_service import GRAPH_API_BASE
+from .meta_service import GRAPH_API_BASE, graph_base
 from .models import SocialAccount
 
 TRANSIENT_META_ERROR_CODES = {1, 2, 4, 17, 341}
@@ -68,6 +69,142 @@ def resolve_publishable_media(post=None, media_url: str = '', format_type: str =
         return f"{public_base.rstrip('/')}/{candidate.lstrip('/')}", is_video
 
     return '', is_video
+
+
+# ---------------------------------------------------------------- local media -> Meta (no public URL needed)
+
+def _local_media_file(post=None):
+    """(absolute_path, is_video, mime) of the post's first media file stored on this machine, else None."""
+    if post is None or not post.media_items.exists():
+        return None
+    item = post.media_items.select_related('media_file').first()
+    mf = item.media_file if item else None
+    if not mf or not mf.file:
+        return None
+    try:
+        path = mf.file.path
+    except (NotImplementedError, ValueError):
+        return None
+    if not path or not os.path.exists(path):
+        return None
+    mime = mf.mime_type or ('video/mp4' if mf.file_type == 'video' else 'image/jpeg')
+    return path, mf.file_type == 'video', mime
+
+
+IG_MIN_RATIO, IG_MAX_RATIO = 0.8, 1.91  # Instagram feed photos: 4:5 (tall) to 1.91:1 (wide)
+
+
+def _fit_image_for_instagram(path: str) -> str:
+    """
+    Instagram's API rejects feed photos outside 4:5..1.91:1 (the app crops, the API refuses) and very
+    small images. Return a path to a JPEG that fits: padded with a blurred copy of itself, >=1080 px wide.
+    """
+    try:
+        from PIL import Image, ImageFilter
+        with Image.open(path) as im:
+            im = im.convert('RGB')
+            w, h = im.size
+            ratio = w / h if h else 1
+            if IG_MIN_RATIO <= ratio <= IG_MAX_RATIO and w >= 640 and path.lower().endswith(('.jpg', '.jpeg')):
+                return path
+            target_ratio = min(max(ratio, IG_MIN_RATIO + 0.01), IG_MAX_RATIO - 0.02)  # margin for rounding
+            if ratio > target_ratio:      # too wide -> add height
+                cw, ch = w, round(w / target_ratio)
+            else:                         # too tall -> add width
+                cw, ch = round(h * target_ratio), h
+            scale = max(1.0, 1080 / cw)
+            cw, ch = round(cw * scale), round(ch * scale)
+            fw, fh = round(w * scale), round(h * scale)
+            fg = im.resize((fw, fh), Image.LANCZOS)
+            bg = im.resize((cw, ch), Image.LANCZOS).filter(ImageFilter.GaussianBlur(radius=max(cw, ch) // 30))
+            bg.paste(fg, ((cw - fw) // 2, (ch - fh) // 2))
+            out = os.path.splitext(path)[0] + '_ig.jpg'
+            bg.save(out, 'JPEG', quality=92)
+            return out
+    except Exception:  # noqa: BLE001 - fall back to the original file
+        return path
+
+
+def _page_tokens_for(account: SocialAccount) -> list[tuple[str, str]]:
+    """Candidate (page_id, page_token) pairs that can host an unpublished upload for this account."""
+    out = []
+    if account.platform == 'facebook':
+        tok = account.get_access_token()
+        if tok:
+            out.append((account.external_id or account.account_id, tok))
+        return out
+    page_id = (account.linked_page_id or '').strip()
+    if not page_id:
+        return out
+    page_acc = (
+        SocialAccount.objects.filter(organization=account.organization, platform='facebook', is_active=True)
+        .filter(models.Q(external_id=page_id) | models.Q(account_id=page_id))
+        .first()
+    )
+    if page_acc and page_acc.get_access_token():
+        out.append((page_id, page_acc.get_access_token()))
+    own = account.get_access_token()
+    if own and account.connection_source != 'instagram_login':
+        out.append((page_id, own))  # Facebook-login Instagram tokens are usually the Page token
+    return out
+
+
+def _host_on_facebook_cdn(account: SocialAccount, path: str, is_video: bool, mime: str,
+                          retry_delays=None, wait_seconds: int = 120) -> str:
+    """
+    Upload the file as an UNPUBLISHED photo/video on the linked Facebook Page and return Facebook's
+    public CDN URL for it. Instagram can then download it, so no tunnel / public server is needed.
+    """
+    errors = []
+    for page_id, page_token in _page_tokens_for(account):
+        try:
+            with open(path, 'rb') as fh:
+                if is_video:
+                    resp = _meta_request_with_retry(
+                        'POST', f"{GRAPH_API_BASE}/{page_id}/videos",
+                        data={'published': 'false', 'access_token': page_token},
+                        files={'source': (os.path.basename(path), fh, mime)},
+                        retry_delays=retry_delays, timeout=180,
+                    )
+                else:
+                    resp = _meta_request_with_retry(
+                        'POST', f"{GRAPH_API_BASE}/{page_id}/photos",
+                        data={'published': 'false', 'temporary': 'true', 'access_token': page_token},
+                        files={'source': (os.path.basename(path), fh, mime)},
+                        retry_delays=retry_delays, timeout=90,
+                    )
+            media_id = resp.get('id')
+            if not media_id:
+                errors.append('Facebook did not return an upload id.')
+                continue
+            field = 'source' if is_video else 'images'
+            deadline = time.time() + wait_seconds
+            while True:
+                info = _meta_request_with_retry(
+                    'GET', f"{GRAPH_API_BASE}/{media_id}",
+                    params={'fields': field, 'access_token': page_token},
+                    retry_delays=retry_delays, timeout=20,
+                )
+                if is_video and info.get('source'):
+                    return info['source']
+                if not is_video and info.get('images'):
+                    best = max(info['images'], key=lambda im: im.get('width', 0) * im.get('height', 0))
+                    return best.get('source', '')
+                if time.time() > deadline:
+                    errors.append('Facebook is still processing the video. Try again in a minute.')
+                    break
+                time.sleep(5)
+        except MetaPublishError as exc:
+            errors.append(exc.message)
+        except OSError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise MetaPublishError(f"Could not prepare the media for Instagram: {errors[-1]}", retryable=True)
+    raise MetaPublishError(
+        "Instagram needs the photo/video at a public web address. Link this Instagram account to a "
+        "Facebook Page (and connect that Page in SocialSync), or set META_PUBLIC_MEDIA_BASE_URL in backend/.env.",
+        retryable=False,
+    )
 
 
 def _extract_meta_error(payload: dict, http_status: int | None = None) -> tuple[str, bool, dict]:
@@ -141,7 +278,7 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
             retryable=False,
         )
 
-    container_url = f"{GRAPH_API_BASE}/{ig_user_id}/media"
+    container_url = f"{graph_base(account)}/{ig_user_id}/media"
     if format_type == 'reel' or format_type == 'video':
         payload = {
             'media_type': 'REELS',
@@ -178,7 +315,7 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
     if effective_poll_delays is None:
         effective_poll_delays = getattr(settings, 'META_CONTAINER_POLL_DELAYS', (2, 3, 5, 5, 5, 5))
 
-    status_url = f"{GRAPH_API_BASE}/{container_id}"
+    status_url = f"{graph_base(account)}/{container_id}"
     finished = False
     last_status = ''
     for wait_sec in effective_poll_delays:
@@ -227,7 +364,7 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
         )
 
     # Step 3: Publish Container
-    pub_url = f"{GRAPH_API_BASE}/{ig_user_id}/media_publish"
+    pub_url = f"{graph_base(account)}/{ig_user_id}/media_publish"
     pub_resp = _meta_request_with_retry(
         'POST',
         pub_url,
@@ -248,8 +385,28 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
 
 
 def _publish_facebook(account: SocialAccount, token: str, caption: str, media_url: str,
-                      format_type: str, is_video: bool, retry_delays=None) -> tuple[str, str]:
+                      format_type: str, is_video: bool, retry_delays=None, local_file=None) -> tuple[str, str]:
     page_id = account.external_id or account.account_id
+    if not media_url and local_file:
+        path, file_is_video, mime = local_file
+        with open(path, 'rb') as fh:
+            if file_is_video:
+                resp = _meta_request_with_retry(
+                    'POST', f"{GRAPH_API_BASE}/{page_id}/videos",
+                    data={'description': caption, 'access_token': token},
+                    files={'source': (os.path.basename(path), fh, mime)},
+                    retry_delays=retry_delays, timeout=180,
+                )
+                post_id = resp.get('id')
+                return post_id, f"https://www.facebook.com/{page_id}/videos/{post_id}/"
+            resp = _meta_request_with_retry(
+                'POST', f"{GRAPH_API_BASE}/{page_id}/photos",
+                data={'message': caption, 'access_token': token},
+                files={'source': (os.path.basename(path), fh, mime)},
+                retry_delays=retry_delays, timeout=90,
+            )
+        post_id = resp.get('post_id') or resp.get('id')
+        return post_id, f"https://www.facebook.com/{page_id}/posts/{post_id}"
     if (is_video or format_type in ('reel', 'video')) and media_url:
         endpoint = f"{GRAPH_API_BASE}/{page_id}/videos"
         payload = {
@@ -290,7 +447,7 @@ def _publish_facebook(account: SocialAccount, token: str, caption: str, media_ur
     return post_id, permalink
 
 
-def publish_target_to_meta(
+def _publish_target_impl(
     post_target: PostTarget,
     *,
     media_url: str = '',
@@ -306,6 +463,10 @@ def publish_target_to_meta(
     account = post_target.account
     post = post_target.post
     caption = (post_target.custom_caption or (post.caption_text if post else '') or '').strip()
+    loc = (getattr(post, 'location', '') or '').strip() if post else ''
+    if loc and loc.lower() not in caption.lower():
+        # Instagram/Facebook APIs need a Facebook place ID to tag a location; show it in the caption instead
+        caption = f"{caption}\n\n\U0001F4CD {loc}".strip()
     format_type = post.post_type if post else 'feed'
 
     # Idempotency check: same target or sibling sharing idempotency_key already published
@@ -417,7 +578,19 @@ def publish_target_to_meta(
     resolved_url, is_video = resolve_publishable_media(post=post, media_url=media_url, format_type=format_type)
     effective_format = 'video' if (is_video and format_type == 'feed') else format_type
 
-    if account.platform == 'instagram':
+    from .demo_service import is_demo_account, simulate_publish
+    local_file = None if resolved_url else _local_media_file(post)
+    if (not is_demo_account(account) and account.platform == 'instagram'
+            and not resolved_url and local_file):
+        # No public URL for this PC: host the file on Facebook's CDN via the linked Page
+        ig_path, ig_is_video, ig_mime = local_file
+        if not ig_is_video:
+            ig_path, ig_mime = _fit_image_for_instagram(ig_path), 'image/jpeg'
+        resolved_url = _host_on_facebook_cdn(account, ig_path, ig_is_video, ig_mime, retry_delays=retry_delays)
+
+    if is_demo_account(account):
+        post_id, permalink = simulate_publish(account, post, post_target)
+    elif account.platform == 'instagram':
         post_id, permalink = _publish_instagram(
             account,
             raw_token,
@@ -437,6 +610,7 @@ def publish_target_to_meta(
             effective_format,
             is_video=is_video,
             retry_delays=retry_delays,
+            local_file=local_file,
         )
 
     post_target.status = 'published'
@@ -467,6 +641,30 @@ def publish_target_to_meta(
         'permalink': permalink,
         'publishing_mode': 'automatic',
     }
+
+
+def _log_publish_problem(post_target, exc) -> None:
+    """Append publish failures to backend/publish_debug.log (readable without a database tool)."""
+    try:
+        from pathlib import Path
+        acc = post_target.account
+        line = (f"{timezone.now():%Y-%m-%d %H:%M:%S} | {acc.platform} @{acc.username} (id {acc.id}) | "
+                f"post {post_target.post_id} | {type(exc).__name__}: {getattr(exc, 'message', exc)} | "
+                f"meta={getattr(exc, 'meta_error', {})}\n")
+        log_path = Path(settings.BASE_DIR) / 'publish_debug.log'
+        with open(log_path, 'a', encoding='utf-8') as fh:
+            fh.write(line)
+    except Exception:  # noqa: BLE001 - logging must never break publishing
+        pass
+
+
+def publish_target_to_meta(post_target: PostTarget, **kwargs) -> dict:
+    try:
+        return _publish_target_impl(post_target, **kwargs)
+    except Exception as exc:
+        _log_publish_problem(post_target, exc)
+        raise
+
 
 
 def publish_to_meta(

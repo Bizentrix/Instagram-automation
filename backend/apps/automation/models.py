@@ -26,6 +26,10 @@ class AutomationRule(models.Model):
     action_payload = models.TextField()
     auto_reply_enabled = models.BooleanField(default=False)
     rate_limit_per_hour = models.PositiveIntegerField(default=20)
+    # Comment-to-DM flow builder ("dm_flow" action): steps + messages, see dm_flow.default_flow()
+    flow = models.JSONField(default=dict, blank=True)
+    # Empty list = any post; otherwise only comments on these external post/media ids trigger
+    post_ids = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', db_index=True)
     is_active = models.BooleanField(default=True)
     execution_count = models.IntegerField(default=0)
@@ -94,3 +98,46 @@ class AutomationLog(models.Model):
 
     def __str__(self):
         return f"{self.automation_rule.name} - {self.status} at {self.executed_at}"
+
+
+class DMFlowRun(models.Model):
+    """One person moving through a Comment-to-DM flow (comment -> DM -> button tap -> link)."""
+    STAGES = (
+        ('commented', 'Commented'),
+        ('dm_sent', 'DM sent'),
+        ('clicked', 'Tapped button'),
+        ('follow_gate', 'Asked to follow'),
+        ('link_sent', 'Link sent'),
+        ('link_opened', 'Opened link'),
+        ('failed', 'Failed'),
+    )
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='dm_flow_runs')
+    rule = models.ForeignKey(AutomationRule, on_delete=models.CASCADE, related_name='dm_runs')
+    account = models.ForeignKey(SocialAccount, on_delete=models.CASCADE, related_name='dm_flow_runs')
+    comment = models.ForeignKey(Comment, on_delete=models.SET_NULL, null=True, blank=True, related_name='dm_flow_runs')
+    commenter_id = models.CharField(max_length=255, blank=True, default='')
+    commenter_username = models.CharField(max_length=255, blank=True, default='')
+    recipient_id = models.CharField(max_length=255, blank=True, default='')  # IGSID / PSID once they reply
+    post_id = models.CharField(max_length=255, blank=True, default='')
+    comment_text = models.TextField(blank=True, default='')
+    stage = models.CharField(max_length=20, choices=STAGES, default='commented', db_index=True)
+    public_reply_text = models.TextField(blank=True, default='')
+    token = models.CharField(max_length=32, unique=True)
+    error = models.TextField(blank=True, default='')
+    is_test = models.BooleanField(default=False)
+    dm_sent_at = models.DateTimeField(null=True, blank=True)
+    clicked_at = models.DateTimeField(null=True, blank=True)
+    link_sent_at = models.DateTimeField(null=True, blank=True)
+    link_opened_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['rule', 'stage']),
+            models.Index(fields=['account', 'commenter_id']),
+        ]
+
+    def __str__(self):
+        return f"{self.rule.name} -> {self.commenter_username or self.commenter_id} ({self.stage})"

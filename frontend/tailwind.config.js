@@ -81,17 +81,17 @@ export default {
         "space-2xl": "2rem"
       },
       fontFamily: {
-        "headline-md": ["Inter", "sans-serif"],
-        caption: ["Inter", "sans-serif"],
-        "body-md": ["Inter", "sans-serif"],
-        "body-lg": ["Inter", "sans-serif"],
-        "label-sm": ["Inter", "sans-serif"],
-        "body-sm": ["Inter", "sans-serif"],
-        "display-hero-mobile": ["Inter", "sans-serif"],
-        "display-hero": ["Inter", "sans-serif"],
-        "label-md": ["Inter", "sans-serif"],
-        "headline-lg": ["Inter", "sans-serif"],
-        "headline-xl": ["Inter", "sans-serif"]
+        "headline-md": ["Inter", "Inter Variable", "sans-serif"],
+        caption: ["Inter", "Inter Variable", "sans-serif"],
+        "body-md": ["Inter", "Inter Variable", "sans-serif"],
+        "body-lg": ["Inter", "Inter Variable", "sans-serif"],
+        "label-sm": ["Inter", "Inter Variable", "sans-serif"],
+        "body-sm": ["Inter", "Inter Variable", "sans-serif"],
+        "display-hero-mobile": ["Inter", "Inter Variable", "sans-serif"],
+        "display-hero": ["Inter", "Inter Variable", "sans-serif"],
+        "label-md": ["Inter", "Inter Variable", "sans-serif"],
+        "headline-lg": ["Inter", "Inter Variable", "sans-serif"],
+        "headline-xl": ["Inter", "Inter Variable", "sans-serif"]
       },
       fontSize: {
         "headline-md": ["18px", { lineHeight: "24px", letterSpacing: "-0.01em", fontWeight: "600" }],

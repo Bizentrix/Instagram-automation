@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useEffect, useRef, useState } from 'react';
 import commentService, { formatCommentError } from '../../services/commentService';
 import { formatAiError } from '../../services/aiService';
@@ -69,7 +70,7 @@ export default function AiCommentAssistant() {
       const res = await commentService.generateAiSuggestions();
       showToast(
         res.generated_count > 0
-          ? `Generated ${res.generated_count} brand-tone reply draft(s) via Gemini.`
+          ? `Generated ${res.generated_count} brand-tone reply draft(s).`
           : 'All unread non-spam comments already have pending drafts.',
         'success'
       );
@@ -90,10 +91,10 @@ export default function AiCommentAssistant() {
       const textToSend = editingId === draft.id ? editText.trim() : (draft.edited_text || draft.suggested_text);
       await commentService.approveAiSuggestion(draft.id, textToSend);
       setEditingId(null);
-      showToast('AI Reply approved and dispatched via Meta Graph API!', 'success');
+      showToast('Reply approved and sent!', 'success');
       reloadQueue();
     } catch (err) {
-      const msg = formatCommentError(err, 'Meta Graph API rejected reply dispatch.');
+      const msg = formatCommentError(err, 'Meta could not send this reply. Please try again.');
       setErrorMsg(msg);
       showToast(msg, 'error');
       reloadQueue();
@@ -124,7 +125,7 @@ export default function AiCommentAssistant() {
     try {
       const res = await commentService.approveAllAiSuggestions();
       if (res.failed_count > 0) {
-        const firstErr = res.errors?.[0]?.error || 'Some replies failed Graph API dispatch.';
+        const firstErr = res.errors?.[0]?.error || 'Some replies could not be sent.';
         setErrorMsg(`Approved ${res.approved_count}, failed ${res.failed_count}: ${firstErr}`);
         showToast(`${res.approved_count} sent, ${res.failed_count} failed.`, 'error');
       } else {
@@ -165,29 +166,26 @@ export default function AiCommentAssistant() {
 
   return (
     <div className="flex flex-col w-full space-y-space-xl">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-space-base">
-        <div>
-          <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-            AI Comment Assistant
-          </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant">
-            Automated sentiment classification, brand-voice response drafting, and 1-click moderator approval triage.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={generating}
-          onClick={handleGenerateDrafts}
-          className="inline-flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all shadow-sm disabled:opacity-60"
-        >
-          <span className={`material-symbols-outlined text-[18px] ${generating ? 'animate-spin' : ''}`}>
-            auto_awesome
-          </span>
-          <span>{generating ? 'Drafting with Gemini...' : 'Generate AI Drafts'}</span>
-        </button>
-      </div>
+      <PageHeader compact
+        title={<>AI Replies</>}
+        subtitle={<>AI drafts a reply in your brand voice for every new comment. Review, edit and send.</>}
+        actions={
+          <>
+    
+            <button
+              type="button"
+              disabled={generating}
+              onClick={handleGenerateDrafts}
+              className="inline-flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all shadow-sm disabled:opacity-60"
+            >
+              <span className={`material-symbols-outlined text-[18px] ${generating ? 'animate-spin' : ''}`}>
+                auto_awesome
+              </span>
+              <span>{generating ? 'Drafting with AI...' : 'Generate AI Drafts'}</span>
+            </button>
+          </>
+        }
+      />
 
       {errorMsg && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 font-label-md text-label-md flex items-center justify-between gap-2 shadow-xs">
@@ -246,7 +244,7 @@ export default function AiCommentAssistant() {
               AI Reply Queue ({drafts.length})
             </h2>
             <p className="font-caption text-caption text-on-surface-variant">
-              Human-in-the-loop verification in your Brand Voice before public Meta Graph dispatch
+              Review each AI draft before it is posted
             </p>
           </div>
 
@@ -343,11 +341,11 @@ export default function AiCommentAssistant() {
                     </span>
                   </div>
 
-                  {/* Gemini AI Suggested Reply */}
+                  {/* AI Suggested Reply */}
                   <div className="space-y-1.5 pl-3 border-l-2 border-primary-container">
                     <div className="flex items-center gap-1.5 text-primary font-label-sm text-[11px] font-bold">
                       <span className="material-symbols-outlined text-[14px]">smart_toy</span>
-                      <span>Gemini AI Suggested Response ({d.tone_used || 'Brand Voice'})</span>
+                      <span>AI Suggested Response ({d.tone_used || 'Brand Voice'})</span>
                     </div>
 
                     {editingId === d.id ? (

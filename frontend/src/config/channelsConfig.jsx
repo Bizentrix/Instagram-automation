@@ -4,7 +4,7 @@ export const CHANNELS_CONFIG = [
   {
     id: 'instagram',
     name: 'Instagram',
-    subtitle: 'Business, Creator, or Personal',
+    subtitle: 'Business or Creator account',
     infoTooltip: 'Business & Creator accounts linked to a Facebook Page support automatic publishing & Meta analytics. Personal profiles use Buffer-style Queue & Reminder Mode.',
     brandColor: '#E1306C',
     gradient: 'linear-gradient(135deg, #F58529 0%, #DD2A7B 52%, #8134AF 100%)',
@@ -94,7 +94,7 @@ export const CHANNELS_CONFIG = [
   {
     id: 'facebook',
     name: 'Facebook',
-    subtitle: 'Page or Group',
+    subtitle: 'Facebook Page',
     infoTooltip: 'Facebook Pages support Automatic Publishing via Meta OAuth. Facebook Groups connect in Notification / Reminder Mode.',
     brandColor: '#1877F2',
     gradient: '#1877F2',
@@ -146,6 +146,10 @@ export const CHANNELS_CONFIG = [
     ],
   },
 ];
+
+// Channels offered in the UI (connect, compose). Others stay defined so existing data still renders.
+export const ENABLED_CHANNEL_IDS = ['instagram', 'facebook'];
+export const ENABLED_CHANNELS = CHANNELS_CONFIG.filter((c) => ENABLED_CHANNEL_IDS.includes(c.id));
 
 export const CHANNEL_MAP = CHANNELS_CONFIG.reduce((acc, item) => {
   acc[item.id] = item;

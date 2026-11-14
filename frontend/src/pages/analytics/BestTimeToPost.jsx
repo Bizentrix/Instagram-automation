@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import analyticsService from '../../services/analyticsService';
@@ -126,55 +127,52 @@ export default function BestTimeToPost() {
 
   return (
     <div className="flex flex-col w-full space-y-space-xl">
-      {/* Top Header & Actions */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
-        <div className="space-y-1">
-          <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-            Best Time to Post
-          </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant max-w-2xl">
-            Optimal 24x7 publishing windows powered by Meta online follower insights and your account&apos;s historical post engagement.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-space-sm flex-shrink-0">
-          {uniqueAccounts.length > 0 && (
-            <select
-              value={selectedAccountId}
-              onChange={(e) => setSelectedAccountId(e.target.value)}
-              aria-label="Select social account"
-              className="px-3 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-xs font-semibold focus:outline-none focus:border-primary"
-            >
-              {uniqueAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {getChannelConfig(acc.platform).name} — {acc.username}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={handleSyncAudienceData}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <span className={`material-symbols-outlined text-[18px] text-primary ${isSyncing ? 'animate-spin' : ''}`}>
-              sync
-            </span>
-            <span>{isSyncing ? 'Syncing...' : 'Sync Audience Data'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleScheduleAtSlot(topSlots[0] || null)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container text-on-primary hover:bg-primary transition-all shadow-md hover:shadow-lg font-label-md text-label-md font-semibold cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[18px]">magic_button</span>
-            <span>Schedule at Recommended Time</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader compact
+        title={<>Best Time to Post</>}
+        subtitle={<>When your audience is most active, so every post reaches more people.</>}
+        actions={
+          <>
+    
+            <div className="flex flex-wrap items-center gap-space-sm flex-shrink-0">
+              {uniqueAccounts.length > 0 && (
+                <select
+                  value={selectedAccountId}
+                  onChange={(e) => setSelectedAccountId(e.target.value)}
+                  aria-label="Select social account"
+                  className="px-3 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-xs font-semibold focus:outline-none focus:border-primary"
+                >
+                  {uniqueAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {getChannelConfig(acc.platform).name} — {acc.username}
+                    </option>
+                  ))}
+                </select>
+              )}
+    
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={handleSyncAudienceData}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <span className={`material-symbols-outlined text-[18px] text-primary ${isSyncing ? 'animate-spin' : ''}`}>
+                  sync
+                </span>
+                <span>{isSyncing ? 'Syncing...' : 'Sync Audience Data'}</span>
+              </button>
+    
+              <button
+                type="button"
+                onClick={() => handleScheduleAtSlot(topSlots[0] || null)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container text-on-primary hover:bg-primary transition-all shadow-md hover:shadow-lg font-label-md text-label-md font-semibold cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">magic_button</span>
+                <span>Schedule at Recommended Time</span>
+              </button>
+            </div>
+          </>
+        }
+      />
 
       {errorMsg && (
         <div className="p-3.5 rounded-xl bg-error-container/35 border border-error/30 text-xs text-error flex items-center justify-between gap-2">
@@ -340,8 +338,9 @@ export default function BestTimeToPost() {
         </div>
 
         {isLoading ? (
-          <div className="p-8 text-center text-sm text-on-surface-variant">
-            Computing 24x7 audience heatmap from PostgreSQL...
+          <div className="p-8 text-center text-sm text-on-surface-variant min-h-[320px] flex flex-col items-center justify-center gap-2">
+            <span className="material-symbols-outlined text-[24px] text-primary animate-spin">progress_activity</span>
+            <span>Computing your 24x7 audience heatmap...</span>
           </div>
         ) : heatmapRows.length === 0 ? (
           <div className="p-8 rounded-xl bg-surface-container-low/40 border border-dashed border-outline-variant/40 text-center space-y-3">

@@ -1,3 +1,4 @@
+import PageHeader from '../../components/common/PageHeader';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -138,7 +139,7 @@ export default function AccountAnalytics() {
       const data = await analyticsService.getAccountAnalytics(queryParams);
       setAnalyticsPayload(data);
     } catch (err) {
-      const msg = err?.response?.data?.error || 'Could not load insights from PostgreSQL.';
+      const msg = err?.response?.data?.error || 'Could not load insights. Please try again.';
       setLoadError(msg);
       showToast(msg, 'error');
     } finally {
@@ -235,50 +236,13 @@ export default function AccountAnalytics() {
 
   return (
     <div className="flex flex-col w-full space-y-5">
-      {/* Top Insights Header & Center Panel Tab Hub */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-primary/12 text-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">monitoring</span>
-          </div>
-          <div>
-            <h1 className="font-headline-lg text-2xl text-on-surface tracking-tight font-bold">
-              Insights
-            </h1>
-            <p className="text-xs text-on-surface-variant">
-              Performance summary, post metrics, optimal timing, AI analysis &amp; exportable reports
-            </p>
-          </div>
-        </div>
-
-        {/* Center Panel Sub-Module Switcher */}
-        <div
-          role="tablist"
-          aria-label="Insights sections"
-          className="inline-flex items-center flex-wrap gap-1 p-1 rounded-xl bg-surface-container-low border border-outline-variant/35"
-        >
-          {INSIGHTS_TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => switchTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  active
-                    ? 'bg-primary-container text-on-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container/60'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[15px]">{tab.icon}</span>
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <PageHeader
+        title="Insights"
+        subtitle="Track performance, find your best posting times and get AI recommendations"
+        tabs={INSIGHTS_TABS}
+        activeTab={activeTab}
+        onTabChange={switchTab}
+      />
 
       {/* Sub-Module Panels Rendered Directly Inside Center Panel */}
       {activeTab === 'posts' ? (
@@ -775,7 +739,7 @@ export default function AccountAnalytics() {
                           </defs>
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#C6C5D4" strokeOpacity={0.35} />
                           <XAxis dataKey="label" stroke="#85879A" fontSize={12} tickLine={false} />
-                          <YAxis stroke="#85879A" fontSize={12} tickLine={false} />
+                          <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
                           <Tooltip />
                           <Area
                             type="monotone"
@@ -874,7 +838,7 @@ export default function AccountAnalytics() {
                         <BarChart data={demographicsData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#C6C5D4" strokeOpacity={0.35} />
                           <XAxis dataKey="age" stroke="#85879A" fontSize={12} tickLine={false} />
-                          <YAxis stroke="#85879A" fontSize={12} tickLine={false} />
+                          <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
                           <Tooltip />
                           <Bar dataKey="female" fill="#635beb" radius={[4, 4, 0, 0]} />
                           <Bar dataKey="male" fill="#8B7CF6" radius={[4, 4, 0, 0]} />

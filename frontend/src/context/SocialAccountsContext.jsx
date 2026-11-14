@@ -75,7 +75,7 @@ export function SocialAccountsProvider({ children }) {
       const res = await api.get('/api/social/home-summary/');
       setHomeSummary(res.data);
       return res.data;
-    } catch (err) {
+    } catch {
       return null;
     }
   }, []);
@@ -135,7 +135,7 @@ export function SocialAccountsProvider({ children }) {
       const res = await api.get('/api/accounts/connect/meta/?platform=all');
       setMetaConfigured(Boolean(res.data?.is_configured));
       setInstagramDirectConfigured(Boolean(res.data?.instagram_direct_configured));
-    } catch (err) {
+    } catch {
       setMetaConfigured(false);
       setInstagramDirectConfigured(false);
     }
@@ -283,7 +283,7 @@ export function SocialAccountsProvider({ children }) {
       }
 
       showToast(
-        res.data?.message || `Successfully connected @${username.replace('@', '')} via Instagram Graph API!`,
+        res.data?.message || `Successfully connected @${username.replace('@', '')} !`,
         'success'
       );
       return { success: true, data: res.data };
@@ -303,7 +303,7 @@ export function SocialAccountsProvider({ children }) {
       const res = await api.post('/api/social/lookup-instagram/', { usernames });
       return { success: true, data: res.data };
     } catch (err) {
-      const errMsg = err.response?.data?.error || 'Failed to look up Instagram account via Meta Graph API.';
+      const errMsg = err.response?.data?.error || 'Could not find that Instagram account.';
       return {
         success: false,
         error: errMsg,
@@ -375,11 +375,11 @@ export function SocialAccountsProvider({ children }) {
     try {
       const res = await api.post(`/api/accounts/${id}/sync/`);
       await fetchAccounts();
-      showToast(res.data?.detail || 'Account synchronized with Meta Graph API!', 'success');
+      showToast(res.data?.detail || 'Account synced!', 'success');
       return { success: true };
     } catch (err) {
       await fetchAccounts();
-      const errMsg = err.response?.data?.error || 'Could not sync account with Meta Graph API.';
+      const errMsg = err.response?.data?.error || 'Could not sync this account. Please try again.';
       showToast(errMsg, 'error');
       return { success: false, error: errMsg };
     }
@@ -570,7 +570,7 @@ export function SocialAccountsProvider({ children }) {
       setHomeSummary(res.data);
       showToast(`Weekly posting goal set to ${res.data?.posting_goal_target || weeklyPostingGoal} posts/week.`, 'success');
       return { success: true, data: res.data };
-    } catch (err) {
+    } catch {
       showToast('Could not update weekly posting goal.', 'error');
       return { success: false };
     }
@@ -590,7 +590,7 @@ export function SocialAccountsProvider({ children }) {
         'success'
       );
       return { success: true, data: res.data };
-    } catch (err) {
+    } catch {
       showToast('Could not save weekly posting goal slots.', 'error');
       return { success: false };
     }

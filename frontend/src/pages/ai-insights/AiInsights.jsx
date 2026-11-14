@@ -69,7 +69,7 @@ export default function AiInsights() {
       }
     } catch (err) {
       if (reqId !== requestIdRef.current) return;
-      const msg = formatAiError(err, 'Unable to load Gemini AI insights.');
+      const msg = formatAiError(err, 'Unable to load AI insights.');
       setErrorMsg(msg);
       if (forceRefresh) {
         showToast(msg, 'error');
@@ -98,7 +98,7 @@ export default function AiInsights() {
       })
       .catch((err) => {
         if (reqId !== requestIdRef.current) return;
-        setErrorMsg(formatAiError(err, 'Unable to load Gemini AI insights.'));
+        setErrorMsg(formatAiError(err, 'Unable to load AI insights.'));
       })
       .finally(() => {
         if (reqId !== requestIdRef.current) return;
@@ -198,16 +198,12 @@ export default function AiInsights() {
           <div className="flex flex-col gap-space-md lg:flex-row lg:items-start lg:justify-between">
             <div className="space-y-1 max-w-2xl">
               <div className="flex items-center gap-space-sm flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-label-sm text-label-sm tracking-wider uppercase font-semibold">
-                  <span className="material-symbols-outlined text-[14px]">psychology</span>
-                  PAGE 12 / 18 – AI Insights
-                </span>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container-low text-tertiary font-label-md text-label-md">
                   <span className="relative flex h-2 w-2">
                     <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${errorMsg ? 'bg-red-400' : 'bg-tertiary-fixed-dim'}`}></span>
                     <span className={`relative inline-flex rounded-full h-2 w-2 ${errorMsg ? 'bg-red-600' : 'bg-tertiary'}`}></span>
                   </span>
-                  <span className="font-semibold text-on-surface">Gemini AI Status:</span>
+                  <span className="font-semibold text-on-surface">AI Status:</span>
                   <span className={`font-bold ${errorMsg ? 'text-red-600' : 'text-tertiary'}`}>{statusText}</span>
                   <span className="text-outline">/</span>
                   <span className="text-on-surface-variant font-caption text-caption">
@@ -216,15 +212,13 @@ export default function AiInsights() {
                 </div>
                 {insightData && !errorMsg && (
                   <span className="px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface-variant font-caption text-caption">
-                    {insightData.cached ? 'Cached in AIInsight' : 'Fresh Gemini Analysis'}
+                    {insightData.cached ? 'Saved analysis' : 'Fresh analysis'}
                   </span>
                 )}
               </div>
-              <h1 className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold">
-                Intelligence &amp; Optimization Hub
-              </h1>
-              <p className="font-body-md text-body-md text-on-surface-variant">
-                Actionable algorithmic intelligence and automated growth recommendations synthesized from real PostgreSQL analytics across connected Meta channels.
+              <h2 className="text-lg font-bold tracking-tight text-on-surface">AI Insights</h2>
+              <p className="text-sm text-on-surface-variant">
+                What is working, what to improve and what to post next, based on your real results.
               </p>
             </div>
 
@@ -339,7 +333,7 @@ export default function AiInsights() {
           <div className="flex items-start gap-3">
             <span className="material-symbols-outlined text-red-600 mt-0.5">error</span>
             <div>
-              <h3 className="font-label-md text-label-md text-red-900 font-bold">Could not synthesize Gemini AI Insights</h3>
+              <h3 className="font-label-md text-label-md text-red-900 font-bold">Could not synthesize AI Insights</h3>
               <p className="font-body-sm text-body-sm text-red-700">{errorMsg}</p>
             </div>
           </div>
@@ -357,7 +351,7 @@ export default function AiInsights() {
       {/* Split Canvas: What is Performing Well vs Bottlenecks */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
         {/* Positive Momentum */}
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm flex flex-col justify-between space-y-4">
+        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm flex flex-col justify-start space-y-4">
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="p-1.5 rounded-lg bg-tertiary-fixed text-on-tertiary-fixed flex items-center justify-center">
@@ -399,7 +393,7 @@ export default function AiInsights() {
         </div>
 
         {/* Bottlenecks / Areas for Improvement */}
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm flex flex-col justify-between space-y-4">
+        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm flex flex-col justify-start space-y-4">
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="p-1.5 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">

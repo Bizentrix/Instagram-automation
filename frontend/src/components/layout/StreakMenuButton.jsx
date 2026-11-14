@@ -1,42 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import api from '../../services/api';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
-
-const STARTER_TEMPLATES = [
-  {
-    id: 'behind-scenes',
-    title: 'Behind the Scenes',
-    category: 'Storytelling',
-    tag: '#BehindTheScenes',
-    caption:
-      "A quick look behind the scenes of what we're building this week.\n\nHere's one small decision that made a big difference:\n- What we tested\n- What surprised us\n- What we're shipping next\n\nWould you try this workflow? Let us know below.",
-  },
-  {
-    id: 'three-tips',
-    title: '3 Actionable Takeaways',
-    category: 'Educational',
-    tag: '#CreatorTips',
-    caption:
-      '3 practical lessons we learned the hard way (so you can skip the trial & error):\n\n1. Keep your hook under 10 words\n2. Focus on one concrete outcome per post\n3. End with a direct question to spark conversation\n\nSave this post for your next content sprint!',
-  },
-  {
-    id: 'community-poll',
-    title: 'Audience Question & Poll',
-    category: 'Engagement',
-    tag: '#Community',
-    caption:
-      'Quick question for your feed today:\n\nWhich part of your weekly publishing routine takes the longest?\nA) Brainstorming fresh hooks\nB) Designing visuals & editing clips\nC) Repurposing across channels\n\nDrop A, B, or C in the comments!',
-  },
-  {
-    id: 'product-spotlight',
-    title: 'Problem -> Solution Spotlight',
-    category: 'Growth',
-    tag: '#Launch',
-    caption:
-      'Stop spending Sunday nights scrambling for Monday posts.\n\nSet your weekly posting goal once, drop drafts into your queue, and stay consistent all week long.\n\nStart small with 1 post this week and build your momentum.',
-  },
-];
 
 function SproutIcon({ active = false, className = 'w-5 h-5' }) {
   return (
@@ -128,12 +91,8 @@ function BannerSproutArtwork({ postedThisWeek, weekStreak }) {
 }
 
 export default function StreakMenuButton({ align = 'left' }) {
-  const navigate = useNavigate();
   const { homeSummary, openCreatePostModal } = useSocialAccounts();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [savedIdeas, setSavedIdeas] = useState([]);
-  const [loadingIdeas, setLoadingIdeas] = useState(false);
   const containerRef = useRef(null);
 
   const weekStreak = homeSummary?.week_streak ?? 0;
@@ -161,42 +120,8 @@ export default function StreakMenuButton({ align = 'left' }) {
     };
   }, [menuOpen]);
 
-  useEffect(() => {
-    if (!templatesOpen) return undefined;
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setTemplatesOpen(false);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [templatesOpen]);
-
-  const openComposerWithText = (caption, tag = '') => {
-    setMenuOpen(false);
-    setTemplatesOpen(false);
-    openCreatePostModal({
-      initialCaption: caption,
-      initialTag: tag,
-    });
-  };
-
-  const handleOpenTemplates = async () => {
-    setMenuOpen(false);
-    setTemplatesOpen(true);
-    setLoadingIdeas(true);
-    try {
-      const { data } = await api.get('/api/content/posts/');
-      const drafts = Array.isArray(data) ? data.filter((p) => p.status === 'draft') : [];
-      setSavedIdeas(drafts.slice(0, 4));
-    } catch {
-      setSavedIdeas([]);
-    } finally {
-      setLoadingIdeas(false);
-    }
-  };
-
   const handleSchedulePost = () => {
     setMenuOpen(false);
-    setTemplatesOpen(false);
     openCreatePostModal();
   };
 
@@ -276,17 +201,6 @@ export default function StreakMenuButton({ align = 'left' }) {
                 </div>
               )}
 
-              <div className="text-xs text-on-surface-variant space-y-0.5">
-                <p>Stuck for ideas?</p>
-                <button
-                  type="button"
-                  onClick={handleOpenTemplates}
-                  className="text-primary font-semibold underline underline-offset-2 hover:text-primary-container cursor-pointer"
-                >
-                  These templates can help.
-                </button>
-              </div>
-
               <button
                 type="button"
                 onClick={handleSchedulePost}
@@ -298,132 +212,6 @@ export default function StreakMenuButton({ align = 'left' }) {
           </div>
         )}
       </div>
-
-      {/* Starter Templates & Saved Ideas Picker Modal */}
-      {templatesOpen && (
-        <div
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setTemplatesOpen(false);
-          }}
-        >
-          <div className="w-full max-w-2xl rounded-2xl bg-surface-container-lowest border border-outline-variant/40 shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-outline-variant/25 flex items-center justify-between bg-surface-container-low/50">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
-                  <SproutIcon active className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-on-surface">
-                    Post Templates to Keep Your Streak Going
-                  </h2>
-                  <p className="text-xs text-on-surface-variant">
-                    Pick a proven framework or pull from your saved drafts into the Composer
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTemplatesOpen(false)}
-                aria-label="Close Templates Modal"
-                className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            <div className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {STARTER_TEMPLATES.map((tpl) => (
-                  <div
-                    key={tpl.id}
-                    className="p-4 rounded-xl border border-outline-variant/35 bg-surface-container-low/40 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase">
-                          {tpl.category}
-                        </span>
-                        <span className="text-[11px] text-on-surface-variant">{tpl.tag}</span>
-                      </div>
-                      <h3 className="text-sm font-bold text-on-surface">{tpl.title}</h3>
-                      <p className="text-xs text-on-surface-variant whitespace-pre-line line-clamp-3">
-                        {tpl.caption}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => openComposerWithText(tpl.caption, tpl.tag)}
-                      className="w-full py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/45 hover:border-primary hover:text-primary text-xs font-bold text-on-surface transition-colors cursor-pointer"
-                    >
-                      Use Template
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {(loadingIdeas || savedIdeas.length > 0) && (
-                <div className="pt-3 border-t border-outline-variant/25 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">
-                      Your Saved Draft Ideas ({savedIdeas.length})
-                    </h3>
-                    {loadingIdeas && <span className="text-[11px] text-on-surface-variant">Loading...</span>}
-                  </div>
-                  <div className="space-y-2">
-                    {savedIdeas.map((idea) => (
-                      <div
-                        key={idea.id}
-                        className="p-3 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-on-surface truncate">{idea.title}</p>
-                          <p className="text-[11px] text-on-surface-variant truncate">
-                            {idea.caption_text}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openComposerWithText(
-                              `${idea.title}\n\n${idea.caption_text || ''}`.trim(),
-                              idea.location || ''
-                            )
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-xs font-bold flex-shrink-0 cursor-pointer"
-                        >
-                          Use Idea
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTemplatesOpen(false);
-                    navigate('/ai-caption-generator');
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-                  <span>Generate custom caption with AI</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSchedulePost}
-                  className="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold cursor-pointer"
-                >
-                  Open Blank Composer
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

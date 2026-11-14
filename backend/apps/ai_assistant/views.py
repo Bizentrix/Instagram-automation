@@ -45,6 +45,12 @@ def _get_brand_voice_dict(org):
     }
 
 
+def _gemini_ready():
+    from django.conf import settings as _s
+    import os as _os
+    return bool((getattr(_s, 'GEMINI_API_KEY', '') or _os.getenv('GEMINI_API_KEY', '')).strip())
+
+
 class AICaptionView(views.APIView):
     """
     POST /api/ai/caption/ -> sends attached MediaAsset (image or video frames)
@@ -71,8 +77,21 @@ class AICaptionView(views.APIView):
             media_asset=media_asset,
             media_url=media_url,
             direct_file=direct_file,
-        )
+        ) or []
         bvs_dict = _get_brand_voice_dict(org)
+
+        if not topic and media_asset is not None:
+            # Use the uploaded file name as context so captions relate to the media
+            topic = str(getattr(media_asset, 'filename', '') or '').rsplit('.', 1)[0].replace('_', ' ').replace('-', ' ').strip()
+            # Ignore camera/download style names (OIP, IMG 2034, download, screenshot...) that say nothing about the content
+            import re as _re
+            words = [w for w in _re.findall(r'[A-Za-z]{3,}', topic)
+                     if w.lower() not in {'oip', 'img', 'dsc', 'dcim', 'pxl', 'image', 'images', 'photo', 'pic', 'download',
+                                          'screenshot', 'whatsapp', 'copy', 'final', 'edit', 'video', 'vid', 'mov', 'untitled',
+                                          'file', 'jpeg', 'jpg', 'png', 'webp', 'mp4', 'snapchat', 'insta', 'reel', 'reels',
+                                          'post', 'posts', 'test', 'sample', 'new', 'media', 'upload', 'story', 'clip',
+                                          'instagram', 'facebook', 'camera', 'pexels', 'unsplash', 'stock', 'temp'}]
+            topic = ' '.join(words) if words else ''
 
         if not topic and not media_parts:
             return Response(
@@ -88,6 +107,7 @@ class AICaptionView(views.APIView):
                 brand_voice=bvs_dict['brand_prompt'],
                 brand_voice_settings=bvs_dict,
                 media_parts=media_parts,
+                media_kind=(getattr(media_asset, 'file_type', '') or '') if media_asset else '',
             )
         except GeminiRateLimitError as exc:
             return Response(
@@ -121,6 +141,8 @@ class AICaptionView(views.APIView):
             'engagement_score': primary.get('viral_score', 88),
             'variations': variations,
             'media_frames_analyzed': len(media_parts),
+            'ai_engine': 'gemini' if _gemini_ready() else 'builtin',
+            'image_understood': bool(media_parts) and _gemini_ready(),
             'brand_voice_applied': bool(bvs_dict.get('brand_prompt')),
         }, status=status.HTTP_200_OK)
 
@@ -266,3 +288,71 @@ class AIInsightsView(views.APIView):
             )
 
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class TopHashtagsView(views.APIView):
+    """
+    GET /api/ai/hashtags/?account_ids=1,2
+    Most frequently used hashtags for the selected accounts: counted from posts published through
+    SocialSync and, for connected Instagram accounts, from the account's latest Instagram captions.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        import re
+        from collections import Counter
+        import requests as _rq
+        from apps.content.models import Post
+        from apps.social_accounts.models import SocialAccount
+        from apps.social_accounts.meta_service import graph_base
+        from apps.social_accounts.demo_service import is_demo_account
+
+        org = resolve_user_organization(request.user)
+        raw_ids = [x for x in str(request.query_params.get('account_ids') or '').split(',') if x.strip().isdigit()]
+        accounts = SocialAccount.objects.filter(organization=org, is_active=True)
+        if raw_ids:
+            accounts = accounts.filter(id__in=raw_ids)
+
+        tag_re = re.compile(r'#([A-Za-z0-9_À-ɏऀ-෿]{2,40})')
+        counts = Counter()
+        display = {}
+
+        def add_text(text, weight=1):
+            for t in set(tag_re.findall(text or '')):
+                key = t.lower()
+                counts[key] += weight
+                display.setdefault(key, t)
+
+        posts = Post.objects.filter(organization=org)
+        if raw_ids:
+            posts = posts.filter(targets__account_id__in=raw_ids).distinct()
+        for caption, tags in posts.order_by('-created_at').values_list('caption_text', 'tags')[:300]:
+            add_text(caption)
+            for t in (tags or []):
+                add_text(t if str(t).startswith('#') else f'#{t}')
+
+        sources = {'socialsync_posts': posts.count(), 'instagram_captions': 0}
+        for acc in accounts.filter(platform='instagram')[:5]:
+            if is_demo_account(acc):
+                continue
+            token = acc.get_access_token() if hasattr(acc, 'get_access_token') else ''
+            ig_id = acc.external_id or acc.account_id
+            if not token or not ig_id:
+                continue
+            try:
+                data = _rq.get(
+                    f"{graph_base(acc)}/{ig_id}/media",
+                    params={'fields': 'caption', 'limit': 50, 'access_token': token},
+                    timeout=8,
+                ).json()
+                for row in data.get('data') or []:
+                    add_text(row.get('caption'))
+                    sources['instagram_captions'] += 1
+            except Exception:
+                continue
+
+        top = [
+            {'tag': f"#{display[k]}", 'count': c}
+            for k, c in counts.most_common(15)
+        ]
+        return Response({'hashtags': top, 'sources': sources}, status=status.HTTP_200_OK)

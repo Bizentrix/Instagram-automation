@@ -6,6 +6,7 @@ from .views import (
     DisconnectAccountView,
     ReconnectAccountView,
     SyncAccountView,
+    AccountOverviewView,
 )
 
 urlpatterns = [
@@ -15,4 +16,5 @@ urlpatterns = [
     path('<int:pk>/disconnect/', DisconnectAccountView.as_view(), name='accounts_disconnect'),
     path('<int:pk>/reconnect/', ReconnectAccountView.as_view(), name='accounts_reconnect'),
     path('<int:pk>/sync/', SyncAccountView.as_view(), name='accounts_sync'),
+    path('<int:pk>/overview/', AccountOverviewView.as_view(), name='accounts_overview'),
 ]
