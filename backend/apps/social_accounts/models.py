@@ -92,6 +92,12 @@ class SocialAccount(models.Model):
         if self.access_token and not self.access_token.startswith('enc::'):
             self.access_token = encrypt_token(self.access_token)
 
+        # New channels follow the workspace timezone (set from the user's browser) instead of UTC.
+        if self._state.adding and (self.timezone or 'UTC') == 'UTC' and self.organization_id:
+            org_tz = getattr(self.organization, 'timezone', '') or 'UTC'
+            if org_tz != 'UTC':
+                self.timezone = org_tz
+
         if not self.is_active and self.status == 'active':
             self.status = 'disconnected'
         elif self.publishing_mode == 'notification' and self.status == 'active':

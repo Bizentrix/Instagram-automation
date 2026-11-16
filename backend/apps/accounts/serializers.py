@@ -52,7 +52,24 @@ class RegisterSerializer(serializers.Serializer):
     fullName = serializers.CharField(required=True)
     email = serializers.EmailField(required=True)
     password = serializers.CharField(write_only=True, required=True)
-    orgName = serializers.CharField(required=False, default='My Agency')
+    orgName = serializers.CharField(required=False, allow_blank=True, default='My Agency')
+
+    def validate_email(self, value):
+        value = value.strip().lower()
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError('An account with this email already exists. Sign in instead.')
+        return value
+
+    def validate(self, attrs):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        candidate = User(username=attrs['email'].split('@')[0], email=attrs['email'], first_name=attrs.get('fullName', ''))
+        try:
+            validate_password(attrs['password'], candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'password': list(exc.messages)})
+        attrs['orgName'] = (attrs.get('orgName') or '').strip() or 'My Workspace'
+        return attrs
 
     def create(self, validated_data):
         email = validated_data['email']
@@ -71,7 +88,8 @@ class RegisterSerializer(serializers.Serializer):
             first_name=validated_data.get('fullName', '')
         )
 
-        org_slug = validated_data.get('orgName', 'my-agency').lower().replace(' ', '-')
+        from django.utils.text import slugify
+        org_slug = slugify(validated_data['orgName']) or 'workspace'
         base_slug = org_slug
         c = 1
         while Organization.objects.filter(slug=org_slug).exists():

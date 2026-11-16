@@ -1,8 +1,19 @@
-from django.contrib import admin
-from django.urls import path, include
 from django.conf import settings
-from django.conf.urls.static import static
-from apps.content.views import MediaAssetListView, MediaAssetDetailView
+from django.contrib import admin
+from django.http import FileResponse, Http404
+from django.urls import include, path, re_path
+from django.views.static import serve as serve_static
+
+from apps.content.views import MediaAssetDetailView, MediaAssetListView
+
+
+def spa_index(request, *args, **kwargs):
+    """Serve the built React app (frontend/dist/index.html) for every client-side route."""
+    index = settings.FRONTEND_DIST_DIR / 'index.html'
+    if not index.is_file():
+        raise Http404('Frontend not built. Run "npm run build" in frontend/ or use the Vite dev server.')
+    return FileResponse(open(index, 'rb'), content_type='text/html')
+
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -23,5 +34,9 @@ urlpatterns = [
     path('api/notifications/', include('apps.notifications.urls')),
 ]
 
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Uploaded media (local storage). Meta downloads published images/videos from here.
+if settings.DEBUG or settings.SERVE_MEDIA:
+    urlpatterns += [re_path(r'^media/(?P<path>.*)$', serve_static, {'document_root': settings.MEDIA_ROOT})]
+
+# Everything else that is not an API/admin/media/static path -> the React app
+urlpatterns += [re_path(r'^(?!api/|admin/|media/|static/).*$', spa_index, name='spa')]

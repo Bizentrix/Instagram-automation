@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import automationService, { formatAutomationError } from '../../services/automationService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
+import { accountLabel } from '../../config/accountLabel';
 
 const CATEGORIES = ['All Triggers', 'Growth & Leads', 'Auto-Moderation', 'Community Service', 'Brand Reputation'];
 
@@ -475,7 +476,7 @@ export default function WorkflowAutomation() {
                     <option value="all">All Connected Channels</option>
                     {accounts.map((acc) => (
                       <option key={acc.id} value={String(acc.id)}>
-                        @{acc.username || acc.display_name || acc.name} ({acc.platform})
+                        {accountLabel(acc)} ({acc.platform})
                       </option>
                     ))}
                   </select>

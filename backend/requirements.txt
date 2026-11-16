@@ -11,6 +11,10 @@ reportlab>=4.2.0
 openpyxl>=3.1.5
 requests>=2.32.0
 python-dotenv>=1.0.1
+cryptography>=42.0.0
+whitenoise>=6.7.0
+# Production web server (works on Windows and Linux): see README "Run in production"
+waitress>=3.0.0
 imageio-ffmpeg>=0.5.1
 # Optional production media backends
 django-storages>=1.14.0

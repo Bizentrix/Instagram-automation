@@ -3,6 +3,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import reportService from '../../services/reportService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
+import { accountLabel } from '../../config/accountLabel';
 
 export default function Reports() {
   const { accounts } = useSocialAccounts();
@@ -14,7 +15,6 @@ export default function Reports() {
   const [selectedMetrics, setSelectedMetrics] = useState(['reach', 'engagement', 'followers', 'top_posts']);
   const [dateRange, setDateRange] = useState('30d');
   const [selectedAccount, setSelectedAccount] = useState('all');
-  const [brandingTheme, setBrandingTheme] = useState('white_label');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingFormat, setGeneratingFormat] = useState(null);
   const [notification, setNotification] = useState('');
@@ -157,7 +157,7 @@ export default function Reports() {
     if (!report.accounts_info || report.accounts_info.length === 0) {
       return 'All Connected Channels';
     }
-    return report.accounts_info.map((a) => `@${a.username || a.display_name || a.platform}`).join(', ');
+    return report.accounts_info.map((a) => accountLabel(a) || a.platform).join(', ');
   };
 
   return (
@@ -181,7 +181,7 @@ export default function Reports() {
         </div>
 
         {/* Title & Parameter Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div>
             <label className="block font-label-md text-label-md text-on-surface font-semibold mb-1">
               Report Title (Optional)
@@ -225,25 +225,12 @@ export default function Reports() {
               </option>
               {accounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
-                  {acc.platform.toUpperCase()} — @{acc.username || acc.display_name}
+                  {acc.platform.toUpperCase()} — {accountLabel(acc)}
                 </option>
               ))}
             </select>
           </div>
 
-          <div>
-            <label className="block font-label-md text-label-md text-on-surface font-semibold mb-1">
-              Branding Theme
-            </label>
-            <select
-              value={brandingTheme}
-              onChange={(e) => setBrandingTheme(e.target.value)}
-              className="w-full p-2.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-            >
-              <option value="white_label">White-label (Lumina Agency Emblem)</option>
-              <option value="default">SocialSync Default Branding</option>
-            </select>
-          </div>
         </div>
 
         {/* Metric Checkboxes */}

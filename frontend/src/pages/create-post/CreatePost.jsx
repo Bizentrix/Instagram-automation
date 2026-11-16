@@ -65,6 +65,7 @@ export default function CreatePost() {
   const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [aspectRatio, setAspectRatio] = useState('4:5');
   const [locationTag, setLocationTag] = useState('');
+  const [firstComment, setFirstComment] = useState('');
   const [showCustomSchedule, setShowCustomSchedule] = useState(false);
   const schedulePickerRef = useRef(null);
   useEffect(() => {
@@ -540,6 +541,7 @@ export default function CreatePost() {
         title: (caption || getCaptionForAccount(targetAccountIds[0])).slice(0, 60) || 'SocialSync Post',
         caption,
         location: locationTag,
+        first_comment: firstComment.trim(),
         media_id: mediaId,
         media_url: mediaUrl,
         format_type: formatType,
@@ -596,6 +598,7 @@ export default function CreatePost() {
         title: (clean.split('\n')[0] || mediaName || 'Draft Post').slice(0, 60),
         caption: clean,
         location: locationTag,
+        first_comment: firstComment.trim(),
         media_id: mediaId,
         media_url: mediaUrl,
         account_ids: selectedChannelAccounts.map((a) => a.id),
@@ -1274,6 +1277,22 @@ export default function CreatePost() {
 
             {/* Location */}
             <LocationPicker value={locationTag} onChange={setLocationTag} />
+
+            {/* Auto first comment (posted right after the post goes live) */}
+            <div>
+              <label htmlFor="first-comment" className="flex items-center gap-1.5 font-label-md text-label-md text-on-surface font-semibold mb-1.5">
+                <span className="material-symbols-outlined text-[18px] text-primary">add_comment</span>
+                First comment <span className="font-normal text-on-surface-variant">(optional · posted automatically after publishing)</span>
+              </label>
+              <textarea
+                id="first-comment"
+                value={firstComment}
+                onChange={(e) => setFirstComment(e.target.value.slice(0, 2200))}
+                rows={2}
+                placeholder="e.g. extra hashtags, a link or a question to start the conversation"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface placeholder:text-outline text-body-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 resize-y"
+              />
+            </div>
           </div>
 
           {/* Post-publish status & link banner */}

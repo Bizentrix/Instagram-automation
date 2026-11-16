@@ -739,6 +739,12 @@ def sync_connected_account(account_id, org=None):
     if org is not None:
         qs = qs.filter(organization=org)
     account = qs.get()
+    from .demo_service import is_demo_account
+    if is_demo_account(account):
+        # Demo accounts have no Meta token: "sync" just refreshes the timestamp.
+        account.last_synced_at = timezone.now()
+        account.save(update_fields=["last_synced_at"])
+        return account
     if account.publishing_mode == "notification" or account.platform not in ("instagram", "facebook"):
         account.last_synced_at = timezone.now()
         account.save()

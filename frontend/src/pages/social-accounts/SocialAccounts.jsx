@@ -1766,10 +1766,10 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                 </div>
                 <div>
                   <h3 className="font-headline-md text-headline-md text-on-surface font-bold">
-                    Connect Original Accounts
+                    {metaConfigured ? 'Connect your Meta accounts' : 'Connect demo accounts'}
                   </h3>
                   <p className="font-caption text-caption text-on-surface-variant">
-                    Discover and connect your real Meta accounts in one place
+                    {metaConfigured ? 'Pick the Instagram accounts and Facebook Pages to add' : 'Demo mode: sample accounts to try every feature (add Meta keys to connect real ones)'}
                   </p>
                 </div>
               </div>
@@ -1790,10 +1790,10 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                 </div>
                 <div>
                   <h4 className="font-headline-md text-headline-md font-bold text-on-surface">
-                    Original Accounts Connected!
+                    Accounts connected!
                   </h4>
                   <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-                    Your real Meta accounts are connected and synced cleanly.
+                    {metaConfigured ? 'Your Meta accounts are connected and synced.' : 'Demo accounts are connected — try posting, scheduling and analytics.'}
                   </p>
                 </div>
 

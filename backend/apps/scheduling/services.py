@@ -254,6 +254,7 @@ def serialize_calendar_event(schedule: ScheduledPost) -> dict:
             'post_id': post.id if post else None,
             'caption': post.caption_text if post else '',
             'location': post.location if post else '',
+            'first_comment': post.first_comment if post else '',
             'post_type': post.post_type if post else 'feed',
             'platform': first_acc.platform if first_acc else (post.post_type if post else 'feed'),
             'account': first_acc.username if first_acc else '',
@@ -360,6 +361,7 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
     if format_type not in dict(Post.POST_TYPE_CHOICES):
         format_type = 'reel' if format_type in ('video', 'reels') else 'feed'
     location = (data.get('location') or '').strip()
+    first_comment = (data.get('first_comment') or '').strip()[:2200]
     media_id = data.get('media_id') or data.get('media_asset_id')
     media_ids = data.get('media_ids')
     explicit_media_url = (data.get('media_url') or '').strip()
@@ -395,6 +397,8 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
                 post.caption_text = caption
             post.post_type = format_type
             post.location = location or post.location
+            if 'first_comment' in data:
+                post.first_comment = first_comment
             post.status = 'draft' if mode == 'draft' else ('publishing' if mode == 'now' else 'scheduled')
             post.save()
         else:
@@ -406,6 +410,7 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
                 post_type=format_type,
                 status='draft' if mode == 'draft' else ('publishing' if mode == 'now' else 'scheduled'),
                 location=location,
+                first_comment=first_comment,
                 tags=data.get('tags') if isinstance(data.get('tags'), list) else [],
             )
 

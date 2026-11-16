@@ -3,6 +3,14 @@ import api from '../services/api';
 
 const AuthContext = createContext(null);
 
+const browserTimezone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    return '';
+  }
+};
+
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('socialsync_access_token'));
   const [user, setUser] = useState(() => {
@@ -58,7 +66,7 @@ export function AuthProvider({ children }) {
     setLoading(true);
     try {
       localStorage.removeItem('socialsync_logged_out');
-      const response = await api.post('/api/auth/login/', { email, password });
+      const response = await api.post('/api/auth/login/', { email, password, timezone: browserTimezone() });
       const access = response.data?.access || response.data?.tokens?.access;
       const refresh = response.data?.refresh || response.data?.tokens?.refresh;
       const userData = response.data?.user;
@@ -88,7 +96,7 @@ export function AuthProvider({ children }) {
     setLoading(true);
     try {
       localStorage.removeItem('socialsync_logged_out');
-      const response = await api.post('/api/auth/register/', data);
+      const response = await api.post('/api/auth/register/', { ...data, timezone: browserTimezone() });
       const access = response.data?.access || response.data?.tokens?.access;
       const refresh = response.data?.refresh || response.data?.tokens?.refresh;
       const userData = response.data?.user;

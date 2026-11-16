@@ -34,3 +34,16 @@ Thumbs.db
 .vscode/
 .idea/
 
+
+# Runtime files written by the backend (auto tunnel / webhook check)
+backend/bin/
+backend/tunnel_url.txt
+backend/webhook_status.txt
+
+# Collected static files (python manage.py collectstatic)
+staticfiles/
+backend/staticfiles/
+
+# Virtual environment shortcuts / links
+venv
+backend_venv

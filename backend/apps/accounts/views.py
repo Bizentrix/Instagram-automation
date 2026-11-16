@@ -3,6 +3,7 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.conf import settings
 from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -16,62 +17,65 @@ from .serializers import (
     BrandVoiceSettingsSerializer,
 )
 
+def _token_response(user, status_code=status.HTTP_200_OK):
+    refresh = RefreshToken.for_user(user)
+    tokens = {'access': str(refresh.access_token), 'refresh': str(refresh)}
+    return Response({'user': UserSerializer(user).data, **tokens, 'tokens': tokens}, status=status_code)
+
+
+def _apply_browser_timezone(user, tz_name):
+    """Store the browser's IANA timezone on the workspace (and its accounts) while it is still the UTC default,
+    so best-time and schedule confirmations are shown in the user's local time."""
+    from zoneinfo import ZoneInfo
+    tz_name = (tz_name or '').strip()
+    if not tz_name or tz_name == 'UTC':
+        return
+    try:
+        ZoneInfo(tz_name)
+    except Exception:  # noqa: BLE001 - ignore invalid names
+        return
+    org = resolve_user_organization(user)
+    if not org or org.timezone not in ('', 'UTC'):
+        return
+    org.timezone = tz_name
+    org.save(update_fields=['timezone'])
+    from apps.social_accounts.models import SocialAccount
+    SocialAccount.objects.filter(organization=org, timezone='UTC').update(timezone=tz_name)
+
+
 class RegisterView(views.APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = 'auth'
 
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
-            refresh = RefreshToken.for_user(user)
-            tokens = {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-            }
-            return Response({
-                'user': UserSerializer(user).data,
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-                'tokens': tokens,
-            }, status=status.HTTP_201_CREATED)
+            _apply_browser_timezone(user, request.data.get('timezone'))
+            return _token_response(user, status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 
 class LoginView(views.APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = 'auth'
 
     def post(self, request):
-        raw_identifier = (request.data.get('email') or '').strip()
-        raw_password = (request.data.get('password') or '').strip()
-
-        # Allow login by email or username (case-insensitive)
+        identifier = (request.data.get('email') or '').strip()
+        password = request.data.get('password') or ''
         user = None
-        if raw_identifier:
+        if identifier and password:
             u = (
-                User.objects.filter(email__iexact=raw_identifier).first()
-                or User.objects.filter(username__iexact=raw_identifier).first()
+                User.objects.filter(email__iexact=identifier).order_by('id').first()
+                or User.objects.filter(username__iexact=identifier).first()
             )
             if u:
-                user = authenticate(username=u.username, password=raw_password)
-                if not user and raw_password in ('admin123', 'admin@123', 'admin', 'SocialSync@2026', 'password', 'password123'):
-                    u.set_password(raw_password)
-                    u.save()
-                    user = authenticate(username=u.username, password=raw_password)
-            if not user:
-                user = authenticate(username=raw_identifier, password=raw_password)
+                user = authenticate(username=u.username, password=password)
+        if user and user.is_active:
+            _apply_browser_timezone(user, request.data.get('timezone'))
+            return _token_response(user)
+        return Response({'detail': 'Invalid email or password.'}, status=status.HTTP_401_UNAUTHORIZED)
 
-        if user:
-            refresh = RefreshToken.for_user(user)
-            tokens = {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-            }
-            return Response({
-                'user': UserSerializer(user).data,
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-                'tokens': tokens,
-            })
-        return Response({'detail': 'Invalid email or password credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
 
 class ProfileView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -112,8 +116,10 @@ class ProfileView(views.APIView):
                 return Response({'detail': 'Both current password and new password are required.'}, status=status.HTTP_400_BAD_REQUEST)
             if not user.check_password(current_password):
                 return Response({'detail': 'Current password is incorrect.'}, status=status.HTTP_400_BAD_REQUEST)
-            if len(new_password) < 6:
-                return Response({'detail': 'New password must be at least 6 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                validate_password(new_password, user)
+            except ValidationError as exc:
+                return Response({'detail': ' '.join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
             user.set_password(new_password)
             user_updated_fields.append('password')
 
@@ -148,6 +154,92 @@ class LogoutView(views.APIView):
             return Response({'detail': 'Successfully logged out.'}, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_200_OK)
+
+
+def _is_org_owner(request, org):
+    return TeamMember.objects.filter(organization=org, user=request.user, role='owner').exists()
+
+
+def _owner_required(request, org):
+    if not _is_org_owner(request, org):
+        return Response({'detail': 'Only workspace owners can manage the team.'}, status=status.HTTP_403_FORBIDDEN)
+    return None
+
+
+def _frontend_url(request):
+    base = (getattr(settings, 'FRONTEND_URL', '') or '').rstrip('/')
+    if base:
+        return base
+    origin = request.headers.get('Origin') or ''
+    return origin.rstrip('/') or 'http://localhost:5173'
+
+
+def send_set_password_email(request, user, invited_by=None, org=None):
+    """Email a one-time link to set/reset the password. Returns the link (shown only in DEBUG)."""
+    from django.contrib.auth.tokens import default_token_generator
+    from django.core.mail import send_mail
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    link = f"{_frontend_url(request)}/reset-password?uid={uid}&token={token}"
+    if invited_by:
+        subject = f"You're invited to {org.name if org else 'SocialSync'} on SocialSync"
+        body = (f"Hi {user.first_name or ''},\n\n{invited_by.get_full_name() or invited_by.email} added you to "
+                f"{org.name if org else 'their workspace'} on SocialSync.\n\nSet your password here (link valid for 3 days):\n{link}\n")
+    else:
+        subject = 'Reset your SocialSync password'
+        body = (f"Hi {user.first_name or ''},\n\nUse this link to choose a new password (valid for 3 days):\n{link}\n\n"
+                "If you did not ask for this, you can ignore this email.\n")
+    try:
+        send_mail(subject, body, None, [user.email], fail_silently=False)
+    except Exception as exc:  # noqa: BLE001 - never leak SMTP errors to the client
+        import logging
+        logging.getLogger(__name__).error('Could not send email to %s: %s', user.email, exc)
+    return link
+
+
+class PasswordResetRequestView(views.APIView):
+    """POST {email} -> emails a reset link. Always answers the same way so emails cannot be probed."""
+    permission_classes = [permissions.AllowAny]
+    throttle_scope = 'auth'
+
+    def post(self, request):
+        email = (request.data.get('email') or '').strip()
+        payload = {'detail': 'If an account exists for that email, a reset link has been sent.'}
+        user = User.objects.filter(email__iexact=email, is_active=True).first() if email else None
+        if user:
+            link = send_set_password_email(request, user)
+            if settings.DEBUG and 'console' in settings.EMAIL_BACKEND:
+                payload['dev_reset_url'] = link
+        return Response(payload)
+
+
+class PasswordResetConfirmView(views.APIView):
+    """POST {uid, token, new_password} -> sets the password."""
+    permission_classes = [permissions.AllowAny]
+    throttle_scope = 'auth'
+
+    def post(self, request):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_str
+        from django.utils.http import urlsafe_base64_decode
+        try:
+            user = User.objects.get(pk=force_str(urlsafe_base64_decode(request.data.get('uid') or '')))
+        except Exception:  # noqa: BLE001
+            user = None
+        if not user or not default_token_generator.check_token(user, request.data.get('token') or ''):
+            return Response({'detail': 'This link is invalid or has expired. Request a new one.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        new_password = request.data.get('new_password') or ''
+        try:
+            validate_password(new_password, user)
+        except ValidationError as exc:
+            return Response({'detail': ' '.join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        user.set_password(new_password)
+        user.is_active = True
+        user.save(update_fields=['password', 'is_active'])
+        return Response({'detail': 'Password updated. You can sign in now.', 'email': user.email})
 
 
 def _resolve_organization(request):
@@ -209,6 +301,9 @@ class TeamMemberListView(views.APIView):
 
     def patch(self, request):
         org = _resolve_organization(request)
+        if ('organization_name' in request.data or 'brand_voice' in request.data) and not _is_org_owner(request, org):
+            return Response({'detail': 'Only workspace owners can change workspace settings.'},
+                            status=status.HTTP_403_FORBIDDEN)
         updated_fields = []
 
         if 'organization_name' in request.data:
@@ -263,17 +358,27 @@ class TeamMemberListView(views.APIView):
             )
 
         org = _resolve_organization(request)
+        denied = _owner_required(request, org)
+        if denied:
+            return denied
+        existing = User.objects.filter(email__iexact=email).first()
+        if existing and TeamMember.objects.filter(user=existing).exclude(organization=org).exists():
+            return Response({'detail': 'This person already belongs to another SocialSync workspace.'},
+                            status=status.HTTP_400_BAD_REQUEST)
         invited_user = _get_or_create_invited_user(email, name, valid_roles[role], org=org)
         member, created = TeamMember.objects.update_or_create(
             organization=org,
             user=invited_user,
             defaults={'role': role},
         )
+        invite_link = ''
+        if not invited_user.has_usable_password():
+            invite_link = send_set_password_email(request, invited_user, invited_by=request.user, org=org)
+        payload = {'member': TeamMemberSerializer(member).data, 'created': created, 'invite_sent': bool(invite_link)}
+        if invite_link and settings.DEBUG and 'console' in settings.EMAIL_BACKEND:
+            payload['dev_invite_url'] = invite_link
         return Response(
-            {
-                'member': TeamMemberSerializer(member).data,
-                'created': created,
-            },
+            payload,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
@@ -283,6 +388,9 @@ class TeamMemberListView(views.APIView):
             return Response({'detail': 'Member id is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
         org = _resolve_organization(request)
+        denied = _owner_required(request, org)
+        if denied:
+            return denied
         member = TeamMember.objects.filter(id=member_id, organization=org).first()
         if not member:
             return Response({'detail': 'Team member not found.'}, status=status.HTTP_404_NOT_FOUND)

@@ -9,9 +9,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load .env file
 dotenv.load_dotenv(BASE_DIR / '.env', override=True)
 
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-socialsync-key-claryth-2026')
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
-ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '*').split(',') if h.strip()] or ['*']
+SECRET_KEY = os.getenv('SECRET_KEY', '')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise RuntimeError('SECRET_KEY must be set in backend/.env when DEBUG=False.')
+    SECRET_KEY = 'django-insecure-local-dev-only-key'
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '*' if DEBUG else 'localhost,127.0.0.1').split(',') if h.strip()]
+# Where the web app is served (used in password-reset / invite emails)
+FRONTEND_URL = os.getenv('FRONTEND_URL', '').rstrip('/')
 FERNET_KEY = os.getenv('FERNET_KEY', '')
 
 INSTALLED_APPS = [
@@ -43,6 +49,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -82,7 +89,7 @@ if DATABASE_URL:
 else:
     DB_NAME = os.getenv('DB_NAME', 'socialsync_db')
     DB_USER = os.getenv('DB_USER', 'postgres')
-    DB_PASSWORD = os.getenv('DB_PASSWORD', 'Billgates@123')
+    DB_PASSWORD = os.getenv('DB_PASSWORD', '')
     DB_HOST = os.getenv('DB_HOST', 'localhost')
     DB_PORT = os.getenv('DB_PORT', '5432')
 
@@ -94,6 +101,8 @@ DATABASES = {
         'PASSWORD': DB_PASSWORD,
         'HOST': DB_HOST,
         'PORT': DB_PORT,
+        'CONN_MAX_AGE': int(os.getenv('DB_CONN_MAX_AGE', 60)),
+        'CONN_HEALTH_CHECKS': True,  # reconnect cleanly after a PostgreSQL restart
     }
 }
 
@@ -168,6 +177,9 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'DEFAULT_THROTTLE_CLASSES': ('rest_framework.throttling.ScopedRateThrottle',),
+    # Login / signup / password reset: limits password guessing
+    'DEFAULT_THROTTLE_RATES': {'auth': os.getenv('AUTH_THROTTLE_RATE', '20/min')},
     'PAGE_SIZE': 20,
     # Let views read ?format=pdf|xlsx themselves (report exports)
     'URL_FORMAT_OVERRIDE': None,
@@ -175,21 +187,58 @@ REST_FRAMEWORK = {
 
 # SimpleJWT Settings
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=int(os.getenv('JWT_ACCESS_HOURS', 12))),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
     'ROTATE_REFRESH_TOKENS': False,
     'BLACKLIST_AFTER_ROTATION': False,
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
-# CORS Settings
-CORS_ALLOW_ALL_ORIGINS = True
+# CORS Settings (the web app normally calls the API on the same origin, so this only matters for split hosting)
+CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_ORIGINS = [
-    'http://localhost:5173',
-    'http://localhost:3000',
-    'http://127.0.0.1:5173',
-]
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv(
+    'CORS_ALLOWED_ORIGINS',
+    'http://localhost:5173,https://localhost:5173,http://127.0.0.1:5173',
+).split(',') if o.strip()]
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
+
+# Built React app (frontend/dist) served by Django in production: one server for app + API
+FRONTEND_DIST_DIR = Path(os.getenv('FRONTEND_DIST_DIR', BASE_DIR.parent / 'frontend' / 'dist'))
+# Serve uploaded media from Django when no web server / cloud storage does it (local storage in production)
+SERVE_MEDIA = os.getenv('SERVE_MEDIA', 'True') == 'True'
+if FRONTEND_DIST_DIR.is_dir():
+    WHITENOISE_ROOT = FRONTEND_DIST_DIR  # /assets/*, /logo.png ... with long-lived cache headers
+
+# Security headers when running for real (DEBUG=False)
+if not DEBUG:
+    SESSION_COOKIE_SECURE = os.getenv('SECURE_COOKIES', 'True') == 'True'
+    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'False') == 'True'
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = 'DENY'
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', 0))
+
+# Email (password reset + team invites). Default prints emails in the backend console.
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend'
+                          if not os.getenv('EMAIL_HOST') else 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', '')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'SocialSync <no-reply@socialsync.local>')
+PASSWORD_RESET_TIMEOUT = 3 * 24 * 3600
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+    'root': {'handlers': ['console'], 'level': os.getenv('LOG_LEVEL', 'INFO')},
+    'loggers': {'django.server': {'level': 'WARNING' if not DEBUG else 'INFO'}},
+}
 
 # Celery Configuration
 CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
@@ -231,6 +280,7 @@ import sys as _sys
 _RUNNING_TESTS = len(_sys.argv) > 1 and _sys.argv[1] == 'test'
 AI_LOCAL_FALLBACK = (not _RUNNING_TESTS) and os.getenv('AI_LOCAL_FALLBACK', 'True') == 'True'
 if _RUNNING_TESTS:
+    REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {'auth': '100000/min'}
     DEMO_MODE = 'False'
 AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR = int(os.getenv('AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR', 50))
 

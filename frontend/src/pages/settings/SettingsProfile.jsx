@@ -117,12 +117,27 @@ export default function SettingsProfile() {
     }
     setIsInviting(true);
     try {
-      await api.post('/api/auth/team/', {
+      const res = await api.post('/api/auth/team/', {
         email: inviteEmail.trim(),
         name: inviteName.trim(),
         role: inviteRole,
       });
-      showToast(`Invited ${inviteEmail} to ${organizationName}!`, 'success');
+      if (res.data?.dev_invite_url) {
+        // No email server configured (development): copy the set-password link so it can be shared manually.
+        try {
+          await navigator.clipboard.writeText(res.data.dev_invite_url);
+        } catch {
+          /* clipboard not available */
+        }
+        showToast(`Added ${inviteEmail}. No email server is set up, so the invite link was copied to your clipboard (also printed in the backend console).`, 'success');
+      } else {
+        showToast(
+          res.data?.invite_sent
+            ? `Invite email sent to ${inviteEmail} — they can set a password from the link.`
+            : `${inviteEmail} added to ${organizationName}.`,
+          'success'
+        );
+      }
       setInviteEmail('');
       setInviteName('');
       setInviteRole('editor');
@@ -154,8 +169,8 @@ export default function SettingsProfile() {
       showToast('Please enter your current password', 'error');
       return;
     }
-    if (newPassword.length < 6) {
-      showToast('New password must be at least 6 characters', 'error');
+    if (newPassword.length < 8) {
+      showToast('New password must be at least 8 characters', 'error');
       return;
     }
     if (newPassword !== confirmPassword) {

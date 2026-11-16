@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
@@ -7,22 +7,23 @@ import { SocialAccountsProvider } from './context/SocialAccountsContext';
 // Layout
 import AppLayout from './components/layout/AppLayout';
 
-// Pages
+// Public pages load immediately; app pages load on first visit (smaller first download)
 import LoginSignup from './pages/authentication/LoginSignup';
-import Dashboard from './pages/dashboard/Dashboard';
-import SocialAccounts from './pages/social-accounts/SocialAccounts';
-import AccountDetail from './pages/social-accounts/AccountDetail';
-import AutoDmList from './pages/auto-dm/AutoDmList';
-import AutoDmBuilder from './pages/auto-dm/AutoDmBuilder';
-import ContentLibrary from './pages/content-library/ContentLibrary';
-import CreatePost from './pages/create-post/CreatePost';
-import AiCaptionGenerator from './pages/ai-caption/AiCaptionGenerator';
-import ContentCalendar from './pages/calendar/ContentCalendar';
-import SchedulePost from './pages/scheduling/SchedulePost';
-import AccountAnalytics from './pages/analytics/AccountAnalytics';
-import CommentsInbox from './pages/comments/CommentsInbox';
-import Notifications from './pages/notifications/Notifications';
-import SettingsProfile from './pages/settings/SettingsProfile';
+import ResetPassword from './pages/authentication/ResetPassword';
+const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
+const SocialAccounts = lazy(() => import('./pages/social-accounts/SocialAccounts'));
+const AccountDetail = lazy(() => import('./pages/social-accounts/AccountDetail'));
+const AutoDmList = lazy(() => import('./pages/auto-dm/AutoDmList'));
+const AutoDmBuilder = lazy(() => import('./pages/auto-dm/AutoDmBuilder'));
+const ContentLibrary = lazy(() => import('./pages/content-library/ContentLibrary'));
+const CreatePost = lazy(() => import('./pages/create-post/CreatePost'));
+const AiCaptionGenerator = lazy(() => import('./pages/ai-caption/AiCaptionGenerator'));
+const ContentCalendar = lazy(() => import('./pages/calendar/ContentCalendar'));
+const SchedulePost = lazy(() => import('./pages/scheduling/SchedulePost'));
+const AccountAnalytics = lazy(() => import('./pages/analytics/AccountAnalytics'));
+const CommentsInbox = lazy(() => import('./pages/comments/CommentsInbox'));
+const Notifications = lazy(() => import('./pages/notifications/Notifications'));
+const SettingsProfile = lazy(() => import('./pages/settings/SettingsProfile'));
 
 // Protected Route Guard
 function ProtectedRoute() {
@@ -57,6 +58,7 @@ export default function App() {
             {/* Public Auth Routes */}
             <Route path="/login" element={<LoginSignup />} />
             <Route path="/signup" element={<LoginSignup />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
 
             {/* Authenticated Application Shell protected by Route Guard */}
             <Route element={<ProtectedRoute />}>

@@ -199,6 +199,17 @@ def _safe_meta_get(url: str, params: dict) -> dict | None:
     return None
 
 
+def _first_insights(url: str, base_params: dict, metric_sets: list[str], extra: dict | None = None) -> dict | None:
+    """Try metric sets in order (newest Meta names first) and return the first answer.
+    Meta rejects the whole request when one metric is unsupported, so older/newer API
+    versions each get a set they accept."""
+    for metrics in metric_sets:
+        data = _safe_meta_get(url, {**base_params, **(extra or {}), 'metric': metrics})
+        if data is not None:
+            return data
+    return None
+
+
 def _extract_insights_metrics(payload: dict | None) -> dict:
     """Flatten Meta Graph insights `data: [{ name, values: [{ value }] }]` or total_value into {metric: int}."""
     out = {}
@@ -322,21 +333,19 @@ def sync_post_insights_for_account(account: SocialAccount) -> dict:
                     tgt.permalink = base['permalink']
                     tgt.save(update_fields=['permalink'])
 
-            ins = _safe_meta_get(
-                f"{graph_base(account)}/{ext_id}/insights",
-                {'metric': 'reach,impressions,saved,shares,plays', 'access_token': token},
+            # Since Apr 2025 Instagram reports "views" (impressions / plays / video_views were removed).
+            ins = _first_insights(
+                f"{graph_base(account)}/{ext_id}/insights", {'access_token': token},
+                ['reach,saved,shares,views', 'reach,saved,shares', 'reach,impressions,saved,shares,plays', 'reach'],
             )
-            if ins is None:
-                ins = _safe_meta_get(
-                    f"{graph_base(account)}/{ext_id}/insights",
-                    {'metric': 'reach,saved,shares,video_views', 'access_token': token},
-                )
             metrics = _extract_insights_metrics(ins)
             reach = metrics.get('reach', 0)
-            impressions = metrics.get('impressions', reach)
+            views = metrics.get('views', metrics.get('impressions', metrics.get('plays', 0)))
+            impressions = views or reach
             saves = metrics.get('saved', 0)
             shares = metrics.get('shares', 0)
-            video_views = metrics.get('plays', metrics.get('video_views', 0))
+            is_video = str((base or {}).get('media_type', '')).upper() == 'VIDEO'
+            video_views = metrics.get('plays') or metrics.get('video_views') or (views if is_video else 0)
         else:
             base = _safe_meta_get(
                 f"{graph_base(account)}/{ext_id}",
@@ -347,13 +356,16 @@ def sync_post_insights_for_account(account: SocialAccount) -> dict:
                 comments = int(((base.get('comments') or {}).get('summary') or {}).get('total_count') or 0)
                 shares = int((base.get('shares') or {}).get('count') or 0)
 
-            ins = _safe_meta_get(
-                f"{graph_base(account)}/{ext_id}/insights",
-                {'metric': 'post_impressions,post_impressions_unique,post_video_views', 'access_token': token},
+            # Facebook replaced post_impressions* with "media view" metrics on Nov 15, 2025.
+            ins = _first_insights(
+                f"{graph_base(account)}/{ext_id}/insights", {'access_token': token},
+                ['post_media_view,post_total_media_view_unique,post_video_views',
+                 'post_media_view,post_total_media_view_unique',
+                 'post_impressions,post_impressions_unique,post_video_views'],
             )
             metrics = _extract_insights_metrics(ins)
-            impressions = metrics.get('post_impressions', 0)
-            reach = metrics.get('post_impressions_unique', impressions)
+            impressions = metrics.get('post_media_view', metrics.get('post_impressions', 0))
+            reach = metrics.get('post_total_media_view_unique', metrics.get('post_impressions_unique', impressions))
             video_views = metrics.get('post_video_views', 0)
 
         if base is None and ins is None:
@@ -418,18 +430,16 @@ def sync_account_insights_for_account(account: SocialAccount) -> dict:
             follows_count = int(prof.get('follows_count') or follows_count)
             media_count = int(prof.get('media_count') or media_count)
 
-        ins = _safe_meta_get(
-            f"{graph_base(account)}/{ext_id}/insights",
-            {'metric': 'reach,profile_views,website_clicks,impressions', 'period': 'day', 'access_token': token},
+        url = f"{graph_base(account)}/{ext_id}/insights"
+        reach_ins = _first_insights(url, {'access_token': token, 'period': 'day'}, ['reach'])
+        # profile_views / website_clicks / views need metric_type=total_value on current API versions
+        totals_ins = _first_insights(
+            url, {'access_token': token, 'period': 'day', 'metric_type': 'total_value'},
+            ['views,profile_views,website_clicks', 'profile_views,website_clicks', 'profile_views'],
         )
-        if ins is None:
-            ins = _safe_meta_get(
-                f"{graph_base(account)}/{ext_id}/insights",
-                {'metric': 'reach,profile_views,website_clicks', 'period': 'day', 'access_token': token},
-            )
-        metrics = _extract_insights_metrics(ins)
+        metrics = {**_extract_insights_metrics(reach_ins), **_extract_insights_metrics(totals_ins)}
         reach = metrics.get('reach', 0)
-        impressions = metrics.get('impressions', reach)
+        impressions = metrics.get('views', reach)
         profile_visits = metrics.get('profile_views', 0)
         website_clicks = metrics.get('website_clicks', 0)
         demographics = _parse_ig_demographics(account, token)
@@ -441,13 +451,15 @@ def sync_account_insights_for_account(account: SocialAccount) -> dict:
         if prof:
             followers_count = int(prof.get('followers_count') or prof.get('fan_count') or followers_count)
 
-        ins = _safe_meta_get(
-            f"{graph_base(account)}/{ext_id}/insights",
-            {'metric': 'page_impressions,page_views_total,page_impressions_unique', 'period': 'day', 'access_token': token},
+        ins = _first_insights(
+            f"{graph_base(account)}/{ext_id}/insights", {'access_token': token, 'period': 'day'},
+            ['page_media_view,page_total_media_view_unique,page_views_total',
+             'page_media_view,page_views_total', 'page_views_total',
+             'page_impressions,page_views_total,page_impressions_unique'],
         )
         metrics = _extract_insights_metrics(ins)
-        impressions = metrics.get('page_impressions', 0)
-        reach = metrics.get('page_impressions_unique', impressions)
+        impressions = metrics.get('page_media_view', metrics.get('page_impressions', 0))
+        reach = metrics.get('page_total_media_view_unique', metrics.get('page_impressions_unique', impressions))
         profile_visits = metrics.get('page_views_total', 0)
 
     prev_snap = (

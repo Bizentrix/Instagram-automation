@@ -7,6 +7,7 @@ import commentService, { formatCommentError } from '../../services/commentServic
 import { formatAiError } from '../../services/aiService';
 import AiCommentAssistant from './AiCommentAssistant';
 import WorkflowAutomation from '../automation/WorkflowAutomation';
+import { accountLabel } from '../../config/accountLabel';
 
 const COMMUNITY_TABS = [
   { id: 'inbox', label: 'Inbox', icon: 'forum' },
@@ -249,7 +250,7 @@ export default function CommentsInbox() {
                 <option value="all">All Connected Accounts</option>
                 {accounts.map((acc) => (
                   <option key={acc.id} value={String(acc.id)}>
-                    @{acc.username || acc.display_name || acc.name} ({acc.platform})
+                    {accountLabel(acc)} ({acc.platform})
                   </option>
                 ))}
               </select>

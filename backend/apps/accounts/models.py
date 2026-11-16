@@ -8,6 +8,7 @@ class Organization(models.Model):
     plan = models.CharField(max_length=50, default='Enterprise Growth')
     brand_voice = models.TextField(blank=True, default='')
     weekly_posting_goal = models.PositiveIntegerField(default=3)
+    timezone = models.CharField(max_length=64, default='UTC')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

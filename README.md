@@ -16,7 +16,7 @@ A Buffer-style web app for **Instagram and Facebook**: connect several accounts,
 | 4 | Post analytics: reach, likes, comments, saves, top posts, format comparison | **Insights** → Summary / Post Analytics |
 | 5 | AI analysis & suggestions: what works, what to fix, what to post next, best time heat-map | **Insights** → AI Insights / Best Time to Post |
 | 6 | Reports: PDF and Excel, per account or all accounts | **Insights** → Reports |
-| 7 | Auto comment: keyword auto-replies, AI replies, spam hiding — and **Auto DM** flows (comment "LINK" → public reply → DM with a button → link) | **Community** → Automation · **Auto DM** |
+| 7 | Auto comment: an optional **first comment** posted automatically after publishing, keyword auto-replies, AI replies, spam hiding — and **Auto DM** flows (comment "LINK" → public reply → DM with a button → link) | **Create Post** (First comment) · **Community** → Automation · **Auto DM** |
 
 Without Meta keys the app runs in **Demo Mode** with sample accounts, so every workflow can be tried right away.
 
@@ -41,7 +41,8 @@ python manage.py migrate
 python seed_data.py              # demo workspace + login (first time only)
 python manage.py runserver 8000
 ```
-Login: **sarah.jenkins@lumina-studio.io** / **SocialSync@2026**
+Open the app and click **Create account** (or log in with the demo user from `seed_data.py`: **sarah.jenkins@lumina-studio.io** / **SocialSync@2026**).
+Forgot your password? Use **Forgot password?** on the login page — without an email server the reset link is printed in the backend window.
 
 Scheduled posts publish automatically every minute while the backend is running — no Redis or Celery needed (`CELERY_ALWAYS_EAGER=True`).
 
@@ -51,6 +52,15 @@ cd frontend
 npm install
 npm run dev:https      # https://localhost:5173  (needed for Meta login)
 ```
+
+---
+
+## Run in production (one server for app + API)
+
+1. In `backend/.env` set `DEBUG=False`, a long random `SECRET_KEY`, `ALLOWED_HOSTS=your-domain,localhost`, `FRONTEND_URL=https://your-domain`, the PostgreSQL `DATABASE_URL`, and `EMAIL_*` so password-reset / invite emails are delivered.
+2. Double-click **`start_production.bat`** (Windows). It installs dependencies, builds the web app, migrates the database and starts the **Waitress** server on port 8000. Linux: `pip install -r backend/requirements.txt && (cd frontend && npm ci && npm run build) && cd backend && python manage.py migrate && python manage.py collectstatic --noinput && waitress-serve --port=8000 config.wsgi:application`.
+3. Put HTTPS in front (Cloudflare Tunnel, IIS/Nginx reverse proxy or a cloud load balancer) and point Meta's redirect URL / webhooks at that https address.
+4. Keep the server running: scheduled posts publish every minute while it runs. For heavy use, set `CELERY_ALWAYS_EAGER=False` and run a Redis-backed Celery worker + beat instead.
 
 ---
 
@@ -70,7 +80,7 @@ A public https address for your PC: `cloudflared tunnel --url http://localhost:8
 ## Tests
 ```powershell
 cd backend
-python manage.py test apps       # 58 automated tests
+python manage.py test apps       # 102 automated tests
 cd ..\frontend
 npm run build                    # production build check
 ```

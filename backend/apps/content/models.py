@@ -68,6 +68,8 @@ class Post(models.Model):
     post_type = models.CharField(max_length=20, choices=POST_TYPE_CHOICES, default='feed')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', db_index=True)
     location = models.CharField(max_length=255, blank=True)
+    # Posted automatically as the first comment right after the post goes live (e.g. hashtags, a link)
+    first_comment = models.TextField(blank=True, default='')
     tags = models.JSONField(default=list, blank=True)
     ai_score = models.IntegerField(null=True, blank=True)
     scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)

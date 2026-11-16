@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 import uuid
@@ -12,6 +13,8 @@ from apps.content.models import PostTarget
 from apps.scheduling.models import PublishingHistory
 from .meta_service import GRAPH_API_BASE, GRAPH_API_VERSION, graph_base
 from .models import SocialAccount
+
+logger = logging.getLogger(__name__)
 
 TRANSIENT_META_ERROR_CODES = {1, 2, 4, 17, 341}
 
@@ -684,6 +687,8 @@ def _publish_target_impl(
     post_target.error_message = ''
     post_target.save()
 
+    first_comment_id = _post_first_comment(account, raw_token, post, post_id)
+
     if scheduled_post:
         PublishingHistory.objects.create(
             organization=post_target.organization,
@@ -704,7 +709,43 @@ def _publish_target_impl(
         'platform_post_id': post_id,
         'permalink': permalink,
         'publishing_mode': 'automatic',
+        'first_comment_id': first_comment_id,
     }
+
+
+def _post_first_comment(account: SocialAccount, token: str, post, platform_post_id: str) -> str:
+    """Post the post's "first comment" under the freshly published post. Never fails the publish:
+    a problem only creates a notification."""
+    text = (getattr(post, 'first_comment', '') or '').strip() if post else ''
+    if not text or not platform_post_id:
+        return ''
+    from .demo_service import is_demo_account
+    try:
+        if is_demo_account(account):
+            return f"demo_comment_{uuid.uuid4().hex[:10]}"
+        if account.platform == 'facebook':
+            tokens = _page_tokens_for(account) or [(None, token)]
+            comment_token = tokens[0][1]
+        else:
+            comment_token = token
+        res = _meta_request_with_retry(
+            'POST', f"{graph_base(account)}/{platform_post_id}/comments",
+            data={'message': text[:2200], 'access_token': comment_token},
+            retry_delays=[2, 5],
+        )
+        return str(res.get('id') or '')
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('First comment failed for %s: %s', account.username, exc)
+        owner = post.author if post and post.author else None
+        if owner:
+            Notification.objects.create(
+                organization=account.organization, user=owner, account=account,
+                title=f'First comment not posted on {account.username}',
+                description=f'The post is live, but the first comment could not be added: {getattr(exc, "message", exc)}',
+                notification_type='warning', category='publishing', action_link='/schedule-post',
+                metadata={'post_id': post.id},
+            )
+        return ''
 
 
 def _log_publish_problem(post_target, exc) -> None:

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import ErrorBoundary from '../common/ErrorBoundary';
 import Sidebar from './Sidebar';
@@ -88,7 +88,15 @@ export default function AppLayout() {
           className="flex-1 h-full min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain app-main-scroll p-4 sm:p-6 lg:p-8 outline-none"
         >
           <ErrorBoundary key={location.pathname}>
-            <Outlet />
+            <Suspense
+              fallback={
+                <div className="h-full w-full flex items-center justify-center py-24">
+                  <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>

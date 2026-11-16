@@ -253,6 +253,8 @@ class PostDetailView(views.APIView):
             post.caption_text = (request.data.get('caption') or request.data.get('caption_text') or '').strip()
         if 'location' in request.data:
             post.location = (request.data.get('location') or '').strip()
+        if 'first_comment' in request.data:
+            post.first_comment = (request.data.get('first_comment') or '').strip()[:2200]
         post.save()
 
         sched_str = request.data.get('scheduled_at') or request.data.get('scheduled_time')

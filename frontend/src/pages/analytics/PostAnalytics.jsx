@@ -16,6 +16,7 @@ import { resolveMediaUrl } from '../../services/contentService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
 import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
+import { accountLabel } from '../../config/accountLabel';
 
 const DATE_CHIPS = [
   { id: '7d', label: '7 Days' },
@@ -175,7 +176,7 @@ export default function PostAnalytics({
                 <option value="all">All Connected Accounts</option>
                 {uniqueAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
-                    @{acc.username} ({getChannelConfig(acc.platform).name})
+                    {accountLabel(acc)} ({getChannelConfig(acc.platform).name})
                   </option>
                 ))}
               </select>

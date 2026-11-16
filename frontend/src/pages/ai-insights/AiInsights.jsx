@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import aiService, { formatAiError } from '../../services/aiService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
+import { accountLabel } from '../../config/accountLabel';
 
 const DATE_RANGE_OPTIONS = [
   { id: '7d', label: '7 Days' },
@@ -234,7 +235,7 @@ export default function AiInsights() {
                 <option value="all">All Connected Channels</option>
                 {accounts.map((acc) => (
                   <option key={acc.id} value={String(acc.id)}>
-                    @{acc.username || acc.display_name || acc.name} ({acc.platform})
+                    {accountLabel(acc)} ({acc.platform})
                   </option>
                 ))}
               </select>
