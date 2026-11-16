@@ -5,22 +5,18 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { useSocialAccounts } from '../../context/SocialAccountsContext';
 
 const DEFAULT_AVATAR = initialsAvatar('SocialSync');
 
 export default function SettingsProfile() {
   const { user, logout } = useAuth();
-  const { accounts } = useSocialAccounts();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
   const [profileName, setProfileName] = useState(user?.name || '');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatar || '');
   const [organizationName, setOrganizationName] = useState('My Organization');
-  const [planTier, setPlanTier] = useState('Creator Plan');
   const [brandVoice, setBrandVoice] = useState('');
-  const [metaAppId, setMetaAppId] = useState('');
   const [members, setMembers] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
   const [notification, setNotification] = useState('');
@@ -44,9 +40,7 @@ export default function SettingsProfile() {
       const org = data?.organization || {};
       const teamList = Array.isArray(data?.members) ? data.members : [];
       setOrganizationName(org.name || 'My Organization');
-      setPlanTier(org.plan || 'Creator Plan');
       setBrandVoice(org.brand_voice || '');
-      setMetaAppId(data?.meta_app_id || '');
       setMembers(teamList);
     } catch {
       showToast('Failed to load workspace settings', 'error');
@@ -61,9 +55,7 @@ export default function SettingsProfile() {
         const org = data?.organization || {};
         const teamList = Array.isArray(data?.members) ? data.members : [];
         setOrganizationName(org.name || 'My Organization');
-        setPlanTier(org.plan || 'Creator Plan');
         setBrandVoice(org.brand_voice || '');
-        setMetaAppId(data?.meta_app_id || '');
         setMembers(teamList);
 
         const ownerOrFirst = teamList.find((m) => m.role === 'owner') || teamList[0];
@@ -570,67 +562,6 @@ export default function SettingsProfile() {
             </button>
           </div>
         </form>
-      </div>
-
-      {/* Meta API & Subscription Plan */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-space-lg">
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[20px] text-primary">api</span>
-            <h3 className="font-headline-md text-headline-md text-on-surface font-bold">
-              Meta connection
-            </h3>
-          </div>
-          <div className="space-y-2 text-body-sm text-on-surface-variant">
-            <p className="flex justify-between">
-              <span>App ID:</span>
-              <strong className="text-on-surface font-mono">
-                {metaAppId || 'Not configured'}
-              </strong>
-            </p>
-            <p className="flex justify-between">
-              <span>OAuth Callback:</span>
-              <strong className="text-on-surface font-mono">/api/accounts/callback/meta/</strong>
-            </p>
-            <p className="flex justify-between">
-              <span>Integration Status:</span>
-              <span
-                className={`px-2 py-0.5 rounded font-bold text-caption ${
-                  metaAppId
-                    ? 'bg-tertiary-fixed text-on-tertiary-fixed'
-                    : 'bg-surface-container text-on-surface-variant'
-                }`}
-              >
-                {metaAppId ? 'Configured' : 'Live Mode'}
-              </span>
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[20px] text-tertiary">workspace_premium</span>
-            <h3 className="font-headline-md text-headline-md text-on-surface font-bold">
-              Plan &amp; Channels
-            </h3>
-          </div>
-          <div className="space-y-2 text-body-sm text-on-surface-variant">
-            <p className="flex justify-between">
-              <span>Subscription Tier:</span>
-              <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary font-bold text-caption">
-                {planTier}
-              </span>
-            </p>
-            <p className="flex justify-between">
-              <span>Connected Channels:</span>
-              <strong className="text-on-surface">{accounts.length} Active</strong>
-            </p>
-            <p className="flex justify-between">
-              <span>Database Storage:</span>
-              <strong className="text-tertiary">PostgreSQL Live</strong>
-            </p>
-          </div>
-        </div>
       </div>
     </div>
   );
