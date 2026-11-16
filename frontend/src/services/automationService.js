@@ -36,7 +36,14 @@ export const automationService = {
   deleteDmFlow: async (id) => (await api.delete(`/api/automation/dm-flows/${id}/`)).data,
   testDmFlow: async (id, data) => (await api.post(`/api/automation/dm-flows/${id}/test/`, data)).data,
   getDmFlowPosts: async (accountId) => (await api.get('/api/automation/dm-flows/posts/', { params: { account: accountId } })).data,
-  getDmFlowSetup: async () => (await api.get('/api/automation/dm-flows/setup/')).data,
+  getDmFlowSetup: async (params = {}) => (await api.get('/api/automation/dm-flows/setup/', { params })).data,
+  uploadDmFile: async (file, onUploadProgress) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (await api.post('/api/automation/dm-flows/files/', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress,
+    })).data;
+  },
 
   getLogs: async (params = {}) => {
     const response = await api.get('/api/automation/logs/', { params });

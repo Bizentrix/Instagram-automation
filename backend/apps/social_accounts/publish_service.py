@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.notifications.models import Notification
 from apps.content.models import PostTarget
 from apps.scheduling.models import PublishingHistory
-from .meta_service import GRAPH_API_BASE, graph_base
+from .meta_service import GRAPH_API_BASE, GRAPH_API_VERSION, graph_base
 from .models import SocialAccount
 
 TRANSIENT_META_ERROR_CODES = {1, 2, 4, 17, 341}
@@ -201,8 +201,9 @@ def _host_on_facebook_cdn(account: SocialAccount, path: str, is_video: bool, mim
     if errors:
         raise MetaPublishError(f"Could not prepare the media for Instagram: {errors[-1]}", retryable=True)
     raise MetaPublishError(
-        "Instagram needs the photo/video at a public web address. Link this Instagram account to a "
-        "Facebook Page (and connect that Page in SocialSync), or set META_PUBLIC_MEDIA_BASE_URL in backend/.env.",
+        f"Photos for @{account.username.lstrip('@')} need a public web address (Instagram downloads them from the internet). "
+        "Fix once: run  winget install --id Cloudflare.cloudflared  then restart the backend - SocialSync starts the "
+        "tunnel by itself. (Or link this Instagram account to a Facebook Page.) Videos/Reels already work without this.",
         retryable=False,
     )
 
@@ -267,11 +268,40 @@ def _meta_request_with_retry(method: str, url: str, *, retry_delays=None, timeou
     raise MetaPublishError(f"Meta Graph API request failed: {last_exc}", retryable=True)
 
 
+def _upload_resumable_video(upload_uri: str, token: str, path: str, timeout: int = 600) -> None:
+    """Send the video bytes straight to Instagram (resumable upload) - no public URL needed."""
+    size = os.path.getsize(path)
+    with open(path, 'rb') as fh:
+        try:
+            resp = requests.post(
+                upload_uri,
+                headers={'Authorization': f'OAuth {token}', 'offset': '0', 'file_size': str(size)},
+                data=fh,
+                timeout=timeout,
+            )
+        except requests.RequestException as exc:
+            raise MetaPublishError(f"Network error uploading the video to Instagram: {exc}", retryable=True) from exc
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    if resp.status_code >= 400 or (isinstance(data, dict) and (data.get('error') or data.get('debug_info'))):
+        msg = ''
+        if isinstance(data, dict):
+            err = data.get('error') or data.get('debug_info') or {}
+            msg = err.get('message') if isinstance(err, dict) else str(err)
+        raise MetaPublishError(f"Instagram rejected the video upload: {msg or resp.status_code}", retryable=resp.status_code >= 500)
+
+
 def _publish_instagram(account: SocialAccount, token: str, caption: str, media_url: str,
                        format_type: str, post_target: PostTarget | None,
-                       poll_delays=None, retry_delays=None) -> tuple[str, str]:
+                       poll_delays=None, retry_delays=None, local_file=None) -> tuple[str, str]:
     ig_user_id = account.external_id or account.account_id
-    if not media_url:
+    is_video_post = format_type in ('reel', 'video') or (format_type == 'story' and local_file and local_file[1])
+    resumable_path = None
+    if not media_url and local_file and local_file[1]:
+        resumable_path = local_file[0]   # video on this PC -> resumable upload, no public URL needed
+    if not media_url and not resumable_path:
         raise MetaPublishError(
             "Instagram publishing requires a publicly reachable media URL "
             "(attach an https:// asset or configure META_PUBLIC_MEDIA_BASE_URL).",
@@ -279,7 +309,15 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
         )
 
     container_url = f"{graph_base(account)}/{ig_user_id}/media"
-    if format_type == 'reel' or format_type == 'video':
+    if resumable_path:
+        payload = {
+            'media_type': 'STORIES' if format_type == 'story' else 'REELS',
+            'upload_type': 'resumable',
+            'access_token': token,
+        }
+        if format_type != 'story':
+            payload.update({'caption': caption, 'share_to_feed': 'true'})
+    elif format_type == 'reel' or format_type == 'video':
         payload = {
             'media_type': 'REELS',
             'video_url': media_url,
@@ -310,10 +348,16 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
         post_target.container_id = container_id
         post_target.save(update_fields=['container_id', 'updated_at'])
 
-    # Step 2: Poll container status until FINISHED
+    if resumable_path:
+        upload_uri = c_resp.get('uri') or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_API_VERSION}/{container_id}"
+        _upload_resumable_video(upload_uri, token, resumable_path)
+
+    # Step 2: Poll container status until FINISHED (videos take longer to process)
     effective_poll_delays = poll_delays
     if effective_poll_delays is None:
-        effective_poll_delays = getattr(settings, 'META_CONTAINER_POLL_DELAYS', (2, 3, 5, 5, 5, 5))
+        effective_poll_delays = getattr(settings, 'META_CONTAINER_POLL_DELAYS', None) or (
+            (3, 5, 5) + (5,) * 40 if is_video_post else (2, 3, 5, 5, 5, 5)
+        )
 
     status_url = f"{graph_base(account)}/{container_id}"
     finished = False
@@ -376,12 +420,24 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
     if not post_id:
         raise MetaPublishError("Instagram media_publish did not return a post ID.", retryable=True)
 
-    permalink = (
-        f"https://www.instagram.com/reel/{post_id}/"
-        if format_type in ('reel', 'video')
-        else f"https://www.instagram.com/p/{post_id}/"
-    )
-    return post_id, permalink
+    return post_id, _instagram_permalink(account, post_id, token)
+
+
+def _instagram_permalink(account, media_id, token):
+    """Ask Instagram for the real post link (the media ID is not the URL code)."""
+    try:
+        resp = requests.get(
+            f"{graph_base(account)}/{media_id}",
+            params={'fields': 'permalink', 'access_token': token},
+            timeout=15,
+        )
+        link = (resp.json() or {}).get('permalink') if resp.ok else ''
+        if link:
+            return link
+    except Exception:  # noqa: BLE001 - the post is live; a missing link is not fatal
+        pass
+    username = (getattr(account, 'username', '') or '').lstrip('@')
+    return f"https://www.instagram.com/{username}/" if username else 'https://www.instagram.com/'
 
 
 def _publish_facebook(account: SocialAccount, token: str, caption: str, media_url: str,
@@ -580,13 +636,20 @@ def _publish_target_impl(
 
     from .demo_service import is_demo_account, simulate_publish
     local_file = None if resolved_url else _local_media_file(post)
+    if (resolved_url and not is_demo_account(account) and account.platform == 'instagram'
+            and not is_video and effective_format not in ('reel', 'video')):
+        # Public address available (tunnel): still fit the photo into Instagram's 4:5..1.91:1 range
+        local_img = _local_media_file(post)
+        if local_img and not local_img[1]:
+            fitted = _fit_image_for_instagram(local_img[0])
+            if fitted != local_img[0] and '/' in resolved_url:
+                resolved_url = f"{resolved_url.rsplit('/', 1)[0]}/{os.path.basename(fitted)}"
     if (not is_demo_account(account) and account.platform == 'instagram'
-            and not resolved_url and local_file):
-        # No public URL for this PC: host the file on Facebook's CDN via the linked Page
-        ig_path, ig_is_video, ig_mime = local_file
-        if not ig_is_video:
-            ig_path, ig_mime = _fit_image_for_instagram(ig_path), 'image/jpeg'
-        resolved_url = _host_on_facebook_cdn(account, ig_path, ig_is_video, ig_mime, retry_delays=retry_delays)
+            and not resolved_url and local_file and not local_file[1]):
+        # Photo on this PC and no public URL: host it on Facebook's CDN via the linked Page.
+        # (Videos don't need this - they are sent straight to Instagram with a resumable upload.)
+        ig_path = _fit_image_for_instagram(local_file[0])
+        resolved_url = _host_on_facebook_cdn(account, ig_path, False, 'image/jpeg', retry_delays=retry_delays)
 
     if is_demo_account(account):
         post_id, permalink = simulate_publish(account, post, post_target)
@@ -600,6 +663,7 @@ def _publish_target_impl(
             post_target,
             poll_delays=poll_delays,
             retry_delays=retry_delays,
+            local_file=local_file,
         )
     else:
         post_id, permalink = _publish_facebook(

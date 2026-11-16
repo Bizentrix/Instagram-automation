@@ -36,7 +36,7 @@ class DMFlowTests(APITestCase):
         self.assertIn('link', r.json()['error'].lower())
 
     def test_full_flow(self):
-        fid = self._create()
+        fid = self._create(opening_dm={'enabled': True})
         _, _, logs = ingest_incoming_comment(self.acc, {'platform_comment_id': 'c1', 'content': 'Link pls',
                                                          'author_username': 'fan', 'post_ext_id': 'm1'})
         self.assertEqual([l.status for l in logs], ['success'])

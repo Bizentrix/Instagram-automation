@@ -815,3 +815,42 @@ def sync_connected_account(account_id, org=None):
     account.last_synced_at = timezone.now()
     account.save()
     return account
+
+
+def reconcile_deleted_posts(account, limit=50):
+    """
+    Posts SocialSync published but you later deleted on Instagram/Facebook: stop listing them as Sent.
+    Checks each published post id on Meta; 'does not exist' -> status 'cancelled' (Deleted on Instagram/Facebook).
+    Returns how many were found deleted.
+    """
+    from apps.content.models import PostTarget
+    if account.platform not in ("instagram", "facebook") or str(account.account_id).startswith("demo_"):
+        return 0
+    token = account.get_access_token()
+    if not token:
+        return 0
+    removed = 0
+    targets = (PostTarget.objects.filter(account=account, status="published")
+               .exclude(external_post_id="").order_by("-published_at")[:limit])
+    for t in targets:
+        try:
+            resp = requests.get(f"{graph_base(account)}/{t.external_post_id}",
+                                params={"fields": "id,permalink", "access_token": token}, timeout=10).json()
+        except (requests.RequestException, ValueError):
+            continue
+        err = resp.get("error") if isinstance(resp, dict) else None
+        if not err:
+            # Repair links saved in the old (wrong) format, e.g. instagram.com/p/<media id>/.
+            real = resp.get("permalink") if isinstance(resp, dict) else ""
+            if real and real != t.permalink:
+                t.permalink = real
+                t.save(update_fields=["permalink", "updated_at"])
+            continue
+        msg = str(err.get("message") or "").lower()
+        if err.get("code") == 100 and ("does not exist" in msg or err.get("error_subcode") == 33 or "unsupported get" in msg):
+            where = "Instagram" if account.platform == "instagram" else "Facebook"
+            t.status = "cancelled"
+            t.error_message = f"Deleted on {where}"
+            t.save(update_fields=["status", "error_message", "updated_at"])
+            removed += 1
+    return removed

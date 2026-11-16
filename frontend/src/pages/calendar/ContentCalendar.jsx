@@ -165,7 +165,7 @@ export default function ContentCalendar() {
   );
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'queued' | 'published' | 'reminders' | 'draft'
   const [tagFilter, setTagFilter] = useState('');
-  const [showQueueSlots, setShowQueueSlots] = useState(true);
+  const [showQueueSlots, setShowQueueSlots] = useState(false) // only real scheduled posts by default; empty queue slots can be turned on from the ⋮ menu;
   const [noDateOpen, setNoDateOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState(null); // 'granularity' | 'channels' | 'posts' | 'tags' | 'tz' | 'more' | null
 
@@ -374,9 +374,27 @@ export default function ContentCalendar() {
     await Promise.all([loadCalendarFeed(), fetchAccounts(), fetchHomeSummary()]);
   };
 
+  const handleRetrySchedule = async (scheduleId) => {
+    try {
+      const res = await schedulingService.retryScheduledPost(scheduleId);
+      const results = Array.isArray(res?.results) ? res.results : [];
+      const failed = results.filter((r) => r && r.success === false);
+      if (failed.length) {
+        showToast(failed[0].error || 'Publishing failed again. See the error on the post.', 'error');
+      } else {
+        showToast('Published! 🎉', 'success');
+        setInspectedEvent(null);
+      }
+    } catch (err) {
+      showToast(err?.response?.data?.error || 'Could not retry this post.', 'error');
+    }
+    await Promise.all([loadCalendarFeed(), fetchAccounts(), fetchHomeSummary()]);
+  };
+
   const fullCalendarEvents = useMemo(() => {
     const postEvents = events.map((ev) => ({
       ...ev,
+      end: ev.start ? new Date(new Date(ev.start).getTime() + 30 * 60000).toISOString() : undefined,
       editable: (ev.extendedProps?.status || '').toLowerCase() === 'queued',
       durationEditable: false,
       extendedProps: {
@@ -399,7 +417,35 @@ export default function ContentCalendar() {
         }))
       : [];
 
-    return [...postEvents, ...slotEvents];
+    // Everything in the same hour becomes ONE tidy card (no overlapping / cascading chips).
+    // A post that is alone in its hour stays a normal draggable chip.
+    const all = [...postEvents, ...slotEvents].filter((e) => e.start);
+    const buckets = new Map();
+    all.forEach((e) => {
+      const d = new Date(e.start);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(e);
+    });
+    const out = [];
+    buckets.forEach((items, key) => {
+      if (items.length === 1) {
+        out.push(items[0]);
+        return;
+      }
+      items.sort((a, b) => new Date(a.start) - new Date(b.start));
+      const hourStart = new Date(items[0].start);
+      hourStart.setMinutes(0, 0, 0);
+      out.push({
+        id: `group-${key}`,
+        start: hourStart.toISOString(),
+        end: new Date(hourStart.getTime() + 60 * 60000).toISOString(),
+        editable: false,
+        startEditable: false,
+        extendedProps: { kind: 'group', items },
+      });
+    });
+    return out;
   }, [events, emptySlots, showQueueSlots]);
 
   const handleFullCalendarEventDrop = async (dropInfo) => {
@@ -440,6 +486,7 @@ export default function ContentCalendar() {
   const handleFullCalendarEventClick = (clickInfo) => {
     const fcEv = clickInfo.event;
     const props = fcEv.extendedProps || {};
+    if (props.kind === 'group') return; // rows inside the group card handle their own clicks
     if (props.kind === 'slot' && props.slot) {
       const slot = props.slot;
       setQuickSlotTarget({
@@ -470,8 +517,83 @@ export default function ContentCalendar() {
     });
   };
 
+  const statusTone = (status) => {
+    const st = String(status || '').toLowerCase();
+    if (st === 'failed') return { row: 'bg-rose-50 border-rose-300 text-rose-800', dot: 'bg-rose-500', label: 'Failed' };
+    if (st === 'published' || st === 'completed') return { row: 'bg-emerald-50 border-emerald-300 text-emerald-800', dot: 'bg-emerald-500', label: 'Published' };
+    return { row: 'bg-surface-container border-primary/25 text-on-surface', dot: 'bg-primary', label: 'Queued' };
+  };
+
+  const openCalendarItem = (item) => {
+    const props = item.extendedProps || {};
+    if (props.kind === 'slot' && props.slot) {
+      const slot = props.slot;
+      setQuickSlotTarget({
+        accountId: slot.account_id,
+        dateKey: slot.date_key,
+        timeValue: `${pad2(slot.hour)}:${pad2(slot.minute)}`,
+      });
+      return;
+    }
+    const matched = events.find((e) => String(e.id) === String(props.schedule_id || item.id));
+    if (matched) setInspectedEvent(matched);
+  };
+
   const renderFullCalendarEvent = (arg) => {
     const props = arg.event.extendedProps || {};
+    if (props.kind === 'group') {
+      const rank = (i) => ({ failed: 0, queued: 1 }[String(i.extendedProps?.status || '').toLowerCase()] ?? 2);
+      const posts = props.items
+        .filter((i) => i.extendedProps?.kind === 'post')
+        .sort((a, b) => rank(a) - rank(b) || new Date(a.start) - new Date(b.start));
+      const slots = props.items.filter((i) => i.extendedProps?.kind === 'slot');
+      const failedN = posts.filter((i) => String(i.extendedProps?.status || '').toLowerCase() === 'failed').length;
+      return (
+        <div className="w-full h-full overflow-y-auto rounded-lg bg-surface-container-lowest border border-outline-variant/50 p-1 space-y-0.5 cursor-default">
+          {posts.length > 0 && (
+            <div className="flex items-center justify-between px-1 text-[9.5px] font-bold text-on-surface-variant">
+              <span>{posts.length} post{posts.length > 1 ? 's' : ''}</span>
+              {failedN > 0 && <span className="text-rose-600">{failedN} failed</span>}
+            </div>
+          )}
+          <div className={posts.length > 2 ? 'grid grid-cols-2 gap-0.5' : 'space-y-0.5'}>
+          {posts.map((it) => {
+            const t = statusTone(it.extendedProps?.status);
+            return (
+              <button
+                key={it.id}
+                type="button"
+                title={`${it.title || 'Post'} · ${t.label}`}
+                onClick={(e) => { e.stopPropagation(); openCalendarItem(it); }}
+                className={`w-full flex items-center gap-1 px-1 py-0.5 rounded-md border text-left cursor-pointer hover:brightness-95 ${t.row}`}
+              >
+                <ChannelBrandIcon platform={it.extendedProps?.platform || 'instagram'} size={12} rounded="rounded" />
+                <span className="text-[9.5px] font-bold tabular-nums truncate">{formatTimeInTz(it.start, displayTimezone).replace(' AM', 'a').replace(' PM', 'p')}</span>
+                <span className={`ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.dot}`} />
+              </button>
+            );
+          })}
+          </div>
+          {slots.length > 0 && (
+            <div className="flex flex-wrap items-center gap-0.5 pt-0.5">
+              {slots.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  title={`Empty ${it.extendedProps.slot.username} slot at ${it.extendedProps.slot.time_label} — click to schedule`}
+                  onClick={(e) => { e.stopPropagation(); openCalendarItem(it); }}
+                  className="flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-dashed border-outline-variant/75 hover:border-primary bg-surface-container-low/70 cursor-pointer"
+                >
+                  <ChannelBrandIcon platform={it.extendedProps.slot.platform} size={11} rounded="rounded" />
+                  <span className="material-symbols-outlined text-[11px] text-primary">add</span>
+                </button>
+              ))}
+              <span className="text-[9px] text-on-surface-variant ml-0.5">{slots[0].extendedProps.slot.time_label}</span>
+            </div>
+          )}
+        </div>
+      );
+    }
     if (props.kind === 'slot' && props.slot) {
       const slot = props.slot;
       return (
@@ -491,8 +613,15 @@ export default function ContentCalendar() {
     }
 
     const chipEvent = events.find((e) => String(e.id) === String(props.schedule_id || arg.event.id));
+    const st = String(props.status || '').toLowerCase();
+    const tone =
+      st === 'failed'
+        ? 'bg-rose-50 border-rose-300 hover:border-rose-500'
+        : st === 'published' || st === 'completed'
+          ? 'bg-emerald-50 border-emerald-300 hover:border-emerald-500'
+          : 'bg-surface-container border-primary/25 hover:border-primary';
     return (
-      <div className="group/chip relative w-full text-left px-2 py-1 rounded-lg bg-surface-container border border-primary/25 hover:border-primary shadow-2xs transition-all cursor-pointer flex items-center gap-1.5">
+      <div className={`group/chip relative w-full h-full overflow-hidden text-left px-2 py-1 rounded-lg border shadow-2xs transition-all cursor-pointer flex items-center gap-1.5 ${tone}`}>
         <button
           type="button"
           title="Delete post"
@@ -516,7 +645,9 @@ export default function ContentCalendar() {
               style={{ backgroundColor: props.color || '#4A3FD1' }}
             />
           </div>
-          <p className="text-[10px] text-on-surface-variant truncate">{arg.event.title}</p>
+          <p className={`text-[10px] truncate ${st === 'failed' ? 'text-rose-700 font-semibold' : 'text-on-surface-variant'}`}>
+            {st === 'failed' ? 'Failed · tap to retry' : arg.event.title}
+          </p>
         </div>
       </div>
     );
@@ -1004,6 +1135,7 @@ export default function ContentCalendar() {
             eventStartEditable
             selectable={false}
             dayMaxEvents={3}
+            eventMinHeight={30}
             height="640px"
             scrollTime="09:00:00"
             slotDuration="01:00:00"
@@ -1021,7 +1153,14 @@ export default function ContentCalendar() {
       ) : (
         /* BUFFER CHRONOLOGICAL LIST VIEW (Matches publish.buffer.com/schedule?tab=queue) */
         <div className="space-y-4">
-          {weekDays.map((day) => {
+          {weekDays.every((d) => d.dateKey !== todayKey && !((itemsByDay[d.dateKey]?.posts.length || 0) + (itemsByDay[d.dateKey]?.slots.length || 0))) && (
+            <div className="rounded-2xl bg-surface-container-lowest border border-outline-variant/35 px-4 py-10 text-center">
+              <span className="material-symbols-outlined text-[28px] text-on-surface-variant">event_available</span>
+              <p className="mt-1 text-sm font-semibold text-on-surface">Nothing scheduled this week</p>
+              <p className="text-xs text-on-surface-variant">Use the arrows to see other weeks, or create a new post.</p>
+            </div>
+          )}
+          {weekDays.filter((d) => d.dateKey === todayKey || (itemsByDay[d.dateKey]?.posts.length || 0) + (itemsByDay[d.dateKey]?.slots.length || 0) > 0).map((day) => {
             const bucket = itemsByDay[day.dateKey] || { posts: [], slots: [] };
             const isToday = day.dateKey === todayKey;
             const combinedItems = [
@@ -1219,6 +1358,7 @@ export default function ContentCalendar() {
           onShareNow={handleShareNow}
           onMoveToDraft={handleMoveToDraft}
           onDelete={handleDeleteSchedule}
+          onRetry={handleRetrySchedule}
         />
       )}
     </div>

@@ -988,9 +988,16 @@ class SyncAccountView(views.APIView):
         org = _get_request_org(request)
         try:
             acc = sync_connected_account(pk, org=org)
+            try:
+                from .meta_service import reconcile_deleted_posts
+                removed = reconcile_deleted_posts(acc)
+            except Exception:  # noqa: BLE001 - never fail the sync because of this check
+                removed = 0
             return Response({
                 'success': True,
-                'detail': f'Account {acc.username} synchronized with Meta Graph API.',
+                'removed_posts': removed,
+                'detail': f'Account {acc.username} synchronized with Meta Graph API.'
+                          + (f' {removed} post(s) you deleted on {acc.platform.title()} were removed from Sent.' if removed else ''),
                 'account': SocialAccountSerializer(acc).data,
             }, status=status.HTTP_200_OK)
         except SocialAccount.DoesNotExist:
@@ -1294,7 +1301,9 @@ class HomeSummaryView(views.APIView):
         posting_goals_count = sum(1 for count in posts_by_week.values() if count >= goal_target)
         posting_goal_progress = min(100, round((posts_this_week / goal_target) * 100)) if goal_target > 0 else 0
 
-        visible_comments = Comment.objects.filter(organization=org, is_hidden=False).select_related('social_account').order_by('-created_at')
+        visible_comments = (Comment.objects.filter(organization=org, is_hidden=False, social_account__is_active=True)
+                            .exclude(social_account__status='disconnected')
+                            .select_related('social_account').order_by('-created_at'))
         total_comments = visible_comments.count()
         replied_comments = visible_comments.filter(replies__isnull=False).distinct().count()
         comment_score = round((replied_comments / total_comments) * 100) if total_comments > 0 else 0
@@ -1410,9 +1419,11 @@ class AccountOverviewView(views.APIView):
             stats = PostAnalytics.objects.filter(account=acc, post=t.post).aggregate(
                 likes=Max('likes'), comments=Max('comments'), reach=Max('reach'),
                 shares=Max('shares'), saves=Max('saves'))
+            sched = t.post.schedules.order_by('-id').first() if t.post_id else None
             return {
                 'target_id': t.id,
                 'post_id': t.post_id,
+                'schedule_id': sched.id if sched else None,
                 'caption': (t.custom_caption or t.post.caption_text or '')[:400],
                 'post_type': t.post.post_type,
                 'status': t.status,

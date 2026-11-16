@@ -243,9 +243,11 @@ class Step3MediaAndAICaptionTests(TestCase):
                 'topic': 'Product launch announcement',
                 'tone': 'Viral Hook',
             }, format='json')
-            self.assertEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-            self.assertEqual(res.data['code'], 'rate_limited')
-            self.assertIn('retry_after', res.data)
+            # Gemini out of quota -> built-in AI still returns captions (no error for the user)
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['ai_engine'], 'builtin')
+            self.assertTrue(res.data['variations'])
+            self.assertIn('Gemini is unavailable', res.data['ai_note'])
 
     def test_media_and_ai_endpoint_organization_isolation(self):
         with override_settings(MEDIA_ROOT=self.temp_media.name):
@@ -269,3 +271,40 @@ class Step3MediaAndAICaptionTests(TestCase):
             self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
             self.assertFalse(MediaAsset.objects.filter(id=asset_id).exists())
 
+
+
+from rest_framework.test import APITestCase  # noqa: E402
+
+
+class MediaDeleteCleanupTests(APITestCase):
+    def test_delete_removes_file_and_blocks_scheduled(self):
+        import shutil, tempfile
+        from django.core.files.base import ContentFile
+        from django.test import override_settings
+        from django.contrib.auth import get_user_model
+        from apps.accounts.models import Organization, UserProfile
+        from apps.content.models import MediaAsset, Post, PostMedia
+        tmp = tempfile.mkdtemp()
+        try:
+            with override_settings(MEDIA_ROOT=tmp):
+                org = Organization.objects.create(name='O')
+                user = get_user_model().objects.create_user(username='m', email='m@x.com', password='pw12345!')
+                prof, _ = UserProfile.objects.get_or_create(user=user, defaults={'organization': org})
+                prof.organization = org
+                prof.save()
+                self.client.force_authenticate(user)
+                a = MediaAsset(organization=org, filename='a.jpg')
+                a.file.save('a.jpg', ContentFile(b'x'), save=True)
+                path = a.file.path
+                b = MediaAsset(organization=org, filename='b.jpg')
+                b.file.save('b.jpg', ContentFile(b'y'), save=True)
+                post = Post.objects.create(organization=org, title='t', caption_text='c', status='scheduled')
+                PostMedia.objects.create(organization=org, post=post, media_file=b)
+                self.assertEqual(self.client.delete(f'/api/media/{a.id}/').status_code, 204)
+                import os
+                self.assertFalse(os.path.exists(path))
+                r = self.client.delete(f'/api/media/{b.id}/')
+                self.assertEqual(r.status_code, 409)
+                self.assertIn('scheduled', r.json()['error'])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

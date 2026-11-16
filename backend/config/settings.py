@@ -218,6 +218,10 @@ META_INSTAGRAM_LOGIN_CONFIG_ID = os.getenv('META_INSTAGRAM_LOGIN_CONFIG_ID', '')
 META_REDIRECT_URI = os.getenv('META_REDIRECT_URI', 'http://localhost:5173/social-accounts')
 META_PUBLIC_MEDIA_BASE_URL = os.getenv('META_PUBLIC_MEDIA_BASE_URL', '')
 META_WEBHOOK_VERIFY_TOKEN = os.getenv('META_WEBHOOK_VERIFY_TOKEN', '')
+if not META_WEBHOOK_VERIFY_TOKEN:
+    # No token in .env: derive a stable one from SECRET_KEY (SocialSync registers it with Meta itself)
+    import hashlib as _hashlib
+    META_WEBHOOK_VERIFY_TOKEN = 'ss_' + _hashlib.sha256(f'webhook:{SECRET_KEY}'.encode()).hexdigest()[:24]
 # Public https address of this backend (e.g. an ngrok/cloudflared tunnel) - used for webhooks + link tracking
 PUBLIC_BASE_URL = os.getenv('PUBLIC_BASE_URL', '').rstrip('/')
 # Demo Mode: on automatically when META_APP_ID/SECRET are empty. Set DEMO_MODE=False to disable.

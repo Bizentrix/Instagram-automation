@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APITestCase
 
 from apps.accounts.models import BrandVoiceSettings, Organization, TeamMember, UserProfile
 from apps.ai_assistant.models import AIInsight
@@ -325,3 +325,26 @@ class Step7AIInsightsTests(TestCase):
             res_rate = self.client.post('/api/ai/insights/', {'range': '30d', 'refresh': True}, format='json')
             self.assertEqual(res_rate.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
             self.assertEqual(res_rate.data['code'], 'rate_limited')
+
+
+class CaptionFallbackTests(APITestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from apps.accounts.models import Organization, UserProfile
+        self.org = Organization.objects.create(name='FallbackOrg')
+        self.user = User.objects.create_user(username='fb', email='fb@x.com', password='pw12345!')
+        prof, _ = UserProfile.objects.get_or_create(user=self.user)
+        prof.organization = self.org
+        prof.save()
+        self.client.force_authenticate(self.user)
+
+    def test_gemini_failure_still_returns_captions(self):
+        from unittest import mock
+        from apps.ai_assistant import views as ai_views
+        from apps.ai_assistant.gemini_service import GeminiServiceError
+        with mock.patch.object(ai_views, 'generate_ai_captions', side_effect=GeminiServiceError('quota exceeded')):
+            r = self.client.post('/api/ai/caption/', {'topic': 'pink roses'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['ai_engine'], 'builtin')
+        self.assertTrue(r.json()['variations'])
+        self.assertIn('quota exceeded', r.json()['ai_note'])

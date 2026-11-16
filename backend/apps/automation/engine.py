@@ -98,7 +98,16 @@ def rule_matches_comment(rule: AutomationRule, comment: Comment) -> bool:
         from .models import DMFlowRun
         if comment.sentiment == 'spam' or not keywords:
             return False
-        posts = [str(p) for p in (rule.post_ids or []) if str(p).strip()]
+        # Never DM people for comments made before this automation existed, and respect
+        # Meta's limit: a private reply is only allowed within 7 days of the comment.
+        when = comment.external_created_at or comment.created_at
+        if when:
+            from datetime import timedelta
+            from django.utils import timezone as dj_tz
+            started = rule.created_at - timedelta(minutes=2) if rule.created_at else None
+            if (started and when < started) or when < dj_tz.now() - timedelta(days=7):
+                return False
+        posts =[str(p) for p in (rule.post_ids or []) if str(p).strip()]
         if posts and str(comment.post_id or '') not in posts:
             return False
         flow = merged_flow(rule)

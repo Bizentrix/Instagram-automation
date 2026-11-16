@@ -21,6 +21,27 @@ function buildIdeaComposerText(idea) {
   return body || title;
 }
 
+// Posts = photos · Reels = vertical videos up to 3 min (Instagram's Reel shape) · Videos = all other videos
+function mediaKind(item) {
+  const type = item?.file_type || 'image';
+  if (type !== 'video') return 'post';
+  const w = Number(item?.width) || 0;
+  const h = Number(item?.height) || 0;
+  let dur = Number(item?.duration_seconds) || 0;
+  if (!dur && typeof item?.duration === 'string' && item.duration.includes(':')) {
+    const [m, sec] = item.duration.split(':').map(Number);
+    dur = (m || 0) * 60 + (sec || 0);
+  }
+  const vertical = w && h ? h > w : false;
+  return vertical && (!dur || dur <= 180) ? 'reel' : 'video';
+}
+
+const KIND_META = {
+  post: { label: 'Posts', badge: 'Post', icon: 'image', empty: 'No photo posts yet. Upload a photo (JPG, PNG, WEBP).' },
+  reel: { label: 'Reels', badge: 'Reel', icon: 'movie', empty: 'No Reels yet. Upload a vertical video (9:16) up to 3 minutes.' },
+  video: { label: 'Videos', badge: 'Video', icon: 'videocam', empty: 'No videos yet. Upload a landscape/square video, or one longer than 3 minutes.' },
+};
+
 export default function ContentLibrary() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -32,7 +53,7 @@ export default function ContentLibrary() {
   ); // 'media' | 'drafts' | 'ai'
   const [ideas, setIdeas] = useState([]);
   const [mediaList, setMediaList] = useState([]);
-  const [filterType, setFilterType] = useState('all');
+  const [filterType, setFilterType] = useState('post');
   const [viewMode, setViewMode] = useState('grid');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
@@ -67,7 +88,7 @@ export default function ContentLibrary() {
   const handleSectionChange = (tab) => {
     setSectionTab(tab);
     setSearchParams({ tab }, { replace: true });
-    setFilterType('all');
+    setFilterType(tab === 'media' ? 'post' : 'all');
     setSelectedIds([]);
   };
 
@@ -87,7 +108,7 @@ export default function ContentLibrary() {
   const filteredMedia = useMemo(() => {
     const q = search.trim().toLowerCase();
     return mediaList.filter((item) => {
-      const matchesType = filterType === 'all' || item.file_type === filterType;
+      const matchesType = filterType === 'all' || mediaKind(item) === filterType;
       const tags = Array.isArray(item.tags) ? item.tags : [];
       const matchesSearch =
         !q ||
@@ -106,6 +127,7 @@ export default function ContentLibrary() {
     if (!files || files.length === 0) return;
     setIsUploading(true);
     let successCount = 0;
+    let lastKind = 'post';
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       setUploadProgress(Math.round(((i + 0.1) / files.length) * 100));
@@ -117,15 +139,16 @@ export default function ContentLibrary() {
           }
         });
         setMediaList((prev) => [data, ...prev]);
+        lastKind = mediaKind(data);
         successCount++;
       } catch (err) {
         showToast(formatMediaError(err), 'error');
       }
     }
     setSectionTab('media');
-    setFilterType('all');
+    setFilterType(lastKind);
     if (successCount > 0) {
-      showToast(`Uploaded ${successCount} file${successCount === 1 ? '' : 's'} to Media Vault`, 'success');
+      showToast(`Uploaded ${successCount} file${successCount === 1 ? '' : 's'} — saved under ${KIND_META[lastKind].label}`, 'success');
     }
     setUploadProgress(null);
     setIsUploading(false);
@@ -207,7 +230,19 @@ export default function ContentLibrary() {
     }
   };
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const confirmTimer = React.useRef(null);
+
   const handleDeleteMedia = async (mediaId) => {
+    // First click arms the button ("Delete?"), second click within 4 s deletes.
+    if (confirmDeleteId !== mediaId) {
+      setConfirmDeleteId(mediaId);
+      clearTimeout(confirmTimer.current);
+      confirmTimer.current = setTimeout(() => setConfirmDeleteId(null), 4000);
+      return;
+    }
+    clearTimeout(confirmTimer.current);
+    setConfirmDeleteId(null);
     try {
       await contentService.deleteMedia(mediaId);
       setMediaList((prev) => prev.filter((m) => m.id !== mediaId));
@@ -238,6 +273,12 @@ export default function ContentLibrary() {
     );
   };
 
+  const kindCounts = useMemo(() => {
+    const c = { post: 0, reel: 0, video: 0 };
+    mediaList.forEach((m) => { c[mediaKind(m)] += 1; });
+    return c;
+  }, [mediaList]);
+
   const filterOptions =
     sectionTab === 'drafts'
       ? [
@@ -247,10 +288,10 @@ export default function ContentLibrary() {
         { id: 'story', label: 'Stories' },
       ]
       : [
-        { id: 'all', label: `All Media (${mediaList.length})` },
-        { id: 'image', label: 'Images' },
-        { id: 'video', label: 'Videos/Reels' },
-        { id: 'carousel', label: 'Carousels' },
+        { id: 'post', icon: 'image', label: `Posts (${kindCounts.post})` },
+        { id: 'reel', icon: 'movie', label: `Reels (${kindCounts.reel})` },
+        { id: 'video', icon: 'videocam', label: `Videos (${kindCounts.video})` },
+        { id: 'all', icon: 'apps', label: `All (${mediaList.length})` },
       ];
 
   return (
@@ -342,7 +383,10 @@ export default function ContentLibrary() {
                       : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                 >
-                  {tab.label}
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    {tab.icon && <span className="material-symbols-outlined text-[16px]">{tab.icon}</span>}
+                    {tab.label}
+                  </span>
                 </button>
               ))}
             </div>
@@ -510,12 +554,14 @@ export default function ContentLibrary() {
               ) : filteredMedia.length === 0 ? (
               <div className="p-10 rounded-2xl bg-surface-container-lowest border border-dashed border-outline-variant/50 text-center space-y-3">
                 <div className="w-12 h-12 mx-auto rounded-2xl bg-primary/12 text-primary flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[24px]">perm_media</span>
+                  <span className="material-symbols-outlined text-[24px]">{KIND_META[filterType]?.icon || 'perm_media'}</span>
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-on-surface">Media vault is empty</h3>
+                  <h3 className="text-base font-bold text-on-surface">
+                    {mediaList.length === 0 ? 'Media vault is empty' : `No ${KIND_META[filterType]?.label.toLowerCase() || 'files'} here${search ? ' for this search' : ''}`}
+                  </h3>
                   <p className="text-xs text-on-surface-variant mt-1">
-                    Upload an image or video to store it and reuse it across scheduled posts.
+                    {KIND_META[filterType]?.empty || 'Upload an image or video to store it and reuse it across scheduled posts.'}
                   </p>
                 </div>
               </div>
@@ -550,7 +596,7 @@ export default function ContentLibrary() {
                           />
                         )}
                         <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-xs text-white text-[11px] font-semibold uppercase">
-                          {norm.fileType}{norm.duration ? ` • ${norm.duration}` : ''}
+                          {KIND_META[mediaKind(item)].badge}{norm.duration ? ` • ${norm.duration}` : ''}
                         </span>
                         <button
                           type="button"
@@ -613,10 +659,11 @@ export default function ContentLibrary() {
                           <button
                             type="button"
                             onClick={() => handleDeleteMedia(item.id)}
-                            className="p-1 text-on-surface-variant hover:text-error transition-colors cursor-pointer"
-                            title="Delete Asset"
+                            className={`p-1 rounded-md transition-colors cursor-pointer inline-flex items-center gap-0.5 ${confirmDeleteId === item.id ? 'bg-error text-on-error px-2 text-[11px] font-semibold' : 'text-on-surface-variant hover:text-error'}`}
+                            title={confirmDeleteId === item.id ? 'Click again to delete' : 'Delete'}
                           >
                             <span className="material-symbols-outlined text-[16px]">delete</span>
+                            {confirmDeleteId === item.id && 'Delete?'}
                           </button>
                         </div>
                       </div>
@@ -664,9 +711,11 @@ export default function ContentLibrary() {
                         <button
                           type="button"
                           onClick={() => handleDeleteMedia(item.id)}
-                          className="p-1 text-on-surface-variant hover:text-error cursor-pointer"
+                          className={`p-1 rounded-md cursor-pointer inline-flex items-center gap-0.5 ${confirmDeleteId === item.id ? 'bg-error text-on-error px-2 text-[11px] font-semibold' : 'text-on-surface-variant hover:text-error'}`}
+                          title={confirmDeleteId === item.id ? 'Click again to delete' : 'Delete'}
                         >
                           <span className="material-symbols-outlined text-[18px]">delete</span>
+                          {confirmDeleteId === item.id && 'Delete?'}
                         </button>
                       </div>
                     </div>

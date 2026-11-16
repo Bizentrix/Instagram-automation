@@ -32,6 +32,7 @@ from .models import AutomationRule, DMFlowRun
 logger = logging.getLogger(__name__)
 
 POSTBACK_PREFIX = 'SSFLOW:'
+FILE_POSTBACK_PREFIX = 'SSFILE:'   # 'Send me the file' button in an instant DM
 BUTTON_MAX = 20
 TEXT_MAX = 640
 
@@ -43,13 +44,16 @@ def default_flow() -> dict:
         'public_reply': {
             'enabled': True,
             'replies': [
-                'Great! Check your message \U0001F4E9',
-                'Sent you a message! Check it out!',
-                'Done ✅ Check your DMs',
+                'Great! Check your DMs \U0001F4E9 (look in Message Requests if you don\'t see it)',
+                'Sent you a message! Check your DM requests \U0001F4E9',
+                'Done ✅ Check your DMs (or Message Requests)',
             ],
         },
         'opening_dm': {
-            'enabled': True,            # False = send the link straight away
+            # False (default) = "Instant": the link is in the very first DM, so people who never
+            # messaged you get it even while the DM waits in their Message Requests.
+            # True = "Tap first" (ManyChat style): they tap a button, then get link + file.
+            'enabled': False,
             'text': "Hey there! I'm so happy you're here, thanks so much for your interest \U0001F60A\n\n"
                     "Click below and I'll send you the link in just a sec ✨",
             'button': 'Send me the link',
@@ -63,6 +67,8 @@ def default_flow() -> dict:
             'text': 'Here you go! Tap below to open it \U0001F447',
             'url': '',
             'button': 'Open',
+            'file_button': 'Send me the file',
+            'file': None,               # {'path','name','kind','size'} uploaded via /dm-files/
         },
     }
 
@@ -82,14 +88,19 @@ def validate_flow(flow: dict) -> list[str]:
     errors = []
     link = flow.get('link_dm') or {}
     url = str(link.get('url') or '').strip()
-    if not re.match(r'^https?://\S+\.\S+', url):
-        errors.append('Add the link to send (it must start with https://).')
+    has_file = bool(isinstance(link.get('file'), dict) and link['file'].get('path'))
+    if url and not re.match(r'^https?://\S+\.\S+', url):
+        errors.append('The link must start with https://')
+    if not url and not has_file:
+        errors.append('Add a link or attach a file to send.')
     if not str(link.get('text') or '').strip():
         errors.append('Write the message that goes with the link.')
     for key, label in (('opening_dm', 'first DM'), ('follow_gate', 'follow message'), ('link_dm', 'link message')):
         step = flow.get(key) or {}
         if key != 'link_dm' and not step.get('enabled'):
             continue
+        if key == 'link_dm' and not url:
+            continue  # file only: no button needed
         if len(str(step.get('text') or '')) > TEXT_MAX:
             errors.append(f'The {label} is too long (max {TEXT_MAX} characters).')
         btn = str(step.get('button') or '').strip()
@@ -97,6 +108,8 @@ def validate_flow(flow: dict) -> list[str]:
             errors.append(f'The {label} needs a button label.')
         elif len(btn) > BUTTON_MAX:
             errors.append(f'The {label} button label must be {BUTTON_MAX} characters or less.')
+    if len(str(link.get('file_button') or '')) > BUTTON_MAX:
+        errors.append(f'The file button label must be {BUTTON_MAX} characters or less.')
     pr = flow.get('public_reply') or {}
     if pr.get('enabled') and not [r for r in pr.get('replies') or [] if str(r).strip()]:
         errors.append('Add at least one public reply, or switch public replies off.')
@@ -178,21 +191,73 @@ def _is_following(account: SocialAccount, user_id: str) -> bool:
 
 def tracked_url(run: DMFlowRun, url: str) -> str:
     base = (getattr(settings, 'PUBLIC_BASE_URL', '') or '').rstrip('/')
-    if not base:
+    # A temporary tunnel address changes on every restart; a tracked link through it would
+    # break later, so send the real link instead (opens are then not counted).
+    if not base or getattr(settings, 'PUBLIC_BASE_URL_IS_TEMPORARY', False):
         return url
     return f'{base}/api/automation/r/{run.token}/'
 
 
 # ---------------------------------------------------------------- flow steps
 
+FILE_KINDS = {
+    'pdf': 'file',
+    'png': 'image', 'jpg': 'image', 'jpeg': 'image', 'webp': 'image',
+    'mp4': 'video', 'mov': 'video', 'webm': 'video',
+    'mp3': 'audio', 'm4a': 'audio', 'aac': 'audio', 'wav': 'audio',
+}
+FILE_MAX_BYTES = {'image': 8 * 1024 * 1024, 'video': 25 * 1024 * 1024,
+                  'audio': 25 * 1024 * 1024, 'file': 25 * 1024 * 1024}
+
+
+def public_file_url(file_info: dict) -> str:
+    """Address Meta downloads the attachment from (needs the public tunnel / PUBLIC_BASE_URL)."""
+    base = (getattr(settings, 'PUBLIC_BASE_URL', '') or getattr(settings, 'META_PUBLIC_MEDIA_BASE_URL', '') or '').rstrip('/')
+    path = str((file_info or {}).get('path') or '').lstrip('/')
+    if not base or not path:
+        return ''
+    media = (getattr(settings, 'MEDIA_URL', '/media/') or '/media/').strip('/')
+    return f'{base}/{media}/{path}'
+
+
+def _send_file(account: SocialAccount, recipient: dict, file_info: dict) -> str:
+    if _is_demo(account):
+        return f'demo_file_{secrets.token_hex(4)}'
+    url = public_file_url(file_info)
+    if not url:
+        raise MetaCommentGraphError(
+            'The file could not be sent: SocialSync has no public web address yet. '
+            'Restart the backend so the tunnel starts (Instagram downloads the file from it).', status_code=502)
+    kind = file_info.get('kind') or 'file'
+    return _send_message(account, recipient, {'attachment': {'type': kind, 'payload': {'url': url}}})
+
+
 def _send_link(run: DMFlowRun, flow: dict, recipient: dict) -> None:
     link = flow['link_dm']
     text = _personalise(link.get('text'), run.commenter_username)
-    _send_buttons(run.account, recipient, text, [{
-        'type': 'web_url',
-        'url': tracked_url(run, link.get('url')),
-        'title': (link.get('button') or 'Open')[:BUTTON_MAX],
-    }])
+    url = str(link.get('url') or '').strip()
+    file_info = link.get('file') if isinstance(link.get('file'), dict) and link['file'].get('path') else None
+    # A private reply (recipient = comment_id) may contain only ONE message until the person
+    # answers; after their button tap (recipient = their id) we can send several.
+    one_message_only = 'comment_id' in recipient
+    if file_info and not url and one_message_only:
+        _send_file(run.account, recipient, file_info)          # the file itself is the one message
+    else:
+        if url:
+            buttons = [{
+                'type': 'web_url',
+                'url': tracked_url(run, url),
+                'title': (link.get('button') or 'Open')[:BUTTON_MAX],
+            }]
+            if file_info and one_message_only:
+                # Only one message is allowed before they answer: offer the file as a 2nd button
+                buttons.append({'type': 'postback', 'title': (link.get('file_button') or 'Send me the file')[:BUTTON_MAX],
+                                'payload': f'{FILE_POSTBACK_PREFIX}{run.id}'})
+            _send_buttons(run.account, recipient, text, buttons)
+        elif text:
+            _send_message(run.account, recipient, {'text': text[:TEXT_MAX]})
+        if file_info and not one_message_only:
+            _send_file(run.account, recipient, file_info)
     run.stage = 'link_sent'
     run.link_sent_at = timezone.now()
 
@@ -249,10 +314,13 @@ def start_flow(rule: AutomationRule, comment: Comment, *, is_test: bool = False)
 
 def handle_postback(account: SocialAccount, sender_id: str, payload: str) -> DMFlowRun | None:
     """Step 4/5: the person tapped a button in our DM."""
-    if not str(payload or '').startswith(POSTBACK_PREFIX):
+    payload = str(payload or '')
+    if payload.startswith(FILE_POSTBACK_PREFIX):
+        return _handle_file_postback(account, sender_id, payload)
+    if not payload.startswith(POSTBACK_PREFIX):
         return None
     try:
-        run_id = int(str(payload)[len(POSTBACK_PREFIX):])
+        run_id = int(payload[len(POSTBACK_PREFIX):])
     except ValueError:
         return None
     run = DMFlowRun.objects.filter(pk=run_id, account=account).select_related('rule', 'account').first()
@@ -275,6 +343,29 @@ def handle_postback(account: SocialAccount, sender_id: str, payload: str) -> DMF
         run.error = ''
     except MetaCommentGraphError as exc:
         run.stage = 'failed'
+        run.error = getattr(exc, 'message', str(exc))
+    run.save()
+    return run
+
+
+def _handle_file_postback(account: SocialAccount, sender_id: str, payload: str) -> DMFlowRun | None:
+    """They tapped 'Send me the file' in an instant DM: the chat is open now, so send the file."""
+    try:
+        run_id = int(payload[len(FILE_POSTBACK_PREFIX):])
+    except ValueError:
+        return None
+    run = DMFlowRun.objects.filter(pk=run_id, account=account).select_related('rule', 'account').first()
+    if not run:
+        return None
+    link = merged_flow(run.rule)['link_dm']
+    run.recipient_id = sender_id or run.recipient_id
+    if not run.clicked_at:
+        run.clicked_at = timezone.now()
+    try:
+        if isinstance(link.get('file'), dict) and link['file'].get('path'):
+            _send_file(account, {'id': run.recipient_id}, link['file'])
+        run.error = ''
+    except MetaCommentGraphError as exc:
         run.error = getattr(exc, 'message', str(exc))
     run.save()
     return run
@@ -320,6 +411,9 @@ def subscribe_account_webhooks(account: SocialAccount) -> tuple[bool, str]:
         fields = 'feed,messages,messaging_postbacks'
     elif account.connection_source == 'instagram_login':
         url = f'{graph_base(account)}/me/subscribed_apps'
+        fields = 'comments,messages,messaging_postbacks'
+    elif account.connection_source == 'meta_unified' and not account.linked_page_id:
+        url = f'{graph_base(account)}/{account.external_id or account.account_id}/subscribed_apps'
         fields = 'comments,messages,messaging_postbacks'
     else:
         if not account.linked_page_id:

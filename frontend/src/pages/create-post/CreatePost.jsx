@@ -66,6 +66,13 @@ export default function CreatePost() {
   const [aspectRatio, setAspectRatio] = useState('4:5');
   const [locationTag, setLocationTag] = useState('');
   const [showCustomSchedule, setShowCustomSchedule] = useState(false);
+  const schedulePickerRef = useRef(null);
+  useEffect(() => {
+    // The picker opens near the bottom of the form: bring it into view so the click visibly does something
+    if (showCustomSchedule) {
+      requestAnimationFrame(() => schedulePickerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    }
+  }, [showCustomSchedule]);
   const [customDate, setCustomDate] = useState(
     new Date(Date.now() + 86400000).toISOString().split('T')[0]
   );
@@ -1041,7 +1048,7 @@ export default function CreatePost() {
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {aiCaptionMeta?.imageUnderstood && (
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 text-[11px] font-semibold">
-                      Written from your photo
+                      {mediaType === 'video' ? 'Written from your video' : 'Written from your photo'}
                     </span>
                   )}
                 </div>
@@ -1306,7 +1313,7 @@ export default function CreatePost() {
 
           {/* Inline Custom Schedule Picker (when Schedule Post clicked) */}
           {showCustomSchedule && (
-            <div className="p-4 rounded-xl bg-surface-container-lowest border border-primary/35 shadow-sm space-y-3">
+            <div ref={schedulePickerRef} className="p-4 rounded-xl bg-surface-container-lowest border border-primary/35 shadow-sm space-y-3 scroll-mb-28">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-on-surface">Choose Custom Date &amp; Time</span>
                 <button
@@ -1358,7 +1365,7 @@ export default function CreatePost() {
           )}
 
           {/* Buffer 4-Action Dispatch Bar */}
-          <div className="p-3.5 rounded-xl bg-surface-container-lowest/95 backdrop-blur-md border border-outline-variant/40 shadow-md sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="p-3.5 rounded-xl bg-surface-container-lowest/95 backdrop-blur-md border border-outline-variant/40 shadow-md xl:sticky xl:bottom-3 z-20 flex flex-wrap items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={handleSaveDraft}

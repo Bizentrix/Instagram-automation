@@ -30,6 +30,20 @@ def resolve_scoped_account(org, raw_account):
     return account
 
 
+def _user_timezone(org, account):
+    """The time zone the user schedules in (saved with their posts), so the AI's
+    'best time' matches the peak time shown when scheduling."""
+    try:
+        from apps.content.models import Post
+        tz = (Post.objects.filter(organization=org).exclude(timezone__in=('', 'UTC'))
+              .order_by('-id').values_list('timezone', flat=True).first())
+        if tz:
+            return tz
+    except Exception:  # noqa: BLE001
+        pass
+    return getattr(account, 'timezone', None) or 'UTC'
+
+
 def _extract_best_time_context(org, account_obj=None):
     target_account = account_obj
     if target_account is None:
@@ -41,7 +55,9 @@ def _extract_best_time_context(org, account_obj=None):
         )
     if not target_account:
         return []
-    info = compute_best_times_for_account(target_account, include_platform_summary=False)
+    info = compute_best_times_for_account(
+        target_account, tz_name=_user_timezone(org, target_account), include_platform_summary=False,
+    )
     slots = info.get('top_slots') or []
     return [
         {

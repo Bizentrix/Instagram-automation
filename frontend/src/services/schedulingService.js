@@ -65,6 +65,12 @@ export const schedulingService = {
     return response.data;
   },
 
+  // Publish a scheduled/failed post again right now
+  retryScheduledPost: async (scheduleId) => {
+    const response = await api.patch(`/api/scheduling/${scheduleId}/`, { action: 'share_now' });
+    return response.data;
+  },
+
   deleteScheduledPost: async (scheduleId, postId = null) => {
     if (postId) {
       const response = await api.delete(`/api/posts/${postId}/`);

@@ -81,7 +81,12 @@ class MediaAssetListView(views.APIView):
         if isinstance(raw_tags, list):
             tags = [str(t).strip() for t in raw_tags if str(t).strip()]
         else:
-            tags = ['#Uploaded', '#Reel'] if file_type == 'video' else ['#Uploaded', '#Visual']
+            if file_type == 'video':
+                # Same rule as the Content Library tabs: vertical and up to 3 minutes = Reel, else Video
+                is_reel = bool(width and height and height > width and (not duration_seconds or duration_seconds <= 180))
+                tags = ['#Uploaded', '#Reel' if is_reel else '#Video']
+            else:
+                tags = ['#Uploaded', '#Post']
 
         asset = MediaAsset(
             organization=org,
@@ -114,8 +119,22 @@ class MediaAssetListView(views.APIView):
         item = MediaAsset.objects.filter(id=media_id, organization=org).first()
         if not item:
             return Response({'error': 'Media asset not found.'}, status=status.HTTP_404_NOT_FOUND)
+        in_use = _media_in_use_message(item)
+        if in_use:
+            return Response({'error': in_use}, status=status.HTTP_409_CONFLICT)
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+
+def _media_in_use_message(item):
+    """A file used by a post that is still waiting to go out must not be deleted (the post would fail)."""
+    waiting = item.postmedia_set.filter(post__status__in=('scheduled', 'publishing')).select_related('post').first() \
+        if hasattr(item, 'postmedia_set') else None
+    if waiting:
+        when = waiting.post.scheduled_at.strftime('%b %d, %H:%M') if waiting.post.scheduled_at else 'soon'
+        return f'This file is used by a post scheduled for {when}. Delete or reschedule that post first.'
+    return ''
 
 
 # Compatibility alias for existing URL/view imports
@@ -137,6 +156,9 @@ class MediaAssetDetailView(views.APIView):
         item = MediaAsset.objects.filter(id=pk, organization=org).first()
         if not item:
             return Response({'error': 'Media asset not found.'}, status=status.HTTP_404_NOT_FOUND)
+        in_use = _media_in_use_message(item)
+        if in_use:
+            return Response({'error': in_use}, status=status.HTTP_409_CONFLICT)
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 

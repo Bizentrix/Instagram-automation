@@ -12,14 +12,14 @@ const BTN_MAX = 20;
 const DEFAULT_FLOW = {
   match: 'contains',
   once_per_user: true,
-  public_reply: { enabled: true, replies: ['Great! Check your message 📩', 'Sent you a message! Check it out!', 'Done ✅ Check your DMs'] },
+  public_reply: { enabled: true, replies: ["Great! Check your DMs 📩 (look in Message Requests if you don't see it)", 'Sent you a message! Check your DM requests 📩', 'Done ✅ Check your DMs (or Message Requests)'] },
   opening_dm: {
-    enabled: true,
+    enabled: false, // "Instant": link in the first DM — works for people who never messaged you
     text: "Hey there! I'm so happy you're here, thanks so much for your interest 😊\n\nClick below and I'll send you the link in just a sec ✨",
     button: 'Send me the link',
   },
   follow_gate: { enabled: false, text: "Almost there! Follow us first so you don't miss the next one, then tap below 👇", button: "I'm following ✅" },
-  link_dm: { text: 'Here you go! Tap below to open it 👇', url: '', button: 'Open' },
+  link_dm: { text: 'Hey {first_name}! Thanks for your comment 😊 Here you go 👇', url: '', button: 'Open', file_button: 'Send me the file', file: null },
 };
 
 const TEMPLATES = [
@@ -38,10 +38,19 @@ const TEMPLATES = [
     },
   },
   {
+    id: 'file', icon: 'attach_file', title: 'Send a file (PDF, photo…)', hint: 'Comment PDF → get the file',
+    keywords: ['pdf'],
+    flow: {
+      opening_dm: { text: "Hey {first_name}! Thanks for your interest 😊\n\nTap below and I'll send you the file.", button: 'Send me the file' },
+      link_dm: { text: 'Here is your file 📎 Enjoy!', button: 'Open' },
+      public_reply: { enabled: true, replies: ['Sent! Check your DMs 📩', 'File is in your inbox 📎'] },
+    },
+  },
+  {
     id: 'guide', icon: 'menu_book', title: 'Free guide (follow first)', hint: 'Grow followers with a gate',
     keywords: ['guide', 'free'],
     flow: {
-      opening_dm: { text: 'Hey {first_name}! Your free guide is ready 🎁\n\nTap below to get it.', button: 'Get the guide' },
+      opening_dm: { enabled: true, text: 'Hey {first_name}! Your free guide is ready 🎁\n\nTap below to get it.', button: 'Get the guide' },
       follow_gate: { enabled: true },
       link_dm: { text: 'Here is your free guide 📘 Enjoy!', button: 'Download' },
     },
@@ -92,6 +101,21 @@ function Step({ n, icon, title, hint, right, children, last = false, muted = fal
   );
 }
 
+function Q({ n, title, hint, children }) {
+  return (
+    <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest shadow-sm p-4 space-y-3">
+      <div className="flex items-start gap-3">
+        <span className="w-7 h-7 rounded-full bg-primary text-on-primary text-sm font-bold flex items-center justify-center flex-shrink-0">{n}</span>
+        <div>
+          <h3 className="text-[15px] font-bold text-on-surface leading-tight">{title}</h3>
+          {hint && <p className="text-xs text-on-surface-variant mt-0.5">{hint}</p>}
+        </div>
+      </div>
+      <div className="space-y-2.5">{children}</div>
+    </div>
+  );
+}
+
 function TextArea({ value, onChange, rows = 4, placeholder, max = 640 }) {
   const ref = React.useRef(null);
   const insert = (token) => {
@@ -133,13 +157,79 @@ function ButtonLabel({ value, onChange, label = 'Button text' }) {
   );
 }
 
+const KIND_ICON = { file: 'picture_as_pdf', image: 'image', video: 'movie', audio: 'music_note' };
+const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
+
+function FileAttach({ file, onChange }) {
+  const { showToast } = useToast();
+  const [busy, setBusy] = useState(0);
+  const [drag, setDrag] = useState(false);
+  const inputRef = React.useRef(null);
+  const upload = async (f) => {
+    if (!f) return;
+    setBusy(1);
+    try {
+      const info = await automationService.uploadDmFile(f, (e) => e.total && setBusy(Math.max(1, Math.round((e.loaded / e.total) * 100))));
+      onChange(info);
+      showToast('File attached', 'success');
+    } catch (e) {
+      showToast(formatAutomationError(e, 'Could not upload this file'), 'error');
+    } finally {
+      setBusy(0);
+    }
+  };
+  if (file?.path) {
+    return (
+      <div className="flex items-center gap-3 p-2.5 rounded-xl border border-outline-variant/50 bg-surface-container-low">
+        <span className="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+          <span className="material-symbols-outlined text-[22px]">{KIND_ICON[file.kind] || 'attach_file'}</span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-on-surface truncate">{file.name}</span>
+          <span className="block text-[11.5px] text-on-surface-variant capitalize">{file.kind === 'file' ? 'PDF' : file.kind} · {fmtSize(file.size)}</span>
+        </span>
+        <button type="button" onClick={() => inputRef.current?.click()} className="text-xs font-semibold text-primary hover:underline cursor-pointer">Replace</button>
+        <button type="button" aria-label="Remove file" onClick={() => onChange(null)} className="w-8 h-8 rounded-lg text-on-surface-variant hover:text-rose-600 hover:bg-rose-500/8 flex items-center justify-center cursor-pointer">
+          <span className="material-symbols-outlined text-[18px]">delete</span>
+        </button>
+        <input ref={inputRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.mp3,.m4a,.aac,.wav" onChange={(e) => upload(e.target.files?.[0])} />
+      </div>
+    );
+  }
+  return (
+    <div
+      onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files?.[0]); }}
+      onClick={() => !busy && inputRef.current?.click()}
+      className={`flex items-center gap-3 p-3 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${drag ? 'border-primary bg-primary/6' : 'border-outline-variant/50 hover:border-primary/60'}`}>
+      <span className="material-symbols-outlined text-[24px] text-primary">{busy ? 'progress_activity' : 'upload_file'}</span>
+      <span className="text-sm">
+        <span className="block font-semibold text-on-surface">{busy ? `Uploading… ${busy}%` : 'Attach a file (optional)'}</span>
+        <span className="block text-[11.5px] text-on-surface-variant">Drop or click · PDF, JPG/PNG (8 MB), MP4 video or audio (25 MB)</span>
+      </span>
+      <input ref={inputRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.mp3,.m4a,.aac,.wav" onChange={(e) => upload(e.target.files?.[0])} />
+    </div>
+  );
+}
+
+function DmFile({ file }) {
+  return (
+    <div className="flex items-center gap-2 rounded-[18px] bg-[#262626] px-3 py-2.5 max-w-[78%]">
+      <span className="material-symbols-outlined text-[22px] text-white/80">{KIND_ICON[file.kind] || 'attach_file'}</span>
+      <span className="min-w-0"><span className="block text-[12.5px] font-semibold truncate">{file.name}</span><span className="block text-[10.5px] text-white/55">{fmtSize(file.size)}</span></span>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ phone preview */
 
-function DmBubble({ text, button }) {
+function DmBubble({ text, button, button2 }) {
   return (
     <div className="max-w-[78%] rounded-[18px] bg-[#262626] text-[13px] leading-snug text-white overflow-hidden">
       <p className="px-3.5 pt-3 pb-2.5 whitespace-pre-line">{text}</p>
       {button && <div className="mx-2 mb-2 rounded-xl bg-[#363636] py-2 text-center text-[13px] font-semibold">{button}</div>}
+      {button2 && <div className="mx-2 mb-2 rounded-xl bg-[#363636] py-2 text-center text-[13px] font-semibold">{button2}</div>}
     </div>
   );
 }
@@ -185,7 +275,18 @@ function PhonePreview({ account, keywords, flow, tab, setTab }) {
                     <p className="text-center text-[10px] text-white/45">only if they don't follow you yet</p>
                   </>
                 )}
-                <div className="flex items-end gap-1.5"><img src={avatar} alt="" className="w-5 h-5 rounded-full object-cover" /><DmBubble text={personalise(flow.link_dm.text, user)} button={flow.link_dm.button} /></div>
+                {(flow.link_dm.url || !flow.link_dm.file?.path || flow.opening_dm.enabled) && (
+                  <div className="flex items-end gap-1.5"><img src={avatar} alt="" className="w-5 h-5 rounded-full object-cover" />
+                    <DmBubble text={personalise(flow.link_dm.text, user)} button={flow.link_dm.url ? flow.link_dm.button : null}
+                      button2={!flow.opening_dm.enabled && flow.link_dm.url && flow.link_dm.file?.path ? (flow.link_dm.file_button || 'Send me the file') : null} />
+                  </div>
+                )}
+                {!flow.opening_dm.enabled && flow.link_dm.url && flow.link_dm.file?.path && (
+                  <div className="flex justify-end"><span className="rounded-[18px] bg-[#6f5ff2] px-3.5 py-2">{flow.link_dm.file_button || 'Send me the file'}</span></div>
+                )}
+                {flow.link_dm.file?.path && (
+                  <div className="flex items-end gap-1.5"><img src={avatar} alt="" className="w-5 h-5 rounded-full object-cover" /><DmFile file={flow.link_dm.file} /></div>
+                )}
               </div>
             </>
           ) : (
@@ -253,15 +354,21 @@ export default function AutoDmBuilder() {
   const [testResult, setTestResult] = useState(null);
   const [testing, setTesting] = useState(false);
   const [template, setTemplate] = useState('link');
+  const [setup, setSetup] = useState(null);
+
+  useEffect(() => { automationService.getDmFlowSetup().then(setSetup).catch(() => setSetup(null)); }, []);
+  const tapsWork = !setup || setup.demo_only || setup.button_taps_supported;
 
   const channelAccounts = useMemo(
     () => Array.from(new Map((accounts || []).filter((a) => ['instagram', 'facebook'].includes(a.platform)).map((a) => [a.id, a])).values()),
     [accounts]
   );
-  const account = channelAccounts.find((a) => a.id === accountId) || null;
+  const allAccounts = accountId === 'all';
+  const account = allAccounts ? channelAccounts[0] || null : channelAccounts.find((a) => a.id === accountId) || null;
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
-    if (isNew && !accountId && channelAccounts.length) setAccountId(channelAccounts[0].id);
+    if (isNew && !accountId && channelAccounts.length) setAccountId(channelAccounts.length > 1 ? 'all' : channelAccounts[0].id);
   }, [isNew, accountId, channelAccounts]);
 
   useEffect(() => {
@@ -270,7 +377,7 @@ export default function AutoDmBuilder() {
       try {
         const d = await automationService.getDmFlow(id);
         setName(d.name);
-        setAccountId(d.account?.id || null);
+        setAccountId(d.account?.id || 'all');
         setKeywords(d.keywords || []);
         setPostIds(d.post_ids || []);
         setPostScope(d.post_ids?.length ? 'specific' : 'any');
@@ -287,7 +394,7 @@ export default function AutoDmBuilder() {
   }, [id, isNew, navigate, showToast]);
 
   useEffect(() => {
-    if (!accountId || postScope !== 'specific') return;
+    if (!accountId || accountId === 'all' || postScope !== 'specific') return;
     setPostsLoading(true);
     automationService.getDmFlowPosts(accountId)
       .then((d) => setPosts(d.results || []))
@@ -300,7 +407,7 @@ export default function AutoDmBuilder() {
   const applyTemplate = (t) => {
     setTemplate(t.id);
     setKeywords(t.keywords);
-    setFlow((f) => mergeFlow(mergeFlow(DEFAULT_FLOW, { link_dm: { url: f.link_dm.url } }), t.flow));
+    setFlow((f) => mergeFlow(mergeFlow(DEFAULT_FLOW, { link_dm: { url: f.link_dm.url, file: f.link_dm.file } }), t.flow));
     if (!name) setName(t.title);
   };
 
@@ -315,10 +422,12 @@ export default function AutoDmBuilder() {
     const list = [];
     if (!accountId) list.push('Choose an account');
     if (!keywords.length) list.push('Add a keyword');
-    if (postScope === 'specific' && !postIds.length) list.push('Pick at least one post');
-    if (!/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url || '')) list.push('Add the link (https://…)');
+    if (postScope === 'specific' && accountId !== 'all' && !postIds.length) list.push('Pick at least one post');
+    const hasFile = Boolean(flow.link_dm.file?.path);
+    if (flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url)) list.push('The link must start with https://');
+    else if (!flow.link_dm.url && !hasFile) list.push('Add a link or attach a file');
     return list;
-  }, [accountId, keywords, postScope, postIds, flow.link_dm.url]);
+  }, [accountId, keywords, postScope, postIds, flow.link_dm.url, flow.link_dm.file]);
 
   const save = async () => {
     if (problems.length) {
@@ -330,7 +439,7 @@ export default function AutoDmBuilder() {
       name: name.trim() || `Comment "${keywords[0]}" → DM`,
       account_id: accountId,
       keywords,
-      post_ids: postScope === 'specific' ? postIds : [],
+      post_ids: postScope === 'specific' && !allAccounts ? postIds : [],
       flow,
       is_active: isActive,
     };
@@ -400,7 +509,7 @@ export default function AutoDmBuilder() {
       {isNew && (
         <div className="mb-5">
           <p className="text-xs font-semibold text-on-surface-variant mb-2">Start from a template</p>
-          <div className="grid sm:grid-cols-3 gap-2.5">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {TEMPLATES.map((t) => (
               <button key={t.id} type="button" onClick={() => applyTemplate(t)}
                 className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${template === t.id ? 'border-primary bg-primary/6 ring-2 ring-primary/15' : 'border-outline-variant/40 bg-surface-container-lowest hover:border-primary/50'}`}>
@@ -416,10 +525,16 @@ export default function AutoDmBuilder() {
       )}
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-6 items-start">
-        {/* ---------------- Steps */}
-        <div className="space-y-5">
-          <Step n={1} icon="chat_bubble" title="When someone comments…" hint="Pick the account, the words to listen for, and which posts.">
+        {/* ---------------- Quick setup */}
+        <div className="space-y-4">
+          <Q n={1} title="Which account?" hint="The automation answers comments on these accounts.">
             <div className="flex flex-wrap gap-2">
+              {channelAccounts.length > 1 && (
+                <button type="button" onClick={() => { setAccountId('all'); setPostIds([]); setPostScope('any'); }}
+                  className={`flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full border text-sm cursor-pointer ${allAccounts ? 'border-primary bg-primary/8 font-semibold text-on-surface' : 'border-outline-variant/45 text-on-surface-variant hover:border-outline-variant'}`}>
+                  <span className="material-symbols-outlined text-[18px] text-primary">select_all</span> All accounts ({channelAccounts.length})
+                </button>
+              )}
               {channelAccounts.map((a) => {
                 const sel = a.id === accountId;
                 return (
@@ -433,135 +548,193 @@ export default function AutoDmBuilder() {
                   </button>
                 );
               })}
-            </div>
-
-            <div>
-              <span className="text-xs font-semibold text-on-surface-variant">Keywords</span>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 min-h-11 px-2 py-1.5 rounded-xl border border-outline-variant/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-                {keywords.map((k) => (
-                  <span key={k} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-primary/10 text-primary text-sm font-semibold">
-                    {k}
-                    <button type="button" aria-label={`Remove ${k}`} onClick={() => setKeywords((p) => p.filter((x) => x !== k))} className="w-5 h-5 rounded hover:bg-primary/15 flex items-center justify-center cursor-pointer">
-                      <span className="material-symbols-outlined text-[14px]">close</span>
-                    </button>
-                  </span>
-                ))}
-                <input value={kwInput} onChange={(e) => setKwInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addKeyword(kwInput); } else if (e.key === 'Backspace' && !kwInput) setKeywords((p) => p.slice(0, -1)); }}
-                  onBlur={() => addKeyword(kwInput)}
-                  placeholder={keywords.length ? 'Add another…' : 'Type a word and press Enter, e.g. link'}
-                  className="flex-1 min-w-[140px] h-8 px-1 text-sm bg-transparent outline-none text-on-surface" />
-              </div>
-              <div className="mt-2 flex items-center gap-1 p-1 rounded-lg bg-surface-container w-fit text-xs">
-                {[['contains', 'Comment contains the word'], ['exact', 'Comment is exactly the word']].map(([v, l]) => (
-                  <button key={v} type="button" onClick={() => setFlow((f) => ({ ...f, match: v }))}
-                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${flow.match === v ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`}>{l}</button>
-                ))}
-              </div>
-              <p className="mt-1.5 text-[11.5px] text-on-surface-variant">Not case-sensitive: “Link”, “LINK” and “link pls” all match.</p>
-            </div>
-
-            <div>
-              <span className="text-xs font-semibold text-on-surface-variant">On which posts?</span>
-              <div className="mt-1 grid grid-cols-2 gap-2">
-                {[['any', 'public', 'Any post or Reel', 'Including future posts'], ['specific', 'grid_view', 'Specific posts', 'Choose from your feed']].map(([v, ic, t, d]) => (
-                  <button key={v} type="button" onClick={() => setPostScope(v)}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl border text-left cursor-pointer ${postScope === v ? 'border-primary bg-primary/6' : 'border-outline-variant/40 hover:border-outline-variant'}`}>
-                    <span className="material-symbols-outlined text-[20px] text-primary">{ic}</span>
-                    <span><span className="block text-sm font-semibold text-on-surface">{t}</span><span className="block text-[11px] text-on-surface-variant">{d}</span></span>
-                  </button>
-                ))}
-              </div>
-              {postScope === 'specific' && (
-                <div className="mt-2.5">
-                  {postsLoading ? (
-                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="aspect-square rounded-lg bg-surface-container animate-pulse" />)}</div>
-                  ) : posts.length === 0 ? (
-                    <p className="text-xs text-on-surface-variant p-3 rounded-lg bg-surface-container-low">No posts found for this account yet.</p>
-                  ) : (
-                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-64 overflow-y-auto pr-1">
-                      {posts.map((p) => {
-                        const sel = postIds.includes(p.id);
-                        return (
-                          <button key={p.id} type="button" title={p.caption}
-                            onClick={() => setPostIds((prev) => (sel ? prev.filter((x) => x !== p.id) : [...prev, p.id]))}
-                            className={`relative aspect-square rounded-lg overflow-hidden bg-surface-container cursor-pointer ${sel ? 'ring-[3px] ring-primary' : 'hover:opacity-90'}`}>
-                            {p.image ? <img src={resolveMediaUrl(p.image)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                              : <span className="w-full h-full flex items-center justify-center p-1 text-[9px] text-on-surface-variant leading-tight">{p.caption || 'Post'}</span>}
-                            {(p.type === 'video' || p.type === 'reel') && <span className="absolute top-1 right-1 material-symbols-outlined text-white text-[16px] drop-shadow">movie</span>}
-                            {sel && <span className="absolute top-1 left-1 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center"><span className="material-symbols-outlined text-[14px]">check</span></span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {postIds.length > 0 && <p className="mt-1.5 text-xs text-primary font-semibold">{postIds.length} selected</p>}
-                </div>
+              {channelAccounts.length === 0 && (
+                <NavLink to="/social-accounts" className="text-sm font-semibold text-primary hover:underline">Connect an Instagram account first →</NavLink>
               )}
             </div>
-          </Step>
+          </Q>
 
-          <Step n={2} icon="reply" title="Reply to their comment" hint="A public reply shows others it works — and gets you more comments."
-            muted={!flow.public_reply.enabled}
-            right={<Toggle on={flow.public_reply.enabled} onChange={(v) => setStep('public_reply', { enabled: v })} label="Reply publicly" />}>
-            {(flow.public_reply.replies || []).map((r, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <input value={r} onChange={(e) => setStep('public_reply', { replies: flow.public_reply.replies.map((x, j) => (j === i ? e.target.value.slice(0, 300) : x)) })}
-                  className="flex-1 h-10 px-3 rounded-xl border border-outline-variant/50 text-sm bg-transparent outline-none focus:border-primary text-on-surface" />
-                <button type="button" aria-label="Remove reply" disabled={flow.public_reply.replies.length <= 1}
-                  onClick={() => setStep('public_reply', { replies: flow.public_reply.replies.filter((_, j) => j !== i) })}
-                  className="w-9 h-9 rounded-lg text-on-surface-variant hover:text-rose-600 hover:bg-rose-500/8 disabled:opacity-30 flex items-center justify-center cursor-pointer">
-                  <span className="material-symbols-outlined text-[18px]">delete</span>
+          <Q n={2} title="Which word should people comment?" hint="Type a word and press Enter. Capital letters don't matter: Link, LINK and link pls all work.">
+            <div className="flex flex-wrap items-center gap-1.5 min-h-11 px-2 py-1.5 rounded-xl border border-outline-variant/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+              {keywords.map((k) => (
+                <span key={k} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-primary/10 text-primary text-sm font-semibold">
+                  {k}
+                  <button type="button" aria-label={`Remove ${k}`} onClick={() => setKeywords((p) => p.filter((x) => x !== k))} className="w-5 h-5 rounded hover:bg-primary/15 flex items-center justify-center cursor-pointer">
+                    <span className="material-symbols-outlined text-[14px]">close</span>
+                  </button>
+                </span>
+              ))}
+              <input value={kwInput} onChange={(e) => setKwInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addKeyword(kwInput); } else if (e.key === 'Backspace' && !kwInput) setKeywords((p) => p.slice(0, -1)); }}
+                onBlur={() => addKeyword(kwInput)}
+                placeholder={keywords.length ? 'Add another…' : 'e.g. link'}
+                className="flex-1 min-w-[120px] h-8 px-1 text-sm bg-transparent outline-none text-on-surface" />
+            </div>
+          </Q>
+
+          <Q n={3} title="What should they get?" hint="A link, a file, or both.">
+            <div className={`flex items-center rounded-xl border focus-within:ring-2 focus-within:ring-primary/15 ${flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url) ? 'border-rose-400' : 'border-outline-variant/50 focus-within:border-primary'}`}>
+              <span className="material-symbols-outlined text-[18px] text-on-surface-variant pl-3">link</span>
+              <input value={flow.link_dm.url} onChange={(e) => setStep('link_dm', { url: e.target.value.trim() })} placeholder="Paste your link, e.g. https://your-site.com/offer"
+                className="flex-1 h-11 px-2 text-sm bg-transparent outline-none text-on-surface" />
+            </div>
+            <FileAttach file={flow.link_dm.file} onChange={(f) => setStep('link_dm', { file: f })} />
+          </Q>
+
+          <Q n={4} title="How should the DM arrive?" hint="Both reach everyone — new people find it in Instagram → Messages → Requests.">
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              {[
+                [false, 'bolt', 'Instantly', 'Recommended', 'The link is in the very first DM — even people who never messaged you get it without tapping anything.'],
+                [true, 'touch_app', 'After a button tap', 'ManyChat style', 'First DM has a “Send me the link” button. Lets you add a “follow us first” step.'],
+              ].map(([val, icon, title, badge, desc]) => (
+                <button key={title} type="button" onClick={() => setStep('opening_dm', { enabled: val })}
+                  className={`text-left p-3 rounded-xl border cursor-pointer transition-all ${flow.opening_dm.enabled === val ? 'border-primary bg-primary/6 ring-2 ring-primary/15' : 'border-outline-variant/40 hover:border-primary/50'}`}>
+                  <span className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-[20px] text-primary">{icon}</span>
+                    <span className="text-sm font-bold text-on-surface">{title}</span>
+                    <span className="ml-auto text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant">{badge}</span>
+                  </span>
+                  <span className="block mt-1 text-[12px] text-on-surface-variant leading-snug">{desc}</span>
                 </button>
-              </div>
-            ))}
-            {flow.public_reply.replies.length < 6 && (
-              <button type="button" onClick={() => setStep('public_reply', { replies: [...flow.public_reply.replies, ''] })} className="text-sm font-semibold text-primary hover:underline cursor-pointer">+ Add another reply</button>
+              ))}
+            </div>
+            {!flow.opening_dm.enabled && flow.link_dm.url && flow.link_dm.file?.path && (
+              <p className="text-[11.5px] text-on-surface-variant">The first DM gets two buttons: <b>{flow.link_dm.button || 'Open'}</b> and <b>{flow.link_dm.file_button || 'Send me the file'}</b> (Instagram allows only one message until they answer).</p>
             )}
-            <p className="text-[11.5px] text-on-surface-variant">We rotate these at random so your replies don't look like spam.</p>
-          </Step>
-
-          <Step n={3} icon="send" title="Send them a DM" hint="Arrives in their inbox as a reply to their comment."
-            right={<span className="flex items-center gap-2 text-xs text-on-surface-variant">Button first <Toggle on={flow.opening_dm.enabled} onChange={(v) => setStep('opening_dm', { enabled: v })} label="Ask to tap a button first" /></span>}>
-            {flow.opening_dm.enabled ? (
-              <>
-                <TextArea value={flow.opening_dm.text} onChange={(v) => setStep('opening_dm', { text: v })} />
-                <ButtonLabel value={flow.opening_dm.button} onChange={(v) => setStep('opening_dm', { button: v })} />
-                <p className="flex gap-1.5 text-[11.5px] text-emerald-700 bg-emerald-500/8 rounded-lg p-2">
-                  <span className="material-symbols-outlined text-[16px]">tips_and_updates</span>
-                  Recommended. Their tap opens the chat, so the link is always delivered — even to people who don't follow you.
-                </p>
-              </>
-            ) : (
-              <p className="text-xs text-on-surface-variant p-3 rounded-lg bg-surface-container-low">The link message below is sent straight away as the first DM.</p>
+            {flow.opening_dm.enabled && !tapsWork && (
+              <p className="flex gap-1.5 text-[11.5px] text-amber-800 bg-amber-500/10 rounded-lg p-2">
+                <span className="material-symbols-outlined text-[16px]">warning</span>
+                Meta isn't sending button taps to SocialSync yet — choose “Instantly” for now.
+              </p>
             )}
-          </Step>
+          </Q>
 
-          {isIg && flow.opening_dm.enabled && (
-            <Step n={4} icon="person_add" title="Ask them to follow first" hint="Optional — only people who don't follow you see this." muted={!flow.follow_gate.enabled}
-              right={<Toggle on={flow.follow_gate.enabled} onChange={(v) => setStep('follow_gate', { enabled: v })} label="Follow gate" />}>
-              <TextArea value={flow.follow_gate.text} onChange={(v) => setStep('follow_gate', { text: v })} rows={3} />
-              <ButtonLabel value={flow.follow_gate.button} onChange={(v) => setStep('follow_gate', { button: v })} />
-            </Step>
-          )}
+          {/* ---------------- Advanced (optional) */}
+          <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest">
+            <button type="button" onClick={() => setShowAdvanced((v) => !v)} className="w-full flex items-center gap-2 px-4 py-3 text-left cursor-pointer">
+              <span className="material-symbols-outlined text-[20px] text-on-surface-variant">tune</span>
+              <span className="flex-1">
+                <span className="block text-sm font-semibold text-on-surface">Customize messages (optional)</span>
+                <span className="block text-[11.5px] text-on-surface-variant">Public reply, DM text, button names, which posts…</span>
+              </span>
+              <span className="material-symbols-outlined text-on-surface-variant">{showAdvanced ? 'expand_less' : 'expand_more'}</span>
+            </button>
+            {showAdvanced && (
+              <div className="px-4 pb-4 space-y-5 border-t border-outline-variant/25 pt-4">
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-semibold text-on-surface">Public reply under their comment</p>
+                    <Toggle on={flow.public_reply.enabled} onChange={(v) => setStep('public_reply', { enabled: v })} label="Reply publicly" />
+                  </div>
+                  {flow.public_reply.enabled && (
+                    <>
+                      {(flow.public_reply.replies || []).map((r, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <input value={r} onChange={(e) => setStep('public_reply', { replies: flow.public_reply.replies.map((x, j) => (j === i ? e.target.value.slice(0, 300) : x)) })}
+                            className="flex-1 h-10 px-3 rounded-xl border border-outline-variant/50 text-sm bg-transparent outline-none focus:border-primary text-on-surface" />
+                          <button type="button" aria-label="Remove reply" disabled={flow.public_reply.replies.length <= 1}
+                            onClick={() => setStep('public_reply', { replies: flow.public_reply.replies.filter((_, j) => j !== i) })}
+                            className="w-9 h-9 rounded-lg text-on-surface-variant hover:text-rose-600 hover:bg-rose-500/8 disabled:opacity-30 flex items-center justify-center cursor-pointer">
+                            <span className="material-symbols-outlined text-[18px]">delete</span>
+                          </button>
+                        </div>
+                      ))}
+                      {flow.public_reply.replies.length < 6 && (
+                        <button type="button" onClick={() => setStep('public_reply', { replies: [...flow.public_reply.replies, ''] })} className="text-sm font-semibold text-primary hover:underline cursor-pointer">+ Add another reply</button>
+                      )}
+                      <p className="text-[11.5px] text-on-surface-variant">One is picked at random each time. Tip: mention “Message Requests” so new people know where to look.</p>
+                    </>
+                  )}
+                </section>
 
-          <Step n={isIg && flow.opening_dm.enabled ? 5 : 4} icon="link" title="Send the link" hint="The final message, with a button that opens your link." last>
-            <label className="block">
-              <span className="text-xs font-semibold text-on-surface-variant">Link to send</span>
-              <div className={`mt-1 flex items-center rounded-xl border focus-within:ring-2 focus-within:ring-primary/15 ${flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url) ? 'border-rose-400' : 'border-outline-variant/50 focus-within:border-primary'}`}>
-                <span className="material-symbols-outlined text-[18px] text-on-surface-variant pl-3">link</span>
-                <input value={flow.link_dm.url} onChange={(e) => setStep('link_dm', { url: e.target.value.trim() })} placeholder="https://your-site.com/free-guide"
-                  className="flex-1 h-11 px-2 text-sm bg-transparent outline-none text-on-surface" />
+                {flow.opening_dm.enabled && (
+                  <section className="space-y-2">
+                    <p className="text-sm font-semibold text-on-surface">First DM (with the button)</p>
+                    <TextArea value={flow.opening_dm.text} onChange={(v) => setStep('opening_dm', { text: v })} />
+                    <ButtonLabel value={flow.opening_dm.button} onChange={(v) => setStep('opening_dm', { button: v })} />
+                    {(isIg || allAccounts) && (
+                      <div className="pt-1 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-semibold text-on-surface">Ask them to follow first</p>
+                          <Toggle on={flow.follow_gate.enabled} onChange={(v) => setStep('follow_gate', { enabled: v })} label="Follow gate" />
+                        </div>
+                        {flow.follow_gate.enabled && (
+                          <>
+                            <TextArea value={flow.follow_gate.text} onChange={(v) => setStep('follow_gate', { text: v })} rows={3} />
+                            <ButtonLabel value={flow.follow_gate.button} onChange={(v) => setStep('follow_gate', { button: v })} />
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                <section className="space-y-2">
+                  <p className="text-sm font-semibold text-on-surface">{flow.opening_dm.enabled ? 'Message with the link / file' : 'The DM text'}</p>
+                  <TextArea value={flow.link_dm.text} onChange={(v) => setStep('link_dm', { text: v })} rows={3} />
+                  {flow.link_dm.url && <ButtonLabel value={flow.link_dm.button} onChange={(v) => setStep('link_dm', { button: v })} label="Link button text" />}
+                  {!flow.opening_dm.enabled && flow.link_dm.url && flow.link_dm.file?.path && (
+                    <ButtonLabel value={flow.link_dm.file_button || ''} onChange={(v) => setStep('link_dm', { file_button: v })} label="File button text" />
+                  )}
+                </section>
+
+                <section className="space-y-2">
+                  <p className="text-sm font-semibold text-on-surface">Matching</p>
+                  <div className="flex items-center gap-1 p-1 rounded-lg bg-surface-container w-fit text-xs">
+                    {[['contains', 'Comment contains the word'], ['exact', 'Comment is exactly the word']].map(([v, l]) => (
+                      <button key={v} type="button" onClick={() => setFlow((f) => ({ ...f, match: v }))}
+                        className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${flow.match === v ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`}>{l}</button>
+                    ))}
+                  </div>
+                  <label className="flex items-center gap-2.5 text-sm text-on-surface cursor-pointer">
+                    <input type="checkbox" checked={flow.once_per_user} onChange={(e) => setFlow((f) => ({ ...f, once_per_user: e.target.checked }))} className="w-4 h-4 accent-[var(--color-primary,#4f46e5)]" />
+                    Send only once per person per post
+                  </label>
+                </section>
+
+                {!allAccounts && (
+                  <section className="space-y-2">
+                    <p className="text-sm font-semibold text-on-surface">On which posts?</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[['any', 'public', 'Any post or Reel', 'Including future posts'], ['specific', 'grid_view', 'Specific posts', 'Choose from your feed']].map(([v, ic, t, d]) => (
+                        <button key={v} type="button" onClick={() => setPostScope(v)}
+                          className={`flex items-center gap-2.5 p-3 rounded-xl border text-left cursor-pointer ${postScope === v ? 'border-primary bg-primary/6' : 'border-outline-variant/40 hover:border-outline-variant'}`}>
+                          <span className="material-symbols-outlined text-[20px] text-primary">{ic}</span>
+                          <span><span className="block text-sm font-semibold text-on-surface">{t}</span><span className="block text-[11px] text-on-surface-variant">{d}</span></span>
+                        </button>
+                      ))}
+                    </div>
+              {postScope === 'specific' && (
+                      <div className="mt-2.5">
+                        {postsLoading ? (
+                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="aspect-square rounded-lg bg-surface-container animate-pulse" />)}</div>
+                        ) : posts.length === 0 ? (
+                          <p className="text-xs text-on-surface-variant p-3 rounded-lg bg-surface-container-low">No posts found for this account yet.</p>
+                        ) : (
+                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-64 overflow-y-auto pr-1">
+                            {posts.map((p) => {
+                              const sel = postIds.includes(p.id);
+                              return (
+                                <button key={p.id} type="button" title={p.caption}
+                                  onClick={() => setPostIds((prev) => (sel ? prev.filter((x) => x !== p.id) : [...prev, p.id]))}
+                                  className={`relative aspect-square rounded-lg overflow-hidden bg-surface-container cursor-pointer ${sel ? 'ring-[3px] ring-primary' : 'hover:opacity-90'}`}>
+                                  {p.image ? <img src={resolveMediaUrl(p.image)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                    : <span className="w-full h-full flex items-center justify-center p-1 text-[9px] text-on-surface-variant leading-tight">{p.caption || 'Post'}</span>}
+                                  {(p.type === 'video' || p.type === 'reel') && <span className="absolute top-1 right-1 material-symbols-outlined text-white text-[16px] drop-shadow">movie</span>}
+                                  {sel && <span className="absolute top-1 left-1 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center"><span className="material-symbols-outlined text-[14px]">check</span></span>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {postIds.length > 0 && <p className="mt-1.5 text-xs text-primary font-semibold">{postIds.length} selected</p>}
+                      </div>
+                    )}
+                  </section>
+                )}
               </div>
-            </label>
-            <TextArea value={flow.link_dm.text} onChange={(v) => setStep('link_dm', { text: v })} rows={3} />
-            <ButtonLabel value={flow.link_dm.button} onChange={(v) => setStep('link_dm', { button: v })} />
-          </Step>
-
-          <label className="flex items-center gap-2.5 pl-12 text-sm text-on-surface cursor-pointer">
-            <input type="checkbox" checked={flow.once_per_user} onChange={(e) => setFlow((f) => ({ ...f, once_per_user: e.target.checked }))} className="w-4 h-4 accent-[var(--color-primary,#4f46e5)]" />
-            Send only once per person per post (stops repeat DMs if they comment again)
-          </label>
+            )}
+          </div>
         </div>
 
         {/* ---------------- Preview + test */}
@@ -601,6 +774,9 @@ export default function AutoDmBuilder() {
                         <span className="text-on-surface-variant"> · “{r.comment}”</span>
                         <span className="block text-on-surface-variant">{r.stage_label}{r.is_test ? ' (test)' : ''} · {new Date(r.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                         {r.error && <span className="block text-rose-600">{r.error}</span>}
+                        {r.stage === 'dm_sent' && !r.error && (
+                          <span className="block text-amber-700">Delivered — waiting for their tap. People who never messaged you find it in Instagram → Messages → Requests.</span>
+                        )}
                       </span>
                     </li>
                   ))}

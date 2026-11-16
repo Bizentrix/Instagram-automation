@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
 import socialService from '../../services/socialService';
+import schedulingService from '../../services/schedulingService';
 import { resolveMediaUrl } from '../../services/contentService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
@@ -56,7 +57,7 @@ function Stat({ icon, label, value, hint }) {
   );
 }
 
-function PostRow({ row, mode }) {
+function PostRow({ row, mode, onRetry, onDelete, busy }) {
   const media = row.media_url ? resolveMediaUrl(row.media_url) : '';
   return (
     <div className="flex gap-3 p-3 rounded-xl border border-outline-variant/30 bg-surface-container-lowest hover:border-outline-variant/60 transition-colors">
@@ -95,6 +96,24 @@ function PostRow({ row, mode }) {
           </div>
         )}
         {row.error && <p className="mt-1 text-xs text-rose-600">{row.error}</p>}
+        {row.status === 'failed' && row.schedule_id && (onRetry || onDelete) && (
+          <div className="mt-2 flex items-center gap-2">
+            {onRetry && (
+              <button type="button" disabled={busy} onClick={() => onRetry(row)}
+                className="h-8 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                <span className={`material-symbols-outlined text-[16px] ${busy ? 'animate-spin' : ''}`}>{busy ? 'progress_activity' : 'refresh'}</span>
+                {busy ? 'Publishing…' : 'Retry now'}
+              </button>
+            )}
+            {onDelete && (
+              <button type="button" disabled={busy} onClick={() => onDelete(row)}
+                className="h-8 px-3 rounded-lg text-rose-600 hover:bg-rose-500/8 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                <span className="material-symbols-outlined text-[16px]">delete</span>
+                Delete
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -138,6 +157,20 @@ export default function AccountDetail() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Quietly re-sync with Instagram/Facebook when the page opens, so follower/post counts are fresh and
+  // posts you deleted on Instagram disappear from Sent.
+  useEffect(() => {
+    let cancelled = false;
+    socialService.syncAccount(id)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.removed_posts) showToast(`${res.removed_posts} post(s) you deleted on Instagram were removed from Sent`, 'info');
+        load();
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const acc = data?.account;
   const siblings = useMemo(() => accounts || [], [accounts]);
   const isIg = acc?.platform === 'instagram';
@@ -149,14 +182,67 @@ export default function AccountDetail() {
   const handleSync = async () => {
     setSyncing(true);
     try {
-      await socialService.syncAccount(id);
-      showToast('Account refreshed from Meta', 'success');
+      const res = await socialService.syncAccount(id);
+      showToast(res?.detail || 'Account refreshed from Meta', 'success');
       await Promise.all([load(), fetchAccounts?.()]);
     } catch {
       showToast('Could not refresh this account right now', 'error');
     } finally {
       setSyncing(false);
     }
+  };
+
+  const [busyId, setBusyId] = useState(null);
+  const retryRow = async (row) => {
+    setBusyId(row.target_id);
+    try {
+      const res = await schedulingService.retryScheduledPost(row.schedule_id);
+      const bad = (res?.results || []).find((r) => r && r.success === false);
+      showToast(bad ? (bad.error || 'Failed again — see the message on the post.') : 'Published! 🎉', bad ? 'error' : 'success');
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'Could not retry this post.', 'error');
+    } finally {
+      setBusyId(null);
+      load();
+    }
+  };
+  const deleteRow = async (row) => {
+    if (!window.confirm('Delete this failed post?')) return;
+    setBusyId(row.target_id);
+    try {
+      await schedulingService.deleteScheduledPost(row.schedule_id, row.post_id);
+      showToast('Deleted', 'success');
+    } catch {
+      showToast('Could not delete this post.', 'error');
+    } finally {
+      setBusyId(null);
+      load();
+    }
+  };
+  const retryAllFailed = async () => {
+    const rows = (data?.failed || []).filter((r) => r.schedule_id);
+    let ok = 0;
+    for (const r of rows) {
+      setBusyId(r.target_id);
+      try {
+        const res = await schedulingService.retryScheduledPost(r.schedule_id);
+        if (!(res?.results || []).some((x) => x && x.success === false)) ok += 1;
+      } catch {
+        // keep going with the next post
+      }
+    }
+    setBusyId(null);
+    showToast(`${ok} of ${rows.length} failed posts published`, ok === rows.length ? 'success' : 'error');
+    load();
+  };
+  const deleteAllFailed = async () => {
+    const rows = (data?.failed || []).filter((r) => r.schedule_id);
+    if (!rows.length || !window.confirm(`Delete all ${rows.length} failed posts?`)) return;
+    for (const r of rows) {
+      try { await schedulingService.deleteScheduledPost(r.schedule_id, r.post_id); } catch { /* next */ }
+    }
+    showToast('Failed posts deleted', 'success');
+    load();
   };
 
   const createForAccount = () => navigate('/create-post', { state: { prefillAccountId: Number(id) } });
@@ -349,11 +435,23 @@ export default function AccountDetail() {
       {tab === 'queue' && (
         <div className="space-y-2.5">
           {data.failed.length > 0 && (
-            <div className="p-3 rounded-xl bg-rose-500/8 border border-rose-500/25 text-sm text-rose-700">
-              {data.failed.length} post{data.failed.length > 1 ? 's' : ''} failed to publish. Check the details below.
+            <div className="p-3 rounded-xl bg-rose-500/8 border border-rose-500/25 text-sm text-rose-700 flex items-center justify-between gap-3 flex-wrap">
+              <span>{data.failed.length} post{data.failed.length > 1 ? 's' : ''} failed to publish. Retry them or delete them.</span>
+              <span className="flex items-center gap-2">
+                <button type="button" disabled={busyId !== null} onClick={retryAllFailed}
+                  className="h-8 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                  <span className="material-symbols-outlined text-[16px]">refresh</span> Retry all
+                </button>
+                <button type="button" disabled={busyId !== null} onClick={deleteAllFailed}
+                  className="h-8 px-3 rounded-lg border border-rose-300 text-rose-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                  <span className="material-symbols-outlined text-[16px]">delete_sweep</span> Delete all failed
+                </button>
+              </span>
             </div>
           )}
-          {[...data.failed, ...data.upcoming].length ? [...data.failed, ...data.upcoming].map((r) => <PostRow key={r.target_id} row={r} mode="queue" />) : (
+          {[...data.failed, ...data.upcoming].length ? [...data.failed, ...data.upcoming].map((r) => (
+            <PostRow key={r.target_id} row={r} mode="queue" onRetry={retryRow} onDelete={deleteRow} busy={busyId === r.target_id} />
+          )) : (
             <Empty icon="event_available" title="The queue for this account is empty."
               action={<button type="button" onClick={createForAccount} className="mt-3 text-sm font-semibold text-primary hover:underline cursor-pointer">Create a post</button>} />
           )}

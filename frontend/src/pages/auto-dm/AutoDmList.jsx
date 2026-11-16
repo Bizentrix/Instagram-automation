@@ -14,37 +14,40 @@ const FUNNEL = [
   { key: 'link_opened', label: 'Opened', icon: 'open_in_new' },
 ];
 
-export function GoLiveChecklist({ setup, defaultOpen = false }) {
+export function GoLiveChecklist({ setup, defaultOpen = false, onRetry }) {
   const [open, setOpen] = useState(defaultOpen);
   if (!setup) return null;
+  const permErr = /permission|\(#10\)|\(#200\)|\(#3\)/i.test(setup.last_error || '');
+  const hookFail = setup.webhook_state === 'failed';
   const items = [
     {
-      done: setup.messaging_enabled,
-      title: 'Turn on messaging permission',
-      body: (
-        <>In your Meta app, add <b>instagram_manage_messages</b> and <b>pages_messaging</b> (Use cases → Customize).
-          Then put <code>META_ENABLE_MESSAGING=True</code> in <code>backend/.env</code>, restart the backend and
-          reconnect your accounts once.</>
-      ),
-    },
-    {
       done: Boolean(setup.public_base_url),
-      title: 'Give the backend a public https address',
-      body: (
-        <>Meta must reach your server to tell it about new comments and button taps. On your PC run{' '}
-          <code>cloudflared tunnel --url http://localhost:8000</code> and put the https address it prints into{' '}
-          <code>PUBLIC_BASE_URL</code> in <code>backend/.env</code>.</>
-      ),
+      title: 'Public address for Instagram',
+      body: setup.public_base_url
+        ? <>Automatic ✓ <code>{setup.public_base_url}</code></>
+        : <>Starts by itself when the backend starts (needs internet). If this stays empty, restart the backend.</>,
     },
     {
-      done: Boolean(setup.webhook_token_set && setup.public_base_url),
-      title: 'Connect the webhook in Meta',
-      body: (
-        <>Meta app → Webhooks. Callback URL:{' '}
-          <code>{setup.webhook_url || 'https://<your-address>/api/comments/webhook/meta/'}</code>, verify token = your{' '}
-          <code>META_WEBHOOK_VERIFY_TOKEN</code>. Subscribe Instagram to <b>comments, messages, messaging_postbacks</b>{' '}
-          and Page to <b>feed, messages, messaging_postbacks</b>.</>
-      ),
+      done: setup.webhook_state === 'registered',
+      title: 'Meta sends new comments & button taps here',
+      body: setup.webhook_state === 'registered'
+        ? <>Connected automatically ✓ Comments arrive instantly and “Send me the link” taps work.</>
+        : hookFail
+          ? <>Meta refused: <i>{Object.values(setup.webhook_results || {}).filter((m) => m !== 'ok')[0] || 'unknown error'}</i>.
+              {' '}Until this works, comments are still checked every 5 minutes, but button taps can’t be received —
+              switch <b>Button first</b> off in your flow so the link goes in the first DM.</>
+          : <>Connecting automatically… comments are checked every 5 minutes meanwhile.</>,
+      action: hookFail || setup.webhook_state === 'not_started' ? 'Try again' : null,
+    },
+    {
+      done: Boolean(setup.dm_ok) && !permErr,
+      title: 'Meta allows SocialSync to send DMs',
+      body: permErr
+        ? <>Meta blocked a DM: <i>{setup.last_error}</i>. In the Meta app add <b>instagram_manage_messages</b>, then reconnect the account once.</>
+        : setup.dm_ok
+          ? <>Real DMs are being delivered ✓</>
+          : <>{setup.last_error ? <>Last DM failed: <i>{setup.last_error}</i>. </> : 'Confirmed after the first real DM goes out. '} While your Meta app is in <b>Development</b> mode, only people added as
+            testers/roles on the app get DMs — switch the app to <b>Live</b> (after Meta’s app review) to DM everyone.</>,
     },
   ];
   const doneCount = items.filter((i) => i.done).length;
@@ -57,12 +60,12 @@ export function GoLiveChecklist({ setup, defaultOpen = false }) {
         </span>
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-semibold text-on-surface">
-            {allDone ? 'Live DMs are switched on' : `Go-live checklist · ${doneCount} of ${items.length} done`}
+            {allDone ? 'Live DMs are switched on' : `Live DM status · ${doneCount} of ${items.length} ready`}
           </span>
           <span className="block text-xs text-on-surface-variant">
             {setup.demo_only
-              ? 'Your demo accounts run flows end-to-end now. Real accounts need these 3 steps once.'
-              : 'Flows work on real comments once these 3 one-time steps are done.'}
+              ? 'Demo accounts run flows end-to-end now. Connect a real account to go live.'
+              : 'SocialSync sets this up by itself — open to see what is left.'}
           </span>
         </span>
         <span className="material-symbols-outlined text-on-surface-variant">{open ? 'expand_less' : 'expand_more'}</span>
@@ -74,9 +77,12 @@ export function GoLiveChecklist({ setup, defaultOpen = false }) {
               <span className={`mt-0.5 w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-xs font-bold ${it.done ? 'bg-emerald-500 text-white' : 'bg-surface-container-high text-on-surface-variant'}`}>
                 {it.done ? <span className="material-symbols-outlined text-[15px]">check</span> : i + 1}
               </span>
-              <div className="text-sm">
+              <div className="text-sm min-w-0">
                 <p className="font-semibold text-on-surface">{it.title}</p>
                 <p className="text-on-surface-variant text-[13px] leading-relaxed [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-surface-container [&_code]:text-[12px] [&_code]:break-all">{it.body}</p>
+                {it.action && onRetry && (
+                  <button type="button" onClick={onRetry} className="mt-1.5 text-xs font-semibold text-primary hover:underline cursor-pointer">{it.action}</button>
+                )}
               </div>
             </li>
           ))}
@@ -143,7 +149,13 @@ export default function AutoDmList() {
         }
       />
 
-      <GoLiveChecklist setup={setup} />
+      <GoLiveChecklist setup={setup} onRetry={async () => {
+        try {
+          await automationService.getDmFlowSetup({ retry: 1 });
+          showToast('Connecting to Meta… this takes about 20 seconds', 'info');
+          setTimeout(load, 20000);
+        } catch (e) { showToast(formatAutomationError(e), 'error'); }
+      }} />
 
       {loading ? (
         <div className="grid md:grid-cols-2 gap-4">{[0, 1].map((i) => <div key={i} className="h-48 rounded-2xl bg-surface-container animate-pulse" />)}</div>
@@ -195,7 +207,7 @@ export default function AutoDmList() {
                   <div className="min-w-0 flex-1">
                     <button type="button" onClick={() => navigate(`/auto-dm/${f.id}`)} className="text-[15px] font-bold text-on-surface hover:text-primary truncate block text-left cursor-pointer">{f.name}</button>
                     <p className="text-xs text-on-surface-variant truncate">
-                      {acc ? (acc.platform === 'instagram' ? `@${acc.username.replace(/^@/, '')}` : acc.display_name || acc.username) : 'No account'} ·{' '}
+                      {acc ? (acc.platform === 'instagram' ? `@${acc.username.replace(/^@/, '')}` : acc.display_name || acc.username) : 'All accounts'} ·{' '}
                       {f.post_ids?.length ? `${f.post_ids.length} post${f.post_ids.length > 1 ? 's' : ''}` : 'Any post'}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1.5">

@@ -45,6 +45,18 @@ def _get_brand_voice_dict(org):
     }
 
 
+def _log_ai_problem(kind, exc):
+    """Append Gemini failures to backend/ai_debug.log so the real cause can be read later."""
+    try:
+        from pathlib import Path
+        from django.conf import settings as dj_settings
+        from django.utils import timezone as dj_tz
+        with open(Path(dj_settings.BASE_DIR) / 'ai_debug.log', 'a', encoding='utf-8') as fh:
+            fh.write(f"{dj_tz.now():%Y-%m-%d %H:%M:%S} | {kind} | {type(exc).__name__}: {exc}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _gemini_ready():
     from django.conf import settings as _s
     import os as _os
@@ -99,6 +111,7 @@ class AICaptionView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        gemini_failed = ''
         try:
             variations = generate_ai_captions(
                 topic=topic,
@@ -109,21 +122,22 @@ class AICaptionView(views.APIView):
                 media_parts=media_parts,
                 media_kind=(getattr(media_asset, 'file_type', '') or '') if media_asset else '',
             )
-        except GeminiRateLimitError as exc:
-            return Response(
-                {'error': str(exc), 'code': 'rate_limited', 'retry_after': 30},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
         except GeminiConfigError as exc:
             return Response(
                 {'error': str(exc), 'code': 'ai_unconfigured'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        except GeminiServiceError as exc:
-            return Response(
-                {'error': str(exc), 'code': 'ai_error'},
-                status=status.HTTP_502_BAD_GATEWAY,
+        except Exception as exc:  # noqa: BLE001 - rate limit, quota, model change, network, bad response...
+            # Gemini is busy / out of free quota / changed a model: never leave the person without captions.
+            _log_ai_problem('caption', exc)
+            from .local_ai import local_captions
+            variations = local_captions(
+                topic=topic, tone=tone, platform=platform, brand_voice_settings=bvs_dict,
+                media_kind=(getattr(media_asset, 'file_type', '') or '') if media_asset else '',
             )
+            if isinstance(variations, dict):
+                variations = variations.get('captions') or variations.get('variations') or []
+            gemini_failed = str(exc) or type(exc).__name__
 
         primary = variations[0]
         AIConversation.objects.create(
@@ -141,8 +155,10 @@ class AICaptionView(views.APIView):
             'engagement_score': primary.get('viral_score', 88),
             'variations': variations,
             'media_frames_analyzed': len(media_parts),
-            'ai_engine': 'gemini' if _gemini_ready() else 'builtin',
-            'image_understood': bool(media_parts) and _gemini_ready(),
+            'ai_engine': 'gemini' if (_gemini_ready() and not gemini_failed) else 'builtin',
+            'image_understood': bool(media_parts) and _gemini_ready() and not gemini_failed,
+            'ai_note': (f'Gemini is unavailable right now, so the built-in AI wrote these. ({gemini_failed[:160]})'
+                        if gemini_failed else ''),
             'brand_voice_applied': bool(bvs_dict.get('brand_prompt')),
         }, status=status.HTTP_200_OK)
 
@@ -172,6 +188,22 @@ def _parse_bool(val) -> bool:
     if isinstance(val, bool):
         return val
     return str(val or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _pull_fresh_post_stats(org, account_obj=None):
+    """Before a fresh AI analysis, fetch the latest likes/reach for published posts
+    so posts shared in the last hour are counted (the background job runs hourly)."""
+    try:
+        from apps.analytics.tasks import sync_post_insights_for_account
+        from apps.social_accounts.models import SocialAccount
+        accounts = [account_obj] if account_obj else list(
+            SocialAccount.objects.filter(organization=org, platform__in=('instagram', 'facebook'))
+            .exclude(status__in=('expired', 'disconnected'))[:10]
+        )
+        for acc in accounts:
+            sync_post_insights_for_account(acc)
+    except Exception as exc:  # noqa: BLE001 - stale stats are better than no analysis
+        _log_ai_problem('insights-refresh', exc)
 
 
 def _extract_insight_params(request, org):
@@ -260,6 +292,8 @@ class AIInsightsView(views.APIView):
             return Response({'error': str(exc)}, status=status.HTTP_404_NOT_FOUND)
 
         bvs_dict = _get_brand_voice_dict(org)
+        if force_refresh:
+            _pull_fresh_post_stats(org, account_obj)
         try:
             payload = get_or_generate_ai_insights(
                 org,

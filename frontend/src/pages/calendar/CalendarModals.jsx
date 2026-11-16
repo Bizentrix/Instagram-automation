@@ -269,6 +269,7 @@ export function CalendarEventInspectorModal({
   onShareNow,
   onMoveToDraft,
   onDelete,
+  onRetry,
 }) {
   const [dateStr, setDateStr] = useState(initialDateKey);
   const [timeStr, setTimeStr] = useState(initialTimeValue);
@@ -409,6 +410,19 @@ export function CalendarEventInspectorModal({
 
           <div className="pt-3 border-t border-outline-variant/25 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
+              {onRetry && (props.status || '').toLowerCase() === 'failed' && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => runAction('retry', () => onRetry(event.id))}
+                  className="px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <span className={`material-symbols-outlined text-[16px] ${busyAction === 'retry' ? 'animate-spin' : ''}`}>
+                    {busyAction === 'retry' ? 'progress_activity' : (props.status || '').toLowerCase() === 'failed' ? 'refresh' : 'send'}
+                  </span>
+                  <span>{busyAction === 'retry' ? 'Publishing…' : (props.status || '').toLowerCase() === 'failed' ? 'Retry now' : 'Post now'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={Boolean(busyAction)}

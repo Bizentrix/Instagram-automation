@@ -34,7 +34,7 @@ from .sync_service import (
 
 
 def _compute_assistant_metrics(org):
-    all_comments = Comment.objects.filter(organization=org)
+    all_comments = Comment.objects.filter(organization=org, social_account__is_active=True).exclude(social_account__status='disconnected')
     total = all_comments.count()
     positive_count = all_comments.filter(sentiment='positive').count()
     inquiry_count = all_comments.filter(sentiment='inquiry').count()
@@ -120,7 +120,8 @@ class CommentListView(views.APIView):
     def get(self, request):
         org = resolve_user_organization(request.user)
         base_qs = (
-            Comment.objects.filter(organization=org)
+            Comment.objects.filter(organization=org, social_account__is_active=True)
+            .exclude(social_account__status='disconnected')
             .exclude(status='deleted')
             .select_related('social_account', 'content_post')
             .prefetch_related('replies', 'ai_suggestions', 'content_post__media_items__media_file')
@@ -480,7 +481,8 @@ class AISuggestionGenerateBatchView(views.APIView):
         org = resolve_user_organization(request.user)
         bvs = get_org_brand_voice_dict(org)
         comments_qs = (
-            Comment.objects.filter(organization=org, is_hidden=False, status='unread')
+            Comment.objects.filter(organization=org, is_hidden=False, status='unread', social_account__is_active=True)
+            .exclude(social_account__status='disconnected')
             .exclude(sentiment='spam')
             .filter(~Q(ai_suggestions__status='pending'))
             .select_related('social_account')

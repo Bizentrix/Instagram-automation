@@ -196,6 +196,14 @@ def _flow_payload(rule):
     }
 
 
+def _subscribe_for(rule, org):
+    accounts = [rule.account] if rule.account else list(SocialAccount.objects.filter(
+        organization=org, is_active=True, platform__in=('instagram', 'facebook')).exclude(status='disconnected'))
+    results = [subscribe_account_webhooks(a) for a in accounts if a]
+    ok = bool(results) and all(r[0] for r in results)
+    return ok, '; '.join(r[1] for r in results if not r[0]) or 'Subscribed.'
+
+
 def _clean_keywords(raw):
     if isinstance(raw, str):
         raw = raw.split(',')
@@ -211,15 +219,22 @@ def _apply_flow_data(rule, data, org):
     errors = []
     if 'name' in data:
         rule.name = (str(data.get('name') or '').strip() or 'Comment to DM')[:255]
+    all_accounts = False
     if 'account_id' in data:
-        acc = SocialAccount.objects.filter(pk=data.get('account_id'), organization=org).first()
-        if not acc:
-            errors.append('Choose which account this flow runs on.')
-        rule.account = acc
+        raw = data.get('account_id')
+        if raw in (None, '', 'all'):
+            all_accounts = True          # runs on every connected Instagram/Facebook account
+            rule.account = None
+            rule.post_ids = []
+        else:
+            acc = SocialAccount.objects.filter(pk=raw, organization=org).first()
+            if not acc:
+                errors.append('Choose which account this flow runs on.')
+            rule.account = acc
     if 'keywords' in data:
         rule.keywords = _clean_keywords(data.get('keywords'))
         rule.trigger_keyword = ', '.join(rule.keywords)
-    if 'post_ids' in data:
+    if 'post_ids' in data and not all_accounts:
         rule.post_ids = [str(p) for p in (data.get('post_ids') or []) if str(p).strip()][:50]
     if 'flow' in data and isinstance(data.get('flow'), dict):
         merged = default_flow()
@@ -228,11 +243,22 @@ def _apply_flow_data(rule, data, org):
                 merged[key] = {**merged[key], **val}
             elif key in merged:
                 merged[key] = val
+        f = merged['link_dm'].get('file')
+        if isinstance(f, dict) and f.get('path'):
+            p = str(f['path'])
+            if not p.startswith('dm_files/') or '..' in p or '\\' in p:
+                errors.append('That attached file is not valid. Please upload it again.')
+                merged['link_dm']['file'] = None
+            else:
+                merged['link_dm']['file'] = {k: f.get(k) for k in ('path', 'name', 'kind', 'size')}
+        else:
+            merged['link_dm']['file'] = None
         rule.flow = merged
     if not rule.keywords:
         errors.append('Add at least one keyword people will comment (for example: link).')
-    if not rule.account_id:
-        errors.append('Choose which account this flow runs on.')
+    if not rule.account_id and not SocialAccount.objects.filter(
+            organization=org, is_active=True, platform__in=('instagram', 'facebook')).exists():
+        errors.append('Connect an Instagram or Facebook account first.')
     errors += validate_flow(merged_flow(rule))
     return errors
 
@@ -261,7 +287,7 @@ class DMFlowListView(views.APIView):
         if errors:
             return Response({'error': errors[0], 'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
         rule.save()
-        ok, note = subscribe_account_webhooks(rule.account)
+        ok, note = _subscribe_for(rule, org)
         return Response({**_flow_payload(rule), 'webhook_subscribed': ok, 'webhook_note': note}, status=status.HTTP_201_CREATED)
 
 
@@ -347,7 +373,20 @@ class DMFlowTestView(views.APIView):
             steps.append({'kind': 'tap', 'text': flow['opening_dm']['button']})
         if flow['follow_gate'].get('enabled'):
             steps.append({'kind': 'dm', 'text': flow['follow_gate']['text'], 'button': flow['follow_gate']['button'], 'note': 'Only if they do not follow you yet'})
-        steps.append({'kind': 'dm', 'text': flow['link_dm']['text'].replace('{username}', name), 'button': flow['link_dm']['button'], 'url': flow['link_dm']['url']})
+        link = flow['link_dm']
+        has_file = isinstance(link.get('file'), dict) and link['file'].get('path')
+        instant = not flow['opening_dm'].get('enabled', True)
+        if link.get('url'):
+            step = {'kind': 'dm', 'text': link['text'].replace('{username}', name), 'button': link['button'], 'url': link['url']}
+            if has_file and instant:
+                step['button2'] = link.get('file_button') or 'Send me the file'
+            steps.append(step)
+        elif link.get('text') and not (has_file and instant):
+            steps.append({'kind': 'dm', 'text': link['text'].replace('{username}', name)})
+        if has_file:
+            if instant and link.get('url'):
+                steps.append({'kind': 'tap', 'text': link.get('file_button') or 'Send me the file'})
+            steps.append({'kind': 'file', 'text': link['file'].get('name') or 'file', 'file_kind': link['file'].get('kind')})
 
         sent = False
         if rule.account and _is_demo(rule.account):
@@ -418,12 +457,29 @@ class DMFlowSetupView(views.APIView):
         accounts = SocialAccount.objects.filter(organization=org, is_active=True)
         has_real = any(not _is_demo(a) for a in accounts)
         base = getattr(_settings, 'PUBLIC_BASE_URL', '')
+        from .webhook_setup import STATUS as hook
+        if request.query_params.get('retry') == '1' and base:
+            from .webhook_setup import register_in_background
+            register_in_background(base)
+        failed_runs = DMFlowRun.objects.filter(organization=org, stage='failed', is_test=False).order_by('-id')
+        last_error = failed_runs.values_list('error', flat=True).first() or ''
+        real_runs = DMFlowRun.objects.filter(organization=org, is_test=False).exclude(dm_sent_at__isnull=True)
+        dm_ok = real_runs.exists() and not (last_error and failed_runs.filter(
+            id__gt=real_runs.order_by('-id').values_list('id', flat=True).first() or 0).exists())
         return Response({
             'demo_only': not has_real,
             'messaging_enabled': str(__import__('os').getenv('META_ENABLE_MESSAGING', 'False')).lower() in ('1', 'true', 'yes'),
             'webhook_token_set': bool(getattr(_settings, 'META_WEBHOOK_VERIFY_TOKEN', '')),
             'public_base_url': base,
+            'public_address_temporary': bool(getattr(_settings, 'PUBLIC_BASE_URL_IS_TEMPORARY', False)),
             'webhook_url': f'{base}/api/comments/webhook/meta/' if base else '',
+            'webhook_state': hook.get('state'),
+            'webhook_results': hook.get('results') or {},
+            'webhook_accounts': hook.get('accounts') or {},
+            'last_error': last_error,
+            'dm_ok': dm_ok,
+            # Button taps arrive only by webhook; without it, the link must go in the first DM.
+            'button_taps_supported': hook.get('state') == 'registered',
         })
 
 
@@ -440,3 +496,56 @@ class DMFlowLinkRedirectView(views.APIView):
         if not run.link_opened_at:
             DMFlowRun.objects.filter(pk=run.pk).update(link_opened_at=_tz.now(), stage='link_opened')
         return HttpResponseRedirect(url)
+
+
+class DMFlowFileUploadView(views.APIView):
+    """Upload a file (PDF, image, video, audio) that a DM flow sends to people.
+    Stored under media/dm_files/; returns the info saved in flow.link_dm.file."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        import os as _os
+        import uuid as _uuid
+        from django.core.files.storage import default_storage
+        from .dm_flow import FILE_KINDS, FILE_MAX_BYTES
+
+        resolve_user_organization(request.user)
+        up = request.FILES.get('file')
+        if not up:
+            return Response({'error': 'Choose a file to upload.'}, status=status.HTTP_400_BAD_REQUEST)
+        name = _os.path.basename(up.name or 'file')
+        ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+        kind = FILE_KINDS.get(ext)
+        if not kind:
+            return Response({'error': 'Instagram DMs accept PDF, JPG/PNG images, MP4/MOV videos and MP3/M4A/WAV audio.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        limit = FILE_MAX_BYTES[kind]
+        if up.size > limit:
+            return Response({'error': f'This {kind} is too big for Instagram ({up.size // (1024 * 1024)} MB). '
+                                      f'Max {limit // (1024 * 1024)} MB.'}, status=status.HTTP_400_BAD_REQUEST)
+        data = up
+        save_ext = ext
+        if kind == 'image' and ext not in ('jpg', 'jpeg', 'png'):
+            # Instagram only accepts JPG/PNG in DMs: convert (e.g. WEBP -> JPG)
+            try:
+                from io import BytesIO
+                from PIL import Image
+                from django.core.files.base import ContentFile
+                img = Image.open(up).convert('RGB')
+                buf = BytesIO()
+                img.save(buf, 'JPEG', quality=90)
+                data = ContentFile(buf.getvalue())
+                save_ext = 'jpg'
+            except Exception:  # noqa: BLE001
+                return Response({'error': 'Could not read this image. Please upload a JPG or PNG.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+        # Keep the real file name: Instagram shows it to the person in the chat
+        from django.utils.text import get_valid_filename
+        stem = name.rsplit('.', 1)[0] if '.' in name else name
+        stem = (get_valid_filename(stem) or 'file')[:80]
+        path = default_storage.save(f'dm_files/{_uuid.uuid4().hex[:12]}/{stem}.{save_ext}', data)
+        size = default_storage.size(path)
+        return Response({
+            'path': path, 'name': name, 'kind': kind, 'size': size,
+            'url': request.build_absolute_uri(default_storage.url(path)),
+        }, status=status.HTTP_201_CREATED)
