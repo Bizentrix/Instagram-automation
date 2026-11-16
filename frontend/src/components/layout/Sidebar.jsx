@@ -29,14 +29,6 @@ export default function Sidebar({ isOpen, onToggle }) {
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
-  const [helpSubmenuOpen, setHelpSubmenuOpen] = useState(false);
-  const [betaFeatures, setBetaFeatures] = useState(() => {
-    try {
-      return localStorage.getItem('socialsync_beta_features') === 'true';
-    } catch {
-      return false;
-    }
-  });
 
   const newMenuRef = useRef(null);
   const orgMenuRef = useRef(null);
@@ -60,14 +52,12 @@ export default function Sidebar({ isOpen, onToggle }) {
       }
       if (orgMenuRef.current && !orgMenuRef.current.contains(e.target)) {
         setOrgMenuOpen(false);
-        setHelpSubmenuOpen(false);
       }
     };
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setNewMenuOpen(false);
         setOrgMenuOpen(false);
-        setHelpSubmenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -440,7 +430,7 @@ export default function Sidebar({ isOpen, onToggle }) {
               className={`absolute w-[252px] rounded-2xl bg-surface-container-lowest border border-outline-variant/45 shadow-2xl p-2 z-[85] ${isOpen ? 'left-3 bottom-full mb-2' : 'left-full bottom-2 ml-2'
                 }`}
             >
-              {/* Header: Email, Organization, Plan & Upgrade CTA (Matches Buffer media_1794378995584_d2798eb8.jpg) */}
+              {/* Header: email, organization and channel count */}
               <div className="px-2 pt-1.5 pb-2.5">
                 <p className="text-[11px] text-on-surface-variant truncate">
                   {user?.email || 'admin@socialsync.ai'}
@@ -449,22 +439,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                   {user?.organization || user?.name || 'My organization'}
                 </p>
                 <p className="text-xs text-on-surface-variant mt-0.5">
-                  {user?.role || 'Free plan'} · {uniqueAccountsCount} channel
+                  {user?.role || 'Member'} · {uniqueAccountsCount} channel
                   {uniqueAccountsCount === 1 ? '' : 's'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
-                    navigate('/settings-profile');
-                    showToast('Explore Creator & Team plans in Settings', 'info');
-                  }}
-                  className="mt-2.5 w-full py-2 px-3 rounded-xl border border-outline-variant/50 bg-surface-container-low hover:bg-primary/8 hover:border-primary/35 text-xs font-bold text-on-surface flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[16px] text-primary">bolt</span>
-                  <span>Upgrade Plan</span>
-                </button>
               </div>
 
               <div className="my-1 border-t border-outline-variant/25" />
@@ -475,7 +452,6 @@ export default function Sidebar({ isOpen, onToggle }) {
                   type="button"
                   onClick={() => {
                     setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
                     navigate('/settings-profile');
                   }}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
@@ -491,7 +467,6 @@ export default function Sidebar({ isOpen, onToggle }) {
                   type="button"
                   onClick={() => {
                     setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
                     navigate('/social-accounts');
                   }}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
@@ -502,145 +477,10 @@ export default function Sidebar({ isOpen, onToggle }) {
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
-                    navigate('/settings-profile');
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant">monetization_on</span>
-                    <span>Plans and Billing</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setHelpSubmenuOpen((prev) => !prev)}
-                  aria-expanded={helpSubmenuOpen}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant">help</span>
-                    <span>Help &amp; Support</span>
-                  </span>
-                  <span className="material-symbols-outlined text-[16px] text-on-surface-variant">
-                    {helpSubmenuOpen ? 'expand_more' : 'chevron_right'}
-                  </span>
-                </button>
-
-                {helpSubmenuOpen && (
-                  <div className="mx-2 px-2.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-1 text-[11px] text-on-surface-variant">
-                    <p className="font-semibold text-on-surface">Quick Support</p>
-                    <p>Shortcut: Press Ctrl+B to collapse or expand the sidebar.</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrgMenuOpen(false);
-                        setHelpSubmenuOpen(false);
-                        showToast('Support team is reachable at support@socialsync.ai', 'info');
-                      }}
-                      className="text-primary font-semibold hover:underline cursor-pointer"
-                    >
-                      Contact Support →
-                    </button>
-                  </div>
-                )}
               </div>
 
               <div className="my-1 border-t border-outline-variant/25" />
 
-              {/* Developer & Extras */}
-              <div className="space-y-0.5 py-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
-                    navigate('/comments-inbox?tab=automation');
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant">code</span>
-                    <span>API</span>
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-md bg-primary/15 text-primary text-[10px] font-bold">
-                    New
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
-                    navigate('/social-accounts');
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant">apps</span>
-                    <span>Apps &amp; Integrations</span>
-                  </span>
-                  <span className="material-symbols-outlined text-[16px] text-on-surface-variant">
-                    chevron_right
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !betaFeatures;
-                    setBetaFeatures(next);
-                    try {
-                      localStorage.setItem('socialsync_beta_features', String(next));
-                    } catch {
-                      // ignore storage error
-                    }
-                    showToast(next ? 'Beta Features enabled' : 'Beta Features turned off', 'info');
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant">science</span>
-                    <span>Beta Features</span>
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${betaFeatures
-                        ? 'bg-primary/15 text-primary'
-                        : 'bg-surface-container-high text-on-surface-variant'
-                      }`}
-                  >
-                    {betaFeatures ? 'On' : 'Off'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setOrgMenuOpen(false);
-                    setHelpSubmenuOpen(false);
-                    try {
-                      await navigator.clipboard.writeText(`${window.location.origin}/login`);
-                      showToast('Referral invite link copied to clipboard!', 'success');
-                    } catch {
-                      showToast('Share SocialSync with your team!', 'info');
-                    }
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-on-surface hover:bg-surface-container-high/75 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant">card_giftcard</span>
-                    <span>Refer a Friend</span>
-                  </span>
-                </button>
-              </div>
-
-              <div className="my-1 border-t border-outline-variant/25" />
 
               {/* Footer Logout */}
               <div className="pt-0.5">
