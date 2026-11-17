@@ -53,6 +53,10 @@ class TeamMember(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='members')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='memberships')
     role = models.CharField(max_length=50, choices=ROLE_CHOICES, default='editor')
+    # Members (non-owners) can only see and post to these accounts.
+    assigned_accounts = models.ManyToManyField(
+        'social_accounts.SocialAccount', blank=True, related_name='assigned_members'
+    )
     joined_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

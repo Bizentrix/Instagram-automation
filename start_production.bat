@@ -1,6 +1,6 @@
 @echo off
 title SocialSync - Production server
-REM Builds the web app (first time / after updates) and serves app + API on one port with Waitress.
+REM Builds the latest web app and serves app + API on one port with Waitress.
 REM Requires backend\.env with DEBUG=False and a real SECRET_KEY (see .env.example).
 cd /d "%~dp0"
 
@@ -17,13 +17,13 @@ if not exist %VENV%\Scripts\activate.bat (
 call %VENV%\Scripts\activate.bat
 pip install -q -r backend\requirements.txt || (echo [ERROR] pip install failed. & pause & exit /b 1)
 
-if not exist frontend\dist\index.html (
-    echo [SETUP] Building the web app...
-    pushd frontend
+echo [SETUP] Building the web app...
+pushd frontend
+if not exist node_modules (
     call npm ci || (popd & echo [ERROR] npm ci failed. & pause & exit /b 1)
-    call npm run build || (popd & echo [ERROR] npm run build failed. & pause & exit /b 1)
-    popd
 )
+call npm run build || (popd & echo [ERROR] npm run build failed. & pause & exit /b 1)
+popd
 
 pushd backend
 python manage.py migrate --noinput || (popd & echo [ERROR] Database migration failed - is PostgreSQL running? & pause & exit /b 1)

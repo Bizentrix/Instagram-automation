@@ -16,15 +16,21 @@ const PRIMARY_NAV_ITEMS = [
   { path: '/create-post', label: 'Create Post', icon: 'edit_square', matchPaths: ['/create-post'] },
   { path: '/content-library', label: 'Content Library', icon: 'photo_library', matchPaths: ['/content-library', '/ai-caption-generator'] },
   { path: '/calendar', label: 'Publish', icon: 'calendar_month', showQueueBadge: true, matchPaths: ['/calendar', '/schedule-post'] },
-  { path: '/comments-inbox', label: 'Community', icon: 'forum', matchPaths: ['/comments-inbox', '/ai-comment-assistant', '/automation'] },
+  { path: '/comments-inbox', label: 'Community', icon: 'forum', matchPaths: ['/comments-inbox', '/ai-comment-assistant'] },
   { path: '/auto-dm', label: 'Auto DM', icon: 'quickreply', matchPrefix: '/auto-dm' },
   { path: '/account-analytics', label: 'Insights', icon: 'bar_chart', matchPaths: ['/account-analytics', '/post-analytics', '/best-time-to-post', '/ai-insights', '/reports'] },
 ];
 
+const ADMIN_NAV_ITEM = { path: '/manage-users', label: 'Admin', icon: 'admin_panel_settings', matchPaths: ['/manage-users'] };
+
 export default function Sidebar({ isOpen, onToggle }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, isAdmin } = useAuth();
+  const navItems = isAdmin ? [...PRIMARY_NAV_ITEMS, ADMIN_NAV_ITEM] : PRIMARY_NAV_ITEMS;
+  // Show the signed-in person (not the workspace) and their real access level.
+  const userDisplayName = user?.name || user?.username || 'Account';
+  const roleLabel = isAdmin ? 'Admin' : 'Member';
   const { showToast } = useToast();
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -247,6 +253,7 @@ export default function Sidebar({ isOpen, onToggle }) {
                 </span>
               </button>
 
+              {isAdmin && (<>
               <div className="my-1.5 border-t border-outline-variant/25" />
 
               <button
@@ -265,6 +272,7 @@ export default function Sidebar({ isOpen, onToggle }) {
                   Connect a New Channel
                 </span>
               </button>
+              </>)}
             </div>
           )}
         </div>
@@ -273,7 +281,7 @@ export default function Sidebar({ isOpen, onToggle }) {
         {!isOpen ? (
           <div className="flex-1 overflow-y-auto no-scrollbar px-2 py-2 flex flex-col items-center">
             <nav className="space-y-1 flex flex-col items-center w-full">
-              {PRIMARY_NAV_ITEMS.map((item) => {
+              {navItems.map((item) => {
                 const isActive = isNavItemActive(item);
                 const badgeDot =
                   (item.showQueueBadge && totalQueued > 0) ||
@@ -319,7 +327,7 @@ export default function Sidebar({ isOpen, onToggle }) {
           <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-1.5">
             {/* Primary Pages Navigation */}
             <nav className="space-y-1">
-              {PRIMARY_NAV_ITEMS.map((item) => {
+              {navItems.map((item) => {
                 const isActive = isNavItemActive(item);
                 const countBadge = item.showQueueBadge
                   ? totalQueued
@@ -358,7 +366,7 @@ export default function Sidebar({ isOpen, onToggle }) {
             <div className="mt-5 mb-2">
               <div className="flex items-center justify-between px-3.5 mb-1.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant/80">Channels</span>
-                <button
+                {isAdmin && <button
                   type="button"
                   onClick={() => openConnectChannelModal(null)}
                   title="Connect a channel"
@@ -366,9 +374,10 @@ export default function Sidebar({ isOpen, onToggle }) {
                   className="w-6 h-6 rounded-md flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[17px]">add</span>
-                </button>
+                </button>}
               </div>
               {channelList.length === 0 ? (
+                isAdmin ? (
                 <button
                   type="button"
                   onClick={() => openConnectChannelModal(null)}
@@ -376,6 +385,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                 >
                   + Connect Instagram or Facebook
                 </button>
+                ) : (
+                  <p className="px-3.5 py-2 text-[12.5px] text-on-surface-variant leading-snug">No accounts assigned yet. Ask your admin.</p>
+                )
               ) : (
                 <div className="space-y-0.5">
                   {channelList.map((a) => {
@@ -433,13 +445,13 @@ export default function Sidebar({ isOpen, onToggle }) {
               {/* Header: email, organization and channel count */}
               <div className="px-2 pt-1.5 pb-2.5">
                 <p className="text-[11px] text-on-surface-variant truncate">
-                  {user?.email || 'admin@socialsync.ai'}
+                  {user?.email || (user?.username ? `@${user.username}` : '')}
                 </p>
                 <p className="text-sm font-bold text-on-surface truncate mt-0.5">
-                  {user?.organization || user?.name || 'My organization'}
+                  {userDisplayName}
                 </p>
-                <p className="text-xs text-on-surface-variant mt-0.5">
-                  {user?.role || 'Member'} · {uniqueAccountsCount} channel
+                <p className="text-xs text-on-surface-variant mt-0.5 truncate">
+                  {roleLabel}{user?.organization ? ` · ${user.organization}` : ''} · {uniqueAccountsCount} channel
                   {uniqueAccountsCount === 1 ? '' : 's'}
                 </p>
               </div>
@@ -508,17 +520,17 @@ export default function Sidebar({ isOpen, onToggle }) {
                 <img
                   alt="Profile"
                   className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
-                  src={user?.avatar || initialsAvatar(user?.name || user?.organization)}
+                  src={user?.avatar || initialsAvatar(userDisplayName)}
                   onError={(e) => {
-                    e.currentTarget.src = initialsAvatar(user?.name || user?.organization);
+                    e.currentTarget.src = initialsAvatar(userDisplayName);
                   }}
                 />
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-on-surface truncate">
-                    {user?.organization || user?.name || 'My organization'}
+                    {userDisplayName}
                   </p>
                   <p className="text-[11px] text-on-surface-variant truncate">
-                    {user?.role || 'Creator Plan'}
+                    {roleLabel}
                   </p>
                 </div>
               </button>
@@ -558,9 +570,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                 <img
                   alt="Profile"
                   className="w-9 h-9 rounded-xl object-cover"
-                  src={user?.avatar || initialsAvatar(user?.name || user?.organization)}
+                  src={user?.avatar || initialsAvatar(userDisplayName)}
                   onError={(e) => {
-                    e.currentTarget.src = initialsAvatar(user?.name || user?.organization);
+                    e.currentTarget.src = initialsAvatar(userDisplayName);
                   }}
                 />
               </button>

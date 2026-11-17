@@ -14,7 +14,7 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const TABS = [
   { id: 'overview', label: 'Overview', icon: 'space_dashboard' },
   { id: 'queue', label: 'Queue', icon: 'schedule', countKey: 'upcoming' },
-  { id: 'sent', label: 'Sent', icon: 'task_alt', countKey: 'sent' },
+  { id: 'posts', label: 'Posts', icon: 'grid_view', countKey: 'posts' },
   { id: 'comments', label: 'Comments', icon: 'forum', countKey: 'comments_unread' },
   { id: 'details', label: 'Account details', icon: 'badge' },
 ];
@@ -129,11 +129,488 @@ function Empty({ icon, title, action }) {
   );
 }
 
+const POST_STATS = [
+  ['views', 'visibility', 'Views'],
+  ['likes', 'favorite', 'Likes'],
+  ['comments', 'chat_bubble', 'Comments'],
+  ['shares', 'send', 'Shares'],
+  ['saves', 'bookmark', 'Saves'],
+  ['reach', 'groups', 'Accounts reached'],
+];
+
+const KIND_ICON = { reel: 'movie', story: 'auto_stories', carousel: 'collections', video: 'play_circle' };
+
+function PostThumb({ item, compact = false, fit = 'cover' }) {
+  const [broken, setBroken] = useState(false);
+  const src = item.thumbnail ? resolveMediaUrl(item.thumbnail) : '';
+  if (!src || broken) {
+    return (
+      <div className="w-full h-full flex items-center justify-center p-3 bg-gradient-to-br from-surface-container to-surface-container-high">
+        {item.caption && !compact
+          ? <p className="text-[12px] text-on-surface-variant line-clamp-5 text-center">{item.caption}</p>
+          : <span className="material-symbols-outlined text-[30px] text-on-surface-variant/50">image</span>}
+      </div>
+    );
+  }
+  if (fit === 'contain') {
+    // Whole photo visible; the empty space is filled with a soft blurred copy of it.
+    return (
+      <div className="relative w-full h-full overflow-hidden">
+        <img src={src} alt="" aria-hidden="true" referrerPolicy="no-referrer" className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-60" />
+        <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="relative w-full h-full object-contain" />
+      </div>
+    );
+  }
+  return <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="w-full h-full object-cover" />;
+}
+
+/** All posts on the account (from Instagram/Facebook), admins can delete. */
+function AccountPosts({ accountId, platform, handle, onChanged, onAboutAccount }) {
+  const { showToast } = useToast();
+  const [items, setItems] = useState([]);
+  const [next, setNext] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [canDelete, setCanDelete] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [selected, setSelected] = useState(null);
+  const [insightsError, setInsightsError] = useState('');
+  const [loadingStats, setLoadingStats] = useState(false);
+  const [menuFor, setMenuFor] = useState(null);
+  const [editFor, setEditFor] = useState(null);
+  const [editText, setEditText] = useState('');
+  const [aboutFor, setAboutFor] = useState(null);
+  const [working, setWorking] = useState(false);
+  const isIgPlatform = platform === 'instagram';
+
+  const patchItem = (id, changes) => {
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...changes } : i)));
+    setSelected((sel) => (sel && sel.id === id ? { ...sel, ...changes } : sel));
+  };
+
+  const copyText = async (text, okMsg) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(okMsg, 'success');
+    } catch {
+      showToast('Could not copy. Your browser blocked the clipboard.', 'error');
+    }
+  };
+
+  const embedCode = (it) => (isIgPlatform
+    ? `<blockquote class="instagram-media" data-instgrm-permalink="${it.permalink}" data-instgrm-version="14"></blockquote><script async src="https://www.instagram.com/embed.js"></script>`
+    : `<iframe src="https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(it.permalink)}&show_text=true&width=500" width="500" height="600" style="border:none;overflow:hidden" scrolling="no" frameborder="0" allowfullscreen="true"></iframe>`);
+
+  const toggleComments = async (it) => {
+    const next = it.comments_enabled === false;
+    setWorking(true);
+    try {
+      await api.patch(`/api/accounts/${accountId}/media/${encodeURIComponent(it.id)}/`, { comments_enabled: next });
+      patchItem(it.id, { comments_enabled: next });
+      showToast(next ? 'Commenting turned on' : 'Commenting turned off', 'success');
+    } catch (e) {
+      showToast(e?.response?.data?.detail || 'Could not change commenting', 'error');
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const saveCaption = async () => {
+    if (!editFor) return;
+    setWorking(true);
+    try {
+      await api.patch(`/api/accounts/${accountId}/media/${encodeURIComponent(editFor.id)}/`, { caption: editText });
+      patchItem(editFor.id, { caption: editText });
+      showToast('Post updated', 'success');
+      setEditFor(null);
+    } catch (e) {
+      showToast(e?.response?.data?.detail || 'Could not update the post', 'error');
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const openLink = (url) => window.open(url, '_blank', 'noopener,noreferrer');
+
+  const menuItems = (it) => {
+    const list = [];
+    const run = (fn) => () => { setMenuFor(null); fn(); };
+    if (canDelete) list.push({ label: 'Delete', danger: true, onClick: run(() => setConfirm(it)) });
+    if (canDelete) {
+      if (it.can_edit_caption) list.push({ label: 'Edit', onClick: run(() => { setEditText(it.caption || ''); setEditFor(it); }) });
+      else if (it.permalink) list.push({ label: 'Edit on Instagram', hint: "Instagram doesn't let apps edit captions", onClick: run(() => openLink(it.permalink)) });
+      if (isIgPlatform && it.permalink) list.push({ label: 'Hide like count to others', hint: 'Opens the post on Instagram', onClick: run(() => openLink(it.permalink)) });
+      if (isIgPlatform) list.push({ label: it.comments_enabled === false ? 'Turn on commenting' : 'Turn off commenting', onClick: run(() => toggleComments(it)) });
+    }
+    list.push({ label: 'View insights', onClick: run(() => setSelected(it)) });
+    if (it.permalink) {
+      list.push({ label: 'Go to post', onClick: run(() => openLink(it.permalink)) });
+      list.push({
+        label: 'Share to…',
+        onClick: run(async () => {
+          if (navigator.share) {
+            try { await navigator.share({ title: handle, text: (it.caption || '').slice(0, 100), url: it.permalink }); } catch { /* cancelled */ }
+          } else {
+            copyText(it.permalink, 'Link copied. Paste it anywhere to share.');
+          }
+        }),
+      });
+      list.push({ label: 'Copy link', onClick: run(() => copyText(it.permalink, 'Link copied')) });
+      list.push({ label: 'Embed', onClick: run(() => copyText(embedCode(it), 'Embed code copied. Paste it into your website.')) });
+    }
+    list.push({ label: 'About this account', onClick: run(() => { setSelected(null); onAboutAccount?.(); }) });
+    list.push({ label: 'About this post', onClick: run(() => setAboutFor(it)) });
+    return list;
+  };
+
+  // Views / reach / saves / shares arrive after the posts (one batch call per page).
+  const loadStats = useCallback(async (list) => {
+    if (platform !== 'instagram') return;
+    const ids = list.filter((i) => i.views == null && i.reach == null && !String(i.id).startsWith('target-')).map((i) => i.id);
+    if (!ids.length) return;
+    setLoadingStats(true);
+    try {
+      const res = await api.get(`/api/accounts/${accountId}/media/insights/`, { params: { ids: ids.join(',') } });
+      const map = res.data?.insights || {};
+      setItems((prev) => prev.map((it) => {
+        const v = map[it.id];
+        return v ? { ...it, views: v.views ?? it.views, reach: v.reach ?? it.reach, shares: v.shares ?? it.shares, saves: v.saved ?? it.saves } : it;
+      }));
+      setSelected((sel) => {
+        const v = sel && map[sel.id];
+        return v ? { ...sel, views: v.views ?? sel.views, reach: v.reach ?? sel.reach, shares: v.shares ?? sel.shares, saves: v.saved ?? sel.saves } : sel;
+      });
+      if (res.data?.error) setInsightsError(res.data.error);
+    } catch {
+      /* numbers are optional: the posts still show */
+    } finally {
+      setLoadingStats(false);
+    }
+  }, [accountId, platform]);
+  const where = platform === 'facebook' ? 'Facebook' : 'Instagram';
+
+  const fetchPage = useCallback(async (after) => {
+    const res = await api.get(`/api/accounts/${accountId}/media/`, { params: after ? { after } : {} });
+    return res.data;
+  }, [accountId]);
+
+  useEffect(() => {
+    let off = false;
+    setLoading(true); setError(''); setItems([]); setNext(null);
+    fetchPage(null)
+      .then((d) => {
+        if (off) return;
+        setItems(d.items || []); setNext(d.next || null); setCanDelete(Boolean(d.can_delete));
+        setInsightsError(d.insights_error || '');
+        loadStats(d.items || []);
+      })
+      .catch((e) => { if (!off) setError(e?.response?.data?.detail || `Could not load posts from ${where}.`); })
+      .finally(() => { if (!off) setLoading(false); });
+    return () => { off = true; };
+  }, [fetchPage, where]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const d = await fetchPage(next);
+      setItems((prev) => [...prev, ...(d.items || []).filter((i) => !prev.some((p) => p.id === i.id))]);
+      setNext(d.next || null);
+      loadStats(d.items || []);
+    } catch (e) {
+      showToast(e?.response?.data?.detail || 'Could not load more posts', 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const doDelete = async () => {
+    if (!confirm) return;
+    setDeleteError('');
+    setDeleting(true);
+    try {
+      await api.delete(`/api/accounts/${accountId}/media/${encodeURIComponent(confirm.id)}/`);
+      setItems((prev) => prev.filter((i) => i.id !== confirm.id));
+      showToast(`Post deleted from ${where}`, 'success');
+      setConfirm(null);
+      setSelected(null);
+      onChanged?.();
+    } catch (e) {
+      setDeleteError(e?.response?.data?.detail || 'Could not delete this post');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        {Array.from({ length: 8 }).map((_, i) => <div key={i} className="aspect-square rounded-xl bg-surface-container animate-pulse" />)}
+      </div>
+    );
+  }
+  if (error) {
+    return <Empty icon="error" title={error} />;
+  }
+  if (!items.length) {
+    return <Empty icon="photo_library" title={`No posts on this ${where} account yet.`} />;
+  }
+
+  return (
+    <div className="space-y-4">
+      {loadingStats && (
+        <p className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+          <span className="material-symbols-outlined text-[15px] animate-spin">progress_activity</span>
+          Loading views, reach, shares and saves…
+        </p>
+      )}
+      {insightsError && (
+        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[13px] text-amber-900">
+          <span className="material-symbols-outlined text-[18px] text-amber-600">info</span>
+          <span>
+            <b>Views, reach, shares and saves aren&apos;t available.</b> {where} said: “{insightsError}”.
+            {' '}Fix: add the permission to the Meta login configuration, then Manage All Accounts → Connect channel and connect this account again.
+          </span>
+        </div>
+      )}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        {items.map((it) => {
+          const kindIcon = KIND_ICON[it.kind] || KIND_ICON[it.media_type];
+          return (
+            <div key={it.id} className="group rounded-xl border border-outline-variant/35 bg-surface-container-lowest overflow-hidden flex flex-col">
+              <div className="relative aspect-square bg-surface-container">
+                <button type="button" onClick={() => setSelected(it)} className="w-full h-full cursor-pointer" aria-label="Open post details">
+                  <PostThumb item={it} />
+                </button>
+                {kindIcon && (
+                  <span className="absolute top-2 left-2 w-7 h-7 rounded-full bg-black/45 text-white flex items-center justify-center" title={it.kind === 'reel' ? 'Reel' : it.media_type}>
+                    <span className="material-symbols-outlined text-[16px]">{kindIcon}</span>
+                  </span>
+                )}
+                {it.via_app && (
+                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-white/90 text-[10px] font-bold text-primary shadow-sm">SocialSync</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMenuFor(it)}
+                  className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-white/95 text-on-surface shadow-md flex items-center justify-center cursor-pointer hover:bg-white"
+                  title="More options"
+                  aria-label="More options"
+                >
+                  <span className="material-symbols-outlined text-[20px]">more_horiz</span>
+                </button>
+                {it.comments_enabled === false && (
+                  <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-semibold flex items-center gap-0.5" title="Commenting is off">
+                    <span className="material-symbols-outlined text-[13px]">comments_disabled</span>Comments off
+                  </span>
+                )}
+              </div>
+              <div className="p-2.5 flex-1 flex flex-col gap-1.5">
+                <p className="text-[12.5px] text-on-surface line-clamp-2 min-h-[34px]">
+                  {it.caption || <i className="text-on-surface-variant">No caption</i>}
+                </p>
+                <div className="mt-auto flex items-center gap-x-2.5 gap-y-1 flex-wrap text-[11.5px] text-on-surface-variant tabular-nums">
+                  {POST_STATS.filter(([k]) => k !== 'reach' && it[k] != null).map(([k, icon, label]) => (
+                    <span key={k} className="flex items-center gap-0.5" title={label}>
+                      <span className="material-symbols-outlined text-[14px]">{icon}</span>{fmt(it[k])}
+                    </span>
+                  ))}
+                </div>
+                <div className="flex items-center text-[11px] text-on-surface-variant">
+                  <span className="truncate">{fmtDate(it.timestamp, false)}</span>
+                  <button type="button" onClick={() => setSelected(it)} className="ml-auto mr-2 text-primary font-semibold hover:underline cursor-pointer">Details</button>
+                  {it.permalink && (
+                    <a href={it.permalink} target="_blank" rel="noreferrer" className="text-primary hover:opacity-80" title={`Open on ${where}`}>
+                      <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {next && (
+        <div className="flex justify-center">
+          <button type="button" onClick={loadMore} disabled={loadingMore}
+            className="h-10 px-5 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-sm font-semibold hover:bg-surface-container cursor-pointer disabled:opacity-60">
+            {loadingMore ? 'Loading…' : 'Load more posts'}
+          </button>
+        </div>
+      )}
+
+      {selected && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setSelected(null)} />
+          <div role="dialog" aria-modal="true"
+            className="relative w-full max-w-4xl md:h-[min(620px,88vh)] max-h-[92vh] rounded-2xl bg-surface-container-lowest shadow-2xl overflow-hidden flex flex-col md:flex-row">
+            {/* Media */}
+            <div className="md:flex-[1.15] bg-black flex items-center justify-center h-[300px] md:h-auto">
+              <PostThumb item={selected} fit="contain" />
+            </div>
+
+            {/* Details */}
+            <div className="md:flex-1 min-w-0 min-h-0 flex flex-col">
+              <div className="flex items-center gap-3 px-5 py-3.5 border-b border-outline-variant/30">
+                <ChannelBrandIcon platform={platform} size={34} rounded="rounded-full" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-on-surface truncate">{handle}</p>
+                  <p className="text-xs text-on-surface-variant flex items-center gap-1.5 flex-wrap">
+                    <span>{selected.kind === 'reel' ? 'Reel' : 'Post'} · {fmtDate(selected.timestamp)}</span>
+                    {selected.via_app && <span className="px-1.5 py-px rounded bg-primary/10 text-primary text-[10px] font-bold">SocialSync</span>}
+                    {selected.comments_enabled === false && <span className="px-1.5 py-px rounded bg-surface-container text-[10px] font-semibold">Comments off</span>}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setMenuFor(selected)} className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center cursor-pointer" aria-label="More options">
+                  <span className="material-symbols-outlined text-[20px]">more_horiz</span>
+                </button>
+                <button type="button" onClick={() => setSelected(null)} className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center cursor-pointer" aria-label="Close">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+                <div className="grid grid-cols-3 gap-px rounded-xl border border-outline-variant/30 bg-outline-variant/30 overflow-hidden">
+                  {POST_STATS.map(([k, icon, label]) => (
+                    <div key={k} className="px-2 py-3 text-center bg-surface-container-lowest">
+                      <p className="flex items-center justify-center gap-1 text-[17px] font-bold text-on-surface tabular-nums">
+                        <span className="material-symbols-outlined text-[16px] text-primary">{icon}</span>
+                        {selected[k] != null ? fmt(selected[k]) : <span className="text-on-surface-variant/60">—</span>}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-on-surface-variant">{label}</p>
+                    </div>
+                  ))}
+                </div>
+                {POST_STATS.some(([k]) => selected[k] == null) && (
+                  <p className="-mt-2 text-[11px] text-on-surface-variant">— = {where} doesn&apos;t share this number for this post yet.</p>
+                )}
+
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant mb-1.5">Caption</p>
+                  <p className="text-[13.5px] leading-relaxed text-on-surface whitespace-pre-line break-words">
+                    {selected.caption || <i className="text-on-surface-variant">No caption</i>}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 px-5 py-3 border-t border-outline-variant/30 bg-surface-container-low/40">
+                {selected.permalink && (
+                  <a href={selected.permalink} target="_blank" rel="noreferrer"
+                    className="h-10 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 inline-flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[17px]">open_in_new</span>Open on {where}
+                  </a>
+                )}
+                {canDelete && (
+                  <button type="button" onClick={() => setConfirm(selected)}
+                    className="ml-auto h-10 px-4 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                    <span className="material-symbols-outlined text-[17px]">delete</span>Delete
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {menuFor && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/55" onClick={() => setMenuFor(null)} />
+          <div role="menu" className="relative w-full max-w-[400px] rounded-2xl bg-surface-container-lowest shadow-2xl overflow-hidden divide-y divide-outline-variant/30">
+            {menuItems(menuFor).map((m) => (
+              <button key={m.label} type="button" role="menuitem" onClick={m.onClick} disabled={working}
+                className={`w-full px-4 py-3 text-center text-[14px] cursor-pointer hover:bg-surface-container-low disabled:opacity-50 ${m.danger ? 'text-rose-600 font-bold' : 'text-on-surface'}`}>
+                {m.label}
+                {m.hint && <span className="block text-[11px] text-on-surface-variant font-normal">{m.hint}</span>}
+              </button>
+            ))}
+            <button type="button" onClick={() => setMenuFor(null)} className="w-full px-4 py-3 text-center text-[14px] text-on-surface cursor-pointer hover:bg-surface-container-low">Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {editFor && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" onClick={working ? undefined : () => setEditFor(null)} />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-lg rounded-2xl bg-surface-container-lowest shadow-xl p-5 space-y-3">
+            <h3 className="text-base font-bold text-on-surface">Edit post</h3>
+            <textarea rows={7} value={editText} onChange={(e) => setEditText(e.target.value)}
+              className="w-full p-3 rounded-xl border border-outline-variant/50 text-[14px] text-on-surface focus:outline-none focus:border-primary" />
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={working} onClick={() => setEditFor(null)} className="h-10 px-4 rounded-lg border border-outline-variant/50 text-sm font-semibold hover:bg-surface-container cursor-pointer">Cancel</button>
+              <button type="button" disabled={working} onClick={saveCaption} className="h-10 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold cursor-pointer disabled:opacity-60">
+                {working ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {aboutFor && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" onClick={() => setAboutFor(null)} />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-sm rounded-2xl bg-surface-container-lowest shadow-xl p-5">
+            <h3 className="text-base font-bold text-on-surface">About this post</h3>
+            <dl className="mt-3 space-y-2 text-[13px]">
+              {[
+                ['Account', handle],
+                ['Posted', fmtDate(aboutFor.timestamp)],
+                ['Type', aboutFor.kind === 'reel' ? 'Reel' : aboutFor.media_type === 'carousel' ? 'Carousel post' : aboutFor.media_type === 'video' ? 'Video post' : 'Photo post'],
+                ['Published from', aboutFor.via_app ? 'SocialSync' : `${where} app / website`],
+                ...(isIgPlatform ? [['Commenting', aboutFor.comments_enabled === false ? 'Off' : 'On']] : []),
+                ['Post ID', aboutFor.id],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-4">
+                  <dt className="text-on-surface-variant">{k}</dt>
+                  <dd className="font-medium text-on-surface text-right break-all">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="mt-4 flex justify-end">
+              <button type="button" onClick={() => setAboutFor(null)} className="h-9 px-4 rounded-lg border border-outline-variant/50 text-sm font-semibold hover:bg-surface-container cursor-pointer">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirm && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" onClick={deleting ? undefined : () => { setConfirm(null); setDeleteError(''); }} />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-sm rounded-2xl bg-surface-container-lowest shadow-xl p-5">
+            <div className="flex gap-3">
+              <div className="w-16 h-16 rounded-lg overflow-hidden bg-surface-container shrink-0"><PostThumb item={confirm} compact /></div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-on-surface">Delete this post from {where}?</h3>
+                <p className="mt-1 text-[13px] text-on-surface-variant">
+                  It will be removed from {handle} on {where} for everyone. This can&apos;t be undone.
+                </p>
+              </div>
+            </div>
+            {deleteError && (
+              <p role="alert" className="mt-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[12.5px] leading-snug text-rose-700">{deleteError}</p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" disabled={deleting} onClick={() => { setConfirm(null); setDeleteError(''); }} className="h-10 px-4 rounded-lg border border-outline-variant/50 text-sm font-semibold hover:bg-surface-container cursor-pointer">Cancel</button>
+              <button type="button" disabled={deleting} onClick={doDelete} className="h-10 px-4 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5">
+                {deleting && <span className="material-symbols-outlined text-[17px] animate-spin">progress_activity</span>}
+                {deleting ? 'Deleting…' : 'Delete post'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AccountDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') || 'overview';
+  const rawTab = params.get('tab') || 'overview';
+  const tab = rawTab === 'sent' ? 'posts' : rawTab;
   const { accounts, fetchAccounts } = useSocialAccounts();
   const { showToast } = useToast();
   const [data, setData] = useState(null);
@@ -268,7 +745,7 @@ export default function AccountDetail() {
     );
   }
 
-  const counts = data.counts || {};
+  const counts = { ...(data.counts || {}), posts: acc?.media_count || data.counts?.sent || 0 };
   const a = data.analytics || {};
   const t = a.totals || {};
   const engagementTotal = (t.likes || 0) + (t.comments || 0) + (t.shares || 0) + (t.saves || 0);
@@ -380,7 +857,7 @@ export default function AccountDetail() {
               )}
               <div className="flex items-center justify-between pt-2">
                 <h3 className="font-bold text-on-surface">Recent posts</h3>
-                <button type="button" onClick={() => setTab('sent')} className="text-xs font-semibold text-primary hover:underline cursor-pointer">See all sent</button>
+                <button type="button" onClick={() => setTab('posts')} className="text-xs font-semibold text-primary hover:underline cursor-pointer">See all posts</button>
               </div>
               {data.sent.length ? data.sent.slice(0, 3).map((r) => <PostRow key={r.target_id} row={r} mode="sent" />) : (
                 <Empty icon="photo_library" title="No posts published from SocialSync yet." />
@@ -458,10 +935,8 @@ export default function AccountDetail() {
         </div>
       )}
 
-      {tab === 'sent' && (
-        <div className="space-y-2.5">
-          {data.sent.length ? data.sent.map((r) => <PostRow key={r.target_id} row={r} mode="sent" />) : <Empty icon="photo_library" title="No posts sent from this account yet." />}
-        </div>
+      {tab === 'posts' && (
+        <AccountPosts accountId={id} platform={acc?.platform} handle={handle} onChanged={load} onAboutAccount={() => setTab('details')} />
       )}
 
       {tab === 'comments' && (

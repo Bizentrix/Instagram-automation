@@ -2,12 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import { ENABLED_CHANNELS, ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 import logo from '../../assets/logo.png';
 
 export default function SocialAccounts() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeHubTab = searchParams.get('tab') === 'connect' ? 'connect' : 'accounts';
+  const { isAdmin } = useAuth();
+  const activeHubTab = isAdmin && searchParams.get('tab') === 'connect' ? 'connect' : 'accounts';
   const switchHubTab = (tab) => {
     setSearchParams(tab === 'connect' ? { tab: 'connect' } : {}, { replace: true });
   };
@@ -26,7 +28,6 @@ export default function SocialAccounts() {
     setSelectedAccount,
     startConnectFlow,
     fetchAvailableAccounts,
-    fetchDetectedAccounts,
     lookupInstagramLive,
     confirmConnectAccounts,
     connectBulkAccounts,
@@ -45,18 +46,6 @@ export default function SocialAccounts() {
   const [directHandle, setDirectHandle] = useState('');
   const [isDirectConnecting, setIsDirectConnecting] = useState(false);
 
-  // Multi-Account Switcher & Connect Modal State (100% live Meta Graph API accounts)
-  const [multiModalOpen, setMultiModalOpen] = useState(false);
-  const [multiAccountsList, setMultiAccountsList] = useState([]);
-  const [multiLoading, setMultiLoading] = useState(false);
-  const [multiRequiresOAuth, setMultiRequiresOAuth] = useState(false);
-  const [multiSelectedIds, setMultiSelectedIds] = useState([]);
-  const [customHandlesInput, setCustomHandlesInput] = useState('');
-  const [isLookingUpHandle, setIsLookingUpHandle] = useState(false);
-  const [lookupError, setLookupError] = useState('');
-  const [isBulkConnecting, setIsBulkConnecting] = useState(false);
-  const [bulkSuccessModal, setBulkSuccessModal] = useState(false);
-  const [lastConnectedList, setLastConnectedList] = useState([]);
 
   // Guard to prevent Meta OAuth ?code=... from submitting twice
   const processedCodeRef = useRef(null);
@@ -99,47 +88,7 @@ export default function SocialAccounts() {
     fetchAccounts();
   };
 
-  // Load real accounts from authenticated Meta Graph API session for the Multi-Account Modal
-  const openMultiAccountModal = async () => {
-    setBulkSuccessModal(false);
-    setLookupError('');
-    setMultiModalOpen(true);
-    setMultiLoading(true);
-    try {
-      const [igRes, fbRes] = await Promise.all([
-        fetchDetectedAccounts('instagram'),
-        fetchDetectedAccounts('facebook'),
-      ]);
-      const detected = [
-        ...(igRes?.accounts || []),
-        ...(fbRes?.accounts || []),
-      ];
-      setMultiRequiresOAuth(Boolean(igRes?.requires_oauth && detected.length === 0));
 
-      // Merge any custom already-connected real accounts not duplicated
-      const merged = [...detected];
-      setMultiAccountsList(merged);
-      setMultiSelectedIds(merged.map((a) => String(a.id || a.account_id)));
-    } catch {
-      setMultiAccountsList([]);
-      setMultiRequiresOAuth(true);
-    } finally {
-      setMultiLoading(false);
-    }
-  };
-
-  // Start direct Meta OAuth login from inside Multi-Account modal
-  const handleMetaAuthFromMulti = async () => {
-    const res = await startConnectFlow('instagram', { is_linked_to_page: true, account_type: 'business' });
-    if (res?.success && res.data?.auth_url) {
-      try {
-        sessionStorage.setItem('socialsync_oauth_platform', 'instagram');
-      } catch { }
-      window.location.href = res.data.auth_url;
-    } else {
-      showToast(res?.error || 'Could not generate Meta OAuth URL.', 'error');
-    }
-  };
 
   // Handle URL query parameters (e.g. Meta redirect return: ?session=...&step=select)
   useEffect(() => {
@@ -147,10 +96,7 @@ export default function SocialAccounts() {
     const step = searchParams.get('step');
     const platform = searchParams.get('platform') || 'instagram';
 
-    if (searchParams.get('connect_multi') === 'true') {
-      navigate('/social-accounts', { replace: true });
-      openMultiAccountModal();
-    } else if (session && step === 'select') {
+    if (session && step === 'select') {
       setWizardPlatform(platform);
       setWizardSessionId(session);
       setWizardStep(3);
@@ -166,77 +112,9 @@ export default function SocialAccounts() {
     }
   }, [searchParams, navigate]);
 
-  // Toggle account in Multi-Account modal
-  const handleToggleMultiSelect = (id) => {
-    setMultiSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-  };
 
-  // Toggle select all in Multi-Account modal
-  const handleToggleSelectAllMulti = () => {
-    if (multiSelectedIds.length === multiAccountsList.length) {
-      setMultiSelectedIds([]);
-    } else {
-      setMultiSelectedIds(multiAccountsList.map((a) => String(a.id || a.account_id)));
-    }
-  };
 
-  // Fetch genuine Instagram account(s) live via Meta Graph API business_discovery
-  const handleAddCustomHandle = async (e) => {
-    if (e) e.preventDefault();
-    if (!customHandlesInput.trim()) return;
-    setLookupError('');
-    setIsLookingUpHandle(true);
-    const res = await lookupInstagramLive(customHandlesInput.trim());
-    setIsLookingUpHandle(false);
 
-    if (res?.success && res.data?.accounts?.length > 0) {
-      const fetched = res.data.accounts;
-      setMultiAccountsList((prev) => {
-        const existingIds = new Set(prev.map((x) => String(x.id || x.account_id)));
-        const additions = fetched.filter((f) => !existingIds.has(String(f.id || f.account_id)));
-        return [...prev, ...additions];
-      });
-      setMultiSelectedIds((prev) => {
-        const s = new Set(prev);
-        fetched.forEach((f) => s.add(String(f.id || f.account_id)));
-        return Array.from(s);
-      });
-      setMultiRequiresOAuth(false);
-      setCustomHandlesInput('');
-      showToast(`Found ${fetched.length} authentic Instagram profile(s) from Meta!`, 'success');
-      if (res.data.errors?.length > 0) {
-        setLookupError(res.data.errors.join(' | '));
-      }
-    } else {
-      setLookupError(res?.error || 'Could not find that Instagram account.');
-      if (res?.requires_oauth) {
-        setMultiRequiresOAuth(true);
-      }
-    }
-  };
-
-  // Connect all selected real accounts in Multi-Account modal
-  const handleConnectSelectedMulti = async () => {
-    const selectedObjs = multiAccountsList.filter((a) =>
-      multiSelectedIds.includes(String(a.id || a.account_id))
-    );
-    if (selectedObjs.length === 0) {
-      showToast('Please select at least one account to connect.', 'warning');
-      return;
-    }
-
-    setIsBulkConnecting(true);
-    const res = await connectBulkAccounts(selectedObjs);
-    setIsBulkConnecting(false);
-
-    if (res?.success) {
-      setLastConnectedList(res.data?.connected_accounts || selectedObjs);
-      setBulkSuccessModal(true);
-      await fetchAccounts();
-    }
-  };
 
   // Handle OAuth code return from Meta redirect (guarded strictly to run once per code)
   useEffect(() => {
@@ -535,8 +413,8 @@ export default function SocialAccounts() {
                 <span className="text-outline"> · {instagramCount} Instagram · {facebookCount} Facebook</span>
               )}
             </span>
-            <span className="hidden sm:inline text-outline-variant">|</span>
-            <button
+            {isAdmin && <span className="hidden sm:inline text-outline-variant">|</span>}
+            {isAdmin && <button
               type="button"
               onClick={() => setShowSetupGuide(!showSetupGuide)}
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${
@@ -546,7 +424,8 @@ export default function SocialAccounts() {
             >
               <span className={`w-1.5 h-1.5 rounded-full ${metaConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`} />
               {metaConfigured ? 'Meta connected' : 'Demo mode'}
-            </button>
+            </button>}
+            {!isAdmin && <span className="text-xs text-outline">· Assigned to you by your admin</span>}
           </div>
         </div>
 
@@ -559,6 +438,7 @@ export default function SocialAccounts() {
             <span className="material-symbols-outlined text-[18px]">edit_square</span>
             Create post
           </button>
+          {isAdmin && (<>
           <button
             type="button"
             onClick={() => openConnectChannelModal(null)}
@@ -580,14 +460,6 @@ export default function SocialAccounts() {
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setHeaderMenuOpen(false)} />
                 <div className="absolute right-0 mt-2 w-60 z-40 rounded-xl border border-outline-variant/40 bg-surface-container-lowest shadow-lg py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => { setHeaderMenuOpen(false); openMultiAccountModal(); }}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-on-surface hover:bg-surface-container cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[18px] text-on-surface-variant">switch_account</span>
-                    Connect multiple accounts
-                  </button>
                   <button
                     type="button"
                     onClick={() => { setHeaderMenuOpen(false); setShowSetupGuide(true); }}
@@ -614,6 +486,7 @@ export default function SocialAccounts() {
               </>
             )}
           </div>
+          </>)}
         </div>
       </div>
 
@@ -662,7 +535,7 @@ export default function SocialAccounts() {
         </div>
       )}
 
-      {expiringOrExpiredAccounts.length > 0 && (
+      {isAdmin && expiringOrExpiredAccounts.length > 0 && (
         <div className="p-4 rounded-xl bg-amber-500/12 border border-amber-500/35 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 text-amber-950 font-bold text-sm">
@@ -834,13 +707,15 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
           </div>
           <div className="max-w-md mx-auto space-y-1">
             <h2 className="font-headline-md text-lg font-bold text-on-surface">
-              No channels connected yet
+              {isAdmin ? 'No channels connected yet' : 'No accounts assigned to you yet'}
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Connect your Instagram accounts and Facebook Pages to schedule posts, reply to comments and track insights in one place.
+              {isAdmin
+                ? 'Connect your Instagram accounts and Facebook Pages to schedule posts, reply to comments and track insights in one place.'
+                : 'Your admin chooses which Instagram and Facebook accounts you can use. Once they assign one, it shows up here automatically — no login needed.'}
             </p>
           </div>
-          <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
+          {isAdmin && <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
             <button
               type="button"
               onClick={() => openConnectChannelModal(null)}
@@ -849,15 +724,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
               <span className="material-symbols-outlined text-[17px]">add_circle</span>
               <span>Connect a Channel</span>
             </button>
-            <button
-              type="button"
-              onClick={openMultiAccountModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-outline-variant/45 bg-surface-container-low hover:bg-surface-container text-xs font-bold text-on-surface cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[17px] text-primary">switch_account</span>
-              <span>Connect Multiple</span>
-            </button>
-          </div>
+          </div>}
         </div>
       ) : (
         /* Account cards */
@@ -990,41 +857,48 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                   </div>
                 </div>
 
-                {/* Actions */}
-                <div className="px-5 py-3 border-t border-outline-variant/25 bg-surface-container-low/40 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { setSelectedAccount(acc); navigate('/create-post', { state: { prefillAccountId: acc.id } }); }}
-                    className="flex-1 min-w-0 whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-2 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[17px]">edit</span>
-                    Post
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/accounts/${acc.id}`)}
-                    className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-outline-variant/50 text-sm font-semibold text-on-surface hover:bg-surface-container-low cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[17px]">insights</span>
-                    Details
-                  </button>
+                {/* Actions: main buttons on top, small tools below (fits narrow cards) */}
+                <div className="px-5 py-3 border-t border-outline-variant/25 bg-surface-container-low/40 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedAccount(acc); navigate('/create-post', { state: { prefillAccountId: acc.id } }); }}
+                      className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[17px]">edit</span>
+                      Post
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/accounts/${acc.id}`)}
+                      className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-sm font-semibold text-on-surface hover:bg-surface-container-low cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[17px]">insights</span>
+                      Details
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-on-surface-variant">
+                      {acc.last_synced_at ? `Synced ${new Date(acc.last_synced_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'Not synced yet'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
                   {!isReminderMode && (
                     <>
                       <button
                         type="button"
                         onClick={() => handleSync(acc.id)}
                         disabled={isSyncing}
-                        className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50"
                         title="Sync latest data"
                         aria-label="Sync"
                       >
                         <span className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin text-primary' : ''}`}>sync</span>
                       </button>
-                      <button
+                      {isAdmin && <button
                         type="button"
                         onClick={() => handleReconnect(acc.id)}
                         disabled={isReconnecting}
-                        className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border cursor-pointer disabled:opacity-50 ${
+                        className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border cursor-pointer disabled:opacity-50 ${
                           isExpired || isExpiringSoon
                             ? 'border-error/40 text-error bg-error-container/20 hover:bg-error-container/40'
                             : 'border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
@@ -1035,28 +909,30 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                         <span className={`material-symbols-outlined text-[18px] ${isReconnecting ? 'animate-spin' : ''}`}>
                           {isReconnecting ? 'progress_activity' : 'link'}
                         </span>
-                      </button>
+                      </button>}
                     </>
                   )}
-                  <button
+                  {isAdmin && <button
                     type="button"
                     disabled={isDisconnecting}
                     onClick={() => handleDisconnect(acc.id, displayName)}
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-error hover:border-error/40 hover:bg-error-container/20 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-error hover:border-error/40 hover:bg-error-container/20 cursor-pointer disabled:opacity-50"
                     title="Disconnect"
                     aria-label="Disconnect"
                   >
                     <span className={`material-symbols-outlined text-[18px] ${isDisconnecting ? 'animate-spin' : ''}`}>
                       {isDisconnecting ? 'progress_activity' : 'link_off'}
                     </span>
-                  </button>
+                  </button>}
+                    </div>
+                  </div>
                 </div>
               </div>
             );
           })}
 
-          {/* Add channel tile */}
-          <button
+          {/* Add channel tile (admins only) */}
+          {isAdmin && <button
             type="button"
             onClick={() => openConnectChannelModal(platformFilter === 'all' ? null : platformFilter)}
             className="min-h-[260px] rounded-2xl border-2 border-dashed border-outline-variant/50 hover:border-primary/50 hover:bg-primary/5 text-on-surface-variant hover:text-primary flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer"
@@ -1066,7 +942,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
             </span>
             <span className="text-sm font-semibold">Connect another channel</span>
             <span className="text-xs text-outline">Instagram or Facebook</span>
-          </button>
+          </button>}
         </div>
       )}
 
@@ -1161,16 +1037,6 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                       <p className="font-caption text-caption text-on-surface-variant font-medium">
                         Find accounts by username:
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWizardOpen(false);
-                          openMultiAccountModal();
-                        }}
-                        className="text-caption text-primary font-bold hover:underline cursor-pointer"
-                      >
-                        Open Multi-Account Hub &rarr;
-                      </button>
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="relative flex-1">
@@ -1744,339 +1610,6 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
                     <span>Create a Post</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 5. LIVE MULTI-ACCOUNT CONNECTION MODAL (FROM REAL META GRAPH API)         */}
-      {/* ========================================================================= */}
-      {multiModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest w-full max-w-lg rounded-3xl border border-outline-variant/30 shadow-2xl p-6 space-y-5 animate-in zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 text-white flex items-center justify-center shadow-md">
-                  <span className="material-symbols-outlined text-[24px]">switch_account</span>
-                </div>
-                <div>
-                  <h3 className="font-headline-md text-headline-md text-on-surface font-bold">
-                    {metaConfigured ? 'Connect your Meta accounts' : 'Connect demo accounts'}
-                  </h3>
-                  <p className="font-caption text-caption text-on-surface-variant">
-                    {metaConfigured ? 'Pick the Instagram accounts and Facebook Pages to add' : 'Demo mode: sample accounts to try every feature (add Meta keys to connect real ones)'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMultiModalOpen(false)}
-                className="p-1.5 text-on-surface-variant hover:text-on-surface rounded-lg hover:bg-surface-container transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            {bulkSuccessModal ? (
-              /* Success View */
-              <div className="text-center py-4 space-y-4">
-                <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-600 flex items-center justify-center mx-auto ring-4 ring-emerald-500/10">
-                  <span className="material-symbols-outlined text-[36px]">check_circle</span>
-                </div>
-                <div>
-                  <h4 className="font-headline-md text-headline-md font-bold text-on-surface">
-                    Accounts connected!
-                  </h4>
-                  <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-                    {metaConfigured ? 'Your Meta accounts are connected and synced.' : 'Demo accounts are connected — try posting, scheduling and analytics.'}
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-surface-container-low border border-outline-variant/30 space-y-2 text-left">
-                  <p className="font-caption text-[11px] font-bold text-outline uppercase tracking-wider px-1">
-                    Connected Accounts ({lastConnectedList.length}):
-                  </p>
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                    {lastConnectedList.map((acc, i) => (
-                      <div key={i} className="flex items-center justify-between p-2 rounded-xl bg-surface-container-lowest border border-outline-variant/15">
-                        <div className="flex items-center gap-2.5">
-                          <img
-                            src={acc.avatar || acc.profile_picture_url || logo}
-                            alt={acc.name || acc.username}
-                            referrerPolicy="no-referrer"
-                            className="w-8 h-8 rounded-full object-cover bg-surface-container"
-                            onError={(e) => { e.currentTarget.src = logo; }}
-                          />
-                          <div>
-                            <div className="flex items-center gap-1">
-                              <span className="font-bold text-[13px] text-on-surface">{acc.username || acc.name}</span>
-                              {acc.is_verified && (
-                                <span className="material-symbols-outlined text-[#1877F2] text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                                  verified
-                                </span>
-                              )}
-                            </div>
-                            <p className="font-caption text-[11px] text-on-surface-variant">{acc.display_name || acc.name}</p>
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                          ✓ Active
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="pt-2 flex items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMultiModalOpen(false);
-                      setBulkSuccessModal(false);
-                      fetchAccounts();
-                    }}
-                    className="px-5 py-2.5 rounded-xl border border-outline-variant/40 hover:bg-surface-container font-label-md text-label-md font-semibold text-on-surface transition-colors cursor-pointer"
-                  >
-                    Done
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMultiModalOpen(false);
-                      setBulkSuccessModal(false);
-                      navigate('/create-post');
-                    }}
-                    className="px-5 py-2.5 rounded-xl bg-primary-container text-on-primary font-label-md text-label-md font-bold hover:bg-primary transition-all flex items-center gap-2 cursor-pointer shadow-sm"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">edit</span>
-                    <span>Create a Post</span>
-                  </button>
-                </div>
-              </div>
-            ) : multiLoading ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-3">
-                <div className="w-10 h-10 border-3 border-primary border-t-transparent rounded-full animate-spin" />
-                <p className="font-body-sm text-body-sm text-on-surface-variant">
-                  Loading your accounts from Meta...
-                </p>
-              </div>
-            ) : multiRequiresOAuth && multiAccountsList.length === 0 ? (
-              /* Prompt user to complete live Meta OAuth first */
-              <div className="p-6 rounded-2xl bg-surface-container-low border border-outline-variant/30 text-center space-y-4">
-                <div className="w-14 h-14 rounded-2xl bg-[#1877F2]/10 text-[#1877F2] flex items-center justify-center mx-auto">
-                  <span className="material-symbols-outlined text-[30px]">verified_user</span>
-                </div>
-                <div className="space-y-1">
-                  <h4 className="font-headline-sm text-headline-sm font-bold text-on-surface">
-                    Authenticate with Meta
-                  </h4>
-                  <p className="font-body-sm text-body-sm text-on-surface-variant max-w-sm mx-auto leading-relaxed">
-                    Sign in with your Facebook/Meta account once so SocialSync can discover and verify all of your real Instagram Business accounts and Facebook Pages.
-                  </p>
-                </div>
-                <div className="flex items-center justify-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setMultiModalOpen(false)}
-                    className="px-4 py-2.5 rounded-xl border border-outline-variant/40 hover:bg-surface-container font-label-md text-label-md font-semibold text-on-surface transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleMetaAuthFromMulti}
-                    className="px-5 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-label-md text-label-md font-bold transition-all flex items-center gap-2 cursor-pointer shadow-md"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">login</span>
-                    <span>Continue with Meta OAuth</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* Real Discovered Meta Accounts Selection View */
-              <div className="space-y-4">
-                <div className="flex items-center justify-between px-1">
-                  <p className="font-label-sm text-label-sm font-bold text-on-surface">
-                    Discovered Meta Accounts ({multiAccountsList.length}):
-                  </p>
-                  {multiAccountsList.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleToggleSelectAllMulti}
-                      className="text-caption text-primary font-bold hover:underline cursor-pointer"
-                    >
-                      {multiSelectedIds.length === multiAccountsList.length ? 'Deselect All' : 'Select All'}
-                    </button>
-                  )}
-                </div>
-
-                {/* Real Accounts List */}
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  {multiAccountsList.map((acc) => {
-                    const accKey = String(acc.id || acc.account_id);
-                    const isChecked = multiSelectedIds.includes(accKey);
-                    const isIG = acc.platform === 'instagram';
-                    const cleanUser = (acc.username || acc.name || '').replace('@', '');
-                    const isAlreadyConnected = uniqueAccounts.some(
-                      (u) =>
-                        String(u.account_id) === accKey ||
-                        (u.username || u.name || '').toLowerCase().replace('@', '') === cleanUser.toLowerCase()
-                    );
-                    const avatarSrc = acc.avatar || acc.profile_picture_url || logo;
-
-                    return (
-                      <label
-                        key={accKey}
-                        className={`flex items-center justify-between p-3 rounded-2xl border cursor-pointer transition-all ${isChecked
-                          ? 'bg-primary/5 border-primary ring-1 ring-primary/40 shadow-xs'
-                          : 'bg-surface-container-low hover:bg-surface-container border-outline-variant/20'
-                          }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleToggleMultiSelect(accKey)}
-                            className="w-4 h-4 rounded text-primary focus:ring-primary flex-shrink-0 cursor-pointer"
-                          />
-                          <div className="relative flex-shrink-0">
-                            <img
-                              src={avatarSrc}
-                              alt={acc.name || acc.username}
-                              referrerPolicy="no-referrer"
-                              className="w-10 h-10 rounded-full object-cover ring-2 ring-outline-variant/30 bg-surface-container"
-                              onError={(e) => { e.currentTarget.src = logo; }}
-                            />
-                            <span
-                              className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full flex items-center justify-center text-[7px] text-white font-bold ring-1 ring-white ${isIG ? 'bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600' : 'bg-[#1877F2]'
-                                }`}
-                            >
-                              {isIG ? 'IG' : 'FB'}
-                            </span>
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-on-surface text-[14px] truncate">
-                                {isIG ? `@${cleanUser}` : acc.name}
-                              </span>
-                              {acc.is_verified && (
-                                <span
-                                  className="material-symbols-outlined text-[#1877F2] text-[16px]"
-                                  style={{ fontVariationSettings: "'FILL' 1" }}
-                                  title="Verified Account"
-                                >
-                                  verified
-                                </span>
-                              )}
-                            </div>
-                            <p className="font-caption text-[12px] text-on-surface font-medium truncate">
-                              {acc.display_name || acc.name}
-                            </p>
-                            <p className="font-caption text-[11px] text-on-surface-variant truncate">
-                              {acc.category ? `${acc.category} • ` : ''}
-                              {`${(acc.followers_count || 0).toLocaleString()} followers`}
-                              {acc.posts_count > 0 ? ` • ${acc.posts_count.toLocaleString()} posts` : ''}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-shrink-0 ml-2">
-                          {isAlreadyConnected ? (
-                            <span className="px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed text-[10px] font-bold">
-                              Connected
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold">
-                              {acc.connection_source === 'demo' ? 'Demo' : 'Live Meta'}
-                            </span>
-                          )}
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-
-                {/* Live Instagram Business Discovery Lookup */}
-                <div className="p-3.5 rounded-2xl bg-surface-container-low border border-outline-variant/30 space-y-2">
-                  <p className="font-label-sm text-label-sm font-bold text-on-surface flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-primary text-[16px]">manage_search</span>
-                    <span>Look Up Another Real Instagram Business/Creator Account:</span>
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-outline font-semibold text-caption">@</span>
-                      <input
-                        type="text"
-                        placeholder="e.g. bizentrixtechnologies, bizentrixbytes"
-                        value={customHandlesInput}
-                        onChange={(e) => setCustomHandlesInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddCustomHandle();
-                          }
-                        }}
-                        className="w-full pl-7 pr-3 py-1.5 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-body-sm focus:outline-none focus:border-primary shadow-xs"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isLookingUpHandle}
-                      onClick={handleAddCustomHandle}
-                      className="px-3.5 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-sm text-label-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1"
-                    >
-                      {isLookingUpHandle ? (
-                        <>
-                          <div className="w-3.5 h-3.5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                          <span>Fetching...</span>
-                        </>
-                      ) : (
-                        <span>Fetch Live</span>
-                      )}
-                    </button>
-                  </div>
-                  {lookupError && (
-                    <p className="text-[11px] text-error font-medium">{lookupError}</p>
-                  )}
-                  <p className="text-[10px] text-on-surface-variant">
-                    Shows the profile picture, followers and posts from Instagram.
-                  </p>
-                </div>
-
-                {/* Footer Actions */}
-                <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={handleMetaAuthFromMulti}
-                    className="px-3.5 py-2.5 rounded-xl border border-outline-variant/40 hover:bg-surface-container font-label-sm text-label-sm font-semibold text-on-surface transition-colors cursor-pointer flex items-center gap-1"
-                    title="Re-authenticate with another Meta account"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">refresh</span>
-                    <span>Switch Meta Login</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isBulkConnecting || multiSelectedIds.length === 0}
-                    onClick={handleConnectSelectedMulti}
-                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-purple-600 hover:opacity-95 text-white font-label-md text-label-md font-bold transition-all flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isBulkConnecting ? (
-                      <>
-                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span>Connecting...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="material-symbols-outlined text-[19px]">group_add</span>
-                        <span>Connect Selected ({multiSelectedIds.length})</span>
-                      </>
-                    )}
                   </button>
                 </div>
               </div>

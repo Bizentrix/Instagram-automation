@@ -8,7 +8,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from .models import Organization, UserProfile, TeamMember, BrandVoiceSettings
-from .permissions import resolve_user_organization
+from .permissions import is_workspace_admin, resolve_user_organization
 from .serializers import (
     UserSerializer,
     RegisterSerializer,
@@ -45,9 +45,15 @@ def _apply_browser_timezone(user, tz_name):
 
 class RegisterView(views.APIView):
     permission_classes = [permissions.AllowAny]
+    # Public endpoint: ignore any Django-admin session cookie (it would force a CSRF check).
+    authentication_classes = []
     throttle_scope = 'auth'
 
     def post(self, request):
+        # Accounts are created by the workspace admin (Admin page / Django admin).
+        if not getattr(settings, 'ALLOW_PUBLIC_SIGNUP', False):
+            return Response({'detail': 'Sign-up is disabled. Ask your admin to create an account for you.'},
+                            status=status.HTTP_403_FORBIDDEN)
         serializer = RegisterSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
@@ -58,6 +64,8 @@ class RegisterView(views.APIView):
 
 class LoginView(views.APIView):
     permission_classes = [permissions.AllowAny]
+    # Public endpoint: ignore any Django-admin session cookie (it would force a CSRF check).
+    authentication_classes = []
     throttle_scope = 'auth'
 
     def post(self, request):
@@ -141,6 +149,8 @@ class ProfileView(views.APIView):
 
 class LogoutView(views.APIView):
     permission_classes = [permissions.AllowAny]
+    # Public endpoint: ignore any Django-admin session cookie (it would force a CSRF check).
+    authentication_classes = []
 
     def post(self, request):
         try:
@@ -202,6 +212,8 @@ def send_set_password_email(request, user, invited_by=None, org=None):
 class PasswordResetRequestView(views.APIView):
     """POST {email} -> emails a reset link. Always answers the same way so emails cannot be probed."""
     permission_classes = [permissions.AllowAny]
+    # Public endpoint: ignore any Django-admin session cookie (it would force a CSRF check).
+    authentication_classes = []
     throttle_scope = 'auth'
 
     def post(self, request):
@@ -218,6 +230,8 @@ class PasswordResetRequestView(views.APIView):
 class PasswordResetConfirmView(views.APIView):
     """POST {uid, token, new_password} -> sets the password."""
     permission_classes = [permissions.AllowAny]
+    # Public endpoint: ignore any Django-admin session cookie (it would force a CSRF check).
+    authentication_classes = []
     throttle_scope = 'auth'
 
     def post(self, request):
@@ -293,6 +307,8 @@ class TeamMemberListView(views.APIView):
             .select_related('user')
             .order_by('-joined_at')
         )
+        if not is_workspace_admin(request.user):
+            members = members.none()  # only admins see who is in the team
         return Response({
             'organization': OrganizationSerializer(org).data,
             'members': TeamMemberSerializer(members, many=True).data,

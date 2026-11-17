@@ -2,9 +2,19 @@ from django.db import models
 from django.contrib.auth.models import User
 from apps.accounts.models import Organization
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
+
+
+
+class NotificationScopedManager(_scoping.AccountScopedManager):
+    def scope_q(self, scope):
+        return _scoping.Q(user_id=scope.user_id) & (
+            _scoping.Q(account__isnull=True) | _scoping.Q(account_id__in=scope.account_ids)
+        )
 
 
 class Notification(models.Model):
+    objects = NotificationScopedManager()
     TYPE_CHOICES = (
         ('success', 'Success'),
         ('warning', 'Warning'),

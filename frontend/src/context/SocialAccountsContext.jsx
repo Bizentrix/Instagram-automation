@@ -6,7 +6,7 @@ import { useToast } from './ToastContext';
 const SocialAccountsContext = createContext(null);
 
 export function SocialAccountsProvider({ children }) {
-  const { token, isAuthenticated } = useAuth();
+  const { token, isAuthenticated, isAdmin } = useAuth();
   const [accounts, setAccounts] = useState([]);
   const [accountsError, setAccountsError] = useState('');
   const [homeSummary, setHomeSummary] = useState(null);
@@ -46,6 +46,10 @@ export function SocialAccountsProvider({ children }) {
   const { showToast } = useToast();
 
   const openConnectChannelModal = (initialPlatform = null) => {
+    if (!isAdmin) {
+      showToast('Accounts are connected by your admin. Ask them to assign one to you.', 'info');
+      return;
+    }
     setConnectChannelModal({ isOpen: true, initialPlatform });
   };
 
@@ -144,7 +148,7 @@ export function SocialAccountsProvider({ children }) {
   useEffect(() => {
     if (token && isAuthenticated) {
       fetchAccounts();
-      checkMetaConfig();
+      if (isAdmin) checkMetaConfig(); // members never connect accounts
       fetchHomeSummary();
     } else {
       setAccounts([]);
@@ -152,7 +156,7 @@ export function SocialAccountsProvider({ children }) {
       setSelectedAccountState(null);
       setAccountsError('');
     }
-  }, [token, isAuthenticated, fetchAccounts, checkMetaConfig, fetchHomeSummary]);
+  }, [token, isAuthenticated, isAdmin, fetchAccounts, checkMetaConfig, fetchHomeSummary]);
 
   // Initiate Meta OAuth (no simulated fallback)
   const connectAccount = async (platform = 'all') => {

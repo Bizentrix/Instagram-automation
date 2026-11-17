@@ -9,6 +9,7 @@ from .views import (
     CommentListView,
     CommentSuggestReplyView,
     CommentSyncView,
+    CommentPostPreviewsView,
     DeleteCommentView,
     HideCommentView,
     MetaCommentWebhookView,
@@ -17,6 +18,7 @@ from .views import (
 
 urlpatterns = [
     path('', CommentListView.as_view(), name='comment_list'),
+    path('post-previews/', CommentPostPreviewsView.as_view(), name='comment_post_previews'),
     path('sync/', CommentSyncView.as_view(), name='comment_sync'),
     path('webhook/meta/', MetaCommentWebhookView.as_view(), name='comment_webhook_meta'),
     path('ai-suggestions/', AISuggestionListView.as_view(), name='ai_suggestion_list'),

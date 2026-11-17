@@ -47,3 +47,6 @@ backend/staticfiles/
 # Virtual environment shortcuts / links
 venv
 backend_venv
+
+# Files set aside for deletion
+_to_delete/

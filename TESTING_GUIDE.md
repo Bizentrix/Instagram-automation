@@ -1,83 +1,63 @@
-# SocialSync &mdash; Testing & Quality Assurance Guide
-
-This guide details both the **automated test suite** and the **manual verification procedures** covering all 18 Google Stitch design screens and backend API services.
+# SocialSync — Testing Guide
 
 ---
 
-## 1. Automated Verification Suite (`test_workflows.py`)
+## 1. Automated tests
 
-SocialSync includes a comprehensive end-to-end automated verification script that verifies all 8 mandatory workflows against the PostgreSQL database and Django REST Framework endpoints.
-
-### Running the Suite:
 ```powershell
-.\backend_venv\Scripts\python.exe backend\test_workflows.py
+cd backend
+python manage.py test apps          # 151 tests, about 1–2 minutes
+python manage.py test apps.automation   # one app only
+cd ..\frontend
+npm run build                       # production build must finish without errors
 ```
 
-### Expected Output:
-```text
-============================================================
-SOCIALSYNC END-TO-END AUTOMATED VERIFICATION SUITE
-============================================================
+The tests use a temporary PostgreSQL database (created and removed automatically) and never call Meta or Gemini — all external calls are mocked.
 
-[TEST 1] Register -> Login -> Dashboard Access...
-  ✓ PASS: Registered 'creator_20276@lumina.io', logged in, retrieved dashboard KPIs successfully.
+| Test file | What it covers |
+|---|---|
+| `accounts/tests.py`, `accounts/test_security.py` | Login, password reset, sign-up off by default, team invites, workspace isolation, first comment |
+| `accounts/test_admin_access.py` | Admin vs member access, assigned accounts only, admin user management, team list admin-only |
+| `social_accounts/tests.py`, `test_connect_platform.py`, `test_local_media_publish.py`, `test_demo.py` | Meta connect / OAuth, publishing photos and videos from this PC, Demo Mode |
+| `social_accounts/test_account_media.py` | Account Posts tab: listing, batch insights + cache, delete, edit caption, commenting on/off |
+| `social_accounts/test_carousel_audio.py` | Carousels, Facebook multi-photo, Reels with a song, swipe post vs Reel, song search (browse + cache), tag people, collaborators, collaborator lookup, location tag + fallback, drafts |
+| `content/tests.py` | Media library, posts, drafts |
+| `scheduling/tests.py` | Queue, scheduled jobs, built-in scheduler |
+| `analytics/tests.py` | Insights, best time to post |
+| `ai_assistant/tests.py` | Captions, replies, insights (with fallback) |
+| `comments/tests.py`, `comments/test_post_preview.py` | Inbox, webhook signature, replies, hide/delete, post previews |
+| `automation/tests.py`, `test_dm_flow.py`, `test_dm_files.py` | Auto-reply rules, Auto DM flows (keywords, specific posts + previews, button taps, files/images), 30-second comment checker and the activity explanations |
+| `reports/tests.py`, `notifications/tests.py` | PDF/Excel reports, notifications |
 
-[TEST 2] Connect Instagram -> View Social Accounts...
-  ✓ PASS: Connected Meta channel, retrieved 5 active accounts.
-
-[TEST 3] Upload Image -> Generate AI Caption -> Save Post...
-  ✓ PASS: Media saved, AI caption generated, Post ID #3 saved.
-
-[TEST 4] Select Account -> Schedule Post -> Verify Queued Status...
-  ✓ PASS: Post scheduled with Celery background queue. Status='queued'.
-
-[TEST 5] Retrieve Analytics -> View Performance & Best Time...
-  ✓ PASS: Analytics retrieved (Best Day: Wednesday).
-
-[TEST 6] Analyse Performance -> Generate AI Insights...
-  ✓ PASS: AI Insights generated with 3 momentum highlights and 2 content ideas.
-
-[TEST 7] Retrieve Comments -> Generate Reply -> Approve & Send...
-  ✓ PASS: Comment replied & approved. Inbound comment marked as read.
-
-[TEST 8] Generate Performance Report -> Export PDF & Excel...
-  ✓ PASS: Generated PDF (3152 bytes) and Excel (5648 bytes) reports.
-
-============================================================
-TEST RESULTS: 8 / 8 SUITES PASSED (100.0%)
-============================================================
-```
+Run these before every deployment; all must pass.
 
 ---
 
-## 2. Page-by-Page Manual Testing Checklist
+## 2. Manual checklist (Demo Mode or real accounts)
 
-| Page # | Page Name | User Actions to Test | Expected Result |
-|---|---|---|---|
-| **01** | `LoginSignup` | Toggle between "Sign In" and "Create Account", submit credentials. | Successful redirect to `/dashboard`, JWT stored in `localStorage`. |
-| **02** | `Dashboard` | Toggle date range (`7d`, `30d`, `90d`), inspect Recharts area graph, click "Create Post". | Area graph updates smoothly, KPI stats display growth percentages. |
-| **03** | `SocialAccounts` | Click "Sync Channel" on `@lumina_studio` or "Disconnect". | Loading spinner activates, green sync alert appears, token validity persists. |
-| **04** | `ContentLibrary` | Toggle filter pills (`All Media`, `Campaigns`, `Reels`), switch between Grid and List view. | View instantly reformats, storage gauge shows allocated GBs accurately. |
-| **05** | `CreatePost` | Edit caption text, toggle platform chips (`IG Feed`, `FB Post`), switch preview mode (`Instagram` / `Facebook`). | Device simulation frame re-renders live mockup matching target platform. |
-| **05m**| `CreatePost Mobile` | Narrow browser viewport (< 1024px), toggle `Edit Content` / `Live Preview` tabs. | Clean tab switching without horizontal overflow. |
-| **06** | `AiCaptionGenerator` | Enter prompt topic, select "Viral Hook", click "Generate AI Captions", click "Copy". | Gemini engine returns structured hooks with viral scores (e.g. 96); copy toast confirms clipboard action. |
-| **07** | `ContentCalendar` | Toggle between Month, Week, and Day views; inspect scheduled post badges. | FullCalendar renders scheduled drops color-coded by channel. |
-| **08** | `SchedulePost` | Choose target date, time (`18:00`), and dispatch mode (`Smart Optimal Timing`), click "Confirm & Queue Dispatch". | Success banner confirms Celery queue synchronization, redirects to `/calendar`. |
-| **09** | `BestTimeToPost` | Hover over 24x7 activity heatmap tiles, inspect Sunday 7:00 PM sweetspot. | Interactive tooltips show audience concentration percentages. |
-| **10** | `PostAnalytics` | Inspect Velocity Trajectory chart, 45-second retention dropoff curve, and post leaderboard. | High-resolution charts illustrate reach velocity and bookmark ratios. |
-| **11** | `AccountAnalytics`| View Follower Expansion curve and Demographic Age/Gender bar chart. | Combined follower metric (148,290) and geographic hubs display clearly. |
-| **12** | `AiInsights` | Review Positive Momentum vs Bottlenecks cards; inspect AI Content Strategy ideas. | Actionable recommendations highlight reel duration and hashtag clustering. |
-| **13** | `CommentsInbox` | Filter by sentiment (`Positive`, `Inquiry`, `Spam`), select thread, type reply and click "Send". | Comment thread updates with user reply, marked as read. |
-| **14** | `AiCommentAssistant`| Click "Approve & Send" on suggested AI reply, or click "Edit" to modify phrasing. | Card animates out of approval queue; green notification confirms Meta API dispatch. |
-| **15** | `WorkflowAutomation`| Toggle rule switch (e.g. "Viral Keyword DM & Comment Trigger") from ON to OFF. | Rule toggles state, toast confirms pause/activation, execution count persists. |
-| **16** | `Reports` | Select date range (`30d`), click "Export PDF" or "Export Excel". | Browser immediately downloads real ReportLab `.pdf` or OpenPyXL `.xlsx` binary file. |
-| **17** | `Notifications` | Filter by category (`Publishing`, `Account Alerts`), click "Mark all as read". | Unread badges clear, notification counters update. |
-| **18** | `SettingsProfile` | Update Agency Brand Voice textarea, inspect connected Meta App ID and API secret. | Settings save with confirmation notice. |
+| Area | Steps | Expected |
+|---|---|---|
+| Login | Open `/login`, sign in with username + password | Dashboard opens; no "Create account" link |
+| Admin users | **Admin** → New user, role *Member*, tick 1 account | The member logs in and sees only that account everywhere; no Connect buttons; no Team section in Settings |
+| Connect | Admin → Manage All Accounts → **Connect to Instagram** | Accounts appear in the sidebar under Channels |
+| Account Posts | Open an account → **Posts** | Grid loads, then views/likes appear; ⋯ menu works; delete asks for confirmation (admin only) |
+| Create Post – carousel | Add 3 photos, reorder, Share Now | Preview shows 1/3 swipe; Instagram gets a carousel, Facebook a multi-photo post |
+| Create Post – song | Add 1 photo + a song | Preview switches to Reels with centred photo; song search filters as you type, chips work |
+| Photos + song | 3 photos + song | *Swipe post* / *Reel with song* choice appears |
+| Tag / collaborators / location | Tag 2 people, add a collaborator, pick a location | Counts on the buttons; preview header shows "you and collaborator" + location |
+| Drafts | Save Draft → Content Library → Drafts → Edit draft | Everything comes back (photos, song, tags, location, accounts) |
+| Auto DM | New flow → account → specific post → word → image → Save | Card shows "Works on this post"; Live activity shows comments with reasons; comment from another account → DM within ~30 s |
+| Community | Open a comment | "Comment on this post" card with picture, caption, View post |
+| Best Time | Insights → Best Time to Post | Next real date + time banner; dates on slots and heatmap rows |
+| Reports | Insights → Reports → PDF / Excel | Files download and open |
 
 ---
 
-## 3. Regression Prevention Rules
-- Always run `backend/test_workflows.py` before deploying any changes.
-- Ensure `npm run build` runs with 0 errors in `frontend/`.
-- Verify that `ReportLab` and `OpenPyXL` export binary responses with valid HTTP content-disposition headers.
+## 3. When something fails on real accounts
 
+| Symptom | Check |
+|---|---|
+| Delete / insights refused | Permission missing → add it in the Meta app, then **Connect channel** again (not Reconnect) |
+| No Auto DM | Flow page → Live activity: it shows the reason (own account, wrong word, wrong post, Meta error). In Development mode only Instagram Testers can receive DMs |
+| Photos don't publish | `backend/tunnel_url.txt` must contain a working https address (auto tunnel) |
+| Location not tagged | Instagram place search needs App Review; the location goes into the caption instead |

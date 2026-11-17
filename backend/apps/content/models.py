@@ -2,9 +2,26 @@ from django.db import models
 from django.contrib.auth.models import User
 from apps.accounts.models import Organization
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
+
+
+
+class PostScopedManager(_scoping.AccountScopedManager):
+    """Members see their own posts plus posts aimed only at their accounts."""
+    def scope_q(self, scope):
+        targets = PostTarget._base_manager
+        allowed = targets.filter(account_id__in=scope.account_ids).values('post_id')
+        blocked = targets.exclude(account_id__in=scope.account_ids).values('post_id')
+        return _scoping.Q(author_id=scope.user_id) | (_scoping.Q(pk__in=allowed) & ~_scoping.Q(pk__in=blocked))
+
+
+class MediaAssetScopedManager(_scoping.AccountScopedManager):
+    def scope_q(self, scope):
+        return _scoping.Q(uploaded_by_id=scope.user_id)
 
 
 class MediaAsset(models.Model):
+    objects = MediaAssetScopedManager()
     TYPE_CHOICES = (
         ('image', 'Image'),
         ('video', 'Video'),
@@ -49,6 +66,7 @@ MediaFile = MediaAsset
 
 
 class Post(models.Model):
+    objects = PostScopedManager()
     STATUS_CHOICES = (
         ('draft', 'Draft'),
         ('scheduled', 'Scheduled'),
@@ -70,6 +88,13 @@ class Post(models.Model):
     location = models.CharField(max_length=255, blank=True)
     # Posted automatically as the first comment right after the post goes live (e.g. hashtags, a link)
     first_comment = models.TextField(blank=True, default='')
+    # Instagram song (Audio API): {id, title, artist, cover, duration_ms}. Posts with a song publish as Reels.
+    audio = models.JSONField(default=dict, blank=True)
+    # Instagram extras: people tagged on photos [{username, x, y, media_index}], collaborator usernames,
+    # and a real location tag (Facebook Page ID of the place). Without location_id the location text goes in the caption.
+    user_tags = models.JSONField(default=list, blank=True)
+    collaborators = models.JSONField(default=list, blank=True)
+    location_id = models.CharField(max_length=64, blank=True, default='')
     tags = models.JSONField(default=list, blank=True)
     ai_score = models.IntegerField(null=True, blank=True)
     scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)
@@ -90,6 +115,7 @@ class Post(models.Model):
 
 
 class PostTarget(models.Model):
+    objects = _scoping.AccountFieldManager()
     STATUS_CHOICES = (
         ('draft', 'Draft'),
         ('queued', 'Queued'),

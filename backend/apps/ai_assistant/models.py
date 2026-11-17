@@ -2,6 +2,13 @@ from django.db import models
 from django.contrib.auth.models import User
 from apps.accounts.models import Organization
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
+
+
+
+class AIConversationScopedManager(_scoping.AccountScopedManager):
+    def scope_q(self, scope):
+        return _scoping.Q(user_id=scope.user_id)
 
 
 class AIRecommendation(models.Model):
@@ -23,6 +30,7 @@ class AIRecommendation(models.Model):
 
 
 class AIConversation(models.Model):
+    objects = AIConversationScopedManager()
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='ai_conversations')
     user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     prompt = models.TextField()
@@ -41,6 +49,7 @@ class AIConversation(models.Model):
 
 
 class AIInsight(models.Model):
+    objects = _scoping.AccountFieldManager()
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='ai_insights')
     account = models.ForeignKey(
         SocialAccount,

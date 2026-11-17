@@ -66,6 +66,8 @@ class PostMediaSerializer(serializers.ModelSerializer):
 class PostTargetSerializer(serializers.ModelSerializer):
     account_username = serializers.CharField(source='account.username', read_only=True)
     account_platform = serializers.CharField(source='account.platform', read_only=True)
+    account_display_name = serializers.CharField(source='account.display_name', read_only=True)
+    account_avatar = serializers.CharField(source='account.profile_picture_url', read_only=True)
 
     class Meta:
         model = PostTarget

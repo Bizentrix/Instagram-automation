@@ -16,7 +16,7 @@ class ReportSerializer(serializers.ModelSerializer):
     accounts_info = ReportAccountSummarySerializer(source='accounts', many=True, read_only=True)
     accounts = serializers.PrimaryKeyRelatedField(
         many=True,
-        queryset=SocialAccount.objects.all(),
+        queryset=SocialAccount.objects,
         required=False
     )
 

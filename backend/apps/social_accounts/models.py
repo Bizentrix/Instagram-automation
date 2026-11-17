@@ -1,9 +1,11 @@
 from django.db import models
 from apps.accounts.models import Organization
 from .crypto import decrypt_token, encrypt_token
+from apps.accounts import scoping as _scoping
 
 
 class SocialAccount(models.Model):
+    objects = _scoping.SocialAccountScopedManager()
     PLATFORM_CHOICES = (
         ('instagram', 'Instagram'),
         ('facebook', 'Facebook'),
@@ -175,6 +177,7 @@ class MetaOAuthSession(models.Model):
 
 
 class ChannelScheduleSlot(models.Model):
+    objects = _scoping.SocialAccountFieldManager()
     DAY_CHOICES = (
         (0, 'Monday'),
         (1, 'Tuesday'),

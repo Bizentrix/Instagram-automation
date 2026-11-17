@@ -1,335 +1,173 @@
-# SocialSync &mdash; RESTful API Documentation
+# SocialSync — API Reference
 
-## 1. API Protocol & Global Standards
-
-All SocialSync APIs adhere to RESTful principles and return JSON payloads (except report binary exports).
-
-- **Base URL:** `http://localhost:8000`
-- **Content-Type:** `application/json` (or `multipart/form-data` for media upload)
-- **Authentication:** `Authorization: Bearer <access_token>` (SimpleJWT)
+- **Base URL:** `http://localhost:8000` (in development the web app calls it through Vite at `https://localhost:5173/api/...`)
+- **Format:** JSON (`multipart/form-data` for uploads; PDF/XLSX for report downloads)
+- **Auth:** `Authorization: Bearer <access token>` (SimpleJWT). Tokens come from `/api/auth/login/`; refresh with `/api/auth/token/refresh/`.
+- **Scoping:** every list only returns data for the accounts the user may see. Endpoints marked **(admin)** need an admin.
+- **Errors:** `{"error": "..."}` or `{"detail": "..."}` with a 4xx/5xx status.
 
 ---
 
-## 2. Authentication Endpoints (`/api/auth/`)
+## Auth and users — `/api/auth/`
 
-### 2.1 Register New Account
-- **Endpoint:** `POST /api/auth/register/`
-- **Request Body:**
+| Method | Path | Description |
+|---|---|---|
+| POST | `login/` | `{"email": "<username or email>", "password": "..."}` → `{user, access, refresh}` |
+| POST | `logout/` | Ends the session |
+| POST | `token/refresh/` | `{"refresh": "..."}` → new access token |
+| GET, PATCH | `profile/` | Current user (`is_workspace_admin`, name, avatar…) |
+| POST | `password-reset/`, `password-reset/confirm/` | Reset by email link |
+| POST | `register/` | Public sign-up — returns 403 unless `ALLOW_PUBLIC_SIGNUP=True` |
+| GET, POST, PATCH, DELETE | `team/` | Team members (list is empty for non-admins) |
+| GET, POST | `admin/users/` **(admin)** | List users / create: `{name, username, email, password, role: "admin"\|"member", account_ids: [..]}` |
+| PATCH, DELETE | `admin/users/<id>/` **(admin)** | Edit (role, accounts, password, `is_active`) / remove. You can't remove your own admin role or the last admin |
+
+## Connected accounts — `/api/accounts/`
+
+`/api/social/` and `/api/social-accounts/` are aliases of the connect/list endpoints.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `` | Accounts the user may see |
+| GET | `connect/meta/` **(admin)** | Meta login URL |
+| GET, POST | `callback/meta/` **(admin)** | OAuth callback |
+| POST | `<id>/reconnect/`, `<id>/disconnect/` **(admin)** | Refresh token / disconnect |
+| POST | `<id>/sync/` | Sync profile + insights |
+| GET | `<id>/overview/` | Account summary |
+| GET | `<id>/media/?after=` | Posts on the account (Posts tab), with cached insights |
+| GET | `<id>/media/insights/?ids=a,b` | Views, reach, saves, shares for those posts (batched, cached 15 min) |
+| DELETE | `<id>/media/<media_id>/` **(admin)** | Delete the post on Instagram/Facebook |
+| PATCH | `<id>/media/<media_id>/` | `{"comments_enabled": bool}` (Instagram) or `{"caption": "..."}` (Facebook) |
+| GET | `<id>/audio/?q=&type=music\|original_sound&browse=1` | Instagram songs. `browse=1` merges trending + language/mood searches |
+| GET | `<id>/locations/?q=` | Instagram places (needs App Review; returns a `note` otherwise) |
+| GET | `<id>/users/lookup/?username=` | Collaborator preview (Business Discovery): name, picture, followers |
+
+Other `/api/social/` endpoints: `connect/start/`, `connect/available/`, `connect/confirm/`, `home-summary/`, `publish/`, `lookup-instagram/`, `oauth/url/`, `oauth/callback/`, `<id>/refresh/`.
+
+## Content and posts
+
+| Method | Path | Description |
+|---|---|---|
+| GET, POST, DELETE | `/api/media/` | Media library (upload with `file`) |
+| GET, DELETE | `/api/media/<id>/` | One media file |
+| GET | `/api/posts/?status=draft` | Posts / drafts |
+| POST | `/api/posts/` | Create, schedule or save a draft (below) |
+| GET, PATCH, DELETE | `/api/posts/<id>/` | One post |
+| GET | `/api/posts/calendar/` | Calendar feed |
+
+`POST /api/posts/` body:
+
 ```json
 {
-  "fullName": "Sarah Jenkins",
-  "email": "sarah@lumina.io",
-  "password": "SecurePassword@123",
-  "orgName": "Lumina Creative Studio"
+  "mode": "now | schedule | draft",
+  "dispatch_type": "queue | next | custom",
+  "post_id": 12,
+  "caption": "Text…",
+  "account_ids": [1, 2],
+  "media_id": 5,
+  "media_ids": [5, 6, 7],
+  "format_type": "feed | reel | story",
+  "audio": {"id": "5877…", "title": "…", "artist": "…", "duration_ms": 153000},
+  "user_tags": [{"username": "vicky", "x": 0.3, "y": 0.4, "media_index": 0}],
+  "collaborators": ["bizentrixbytes"],
+  "location": "Chennai",
+  "location_id": "110970792263184",
+  "first_comment": "…",
+  "scheduled_time": "2026-11-24T10:00:00+05:30",
+  "per_channel_captions": {"2": "Facebook caption"}
 }
 ```
-- **Response (201 Created):**
+
+- `dispatch_type` (with `mode: schedule`): `queue` = next free queue slot, `next` = first upcoming slot (moves others down), `custom` = `scheduled_time` (the app's *Best time* button sends the recommended time as `custom`).
+- `post_id` turns an existing draft into the real post.
+- A song makes a single photo/video a Reel. With several photos the post stays a carousel unless `format_type` is `reel` (slideshow with the song).
+- Up to 3 collaborators; tags are cleaned to valid usernames.
+
+## Scheduling — `/api/scheduling/`
+
+| Method | Path | Description |
+|---|---|---|
+| GET, POST | `` | Scheduled posts |
+| PATCH, DELETE | `<id>/` | Change / cancel |
+| GET, POST, PATCH, DELETE | `slots/<account_id>/` | Posting-queue time slots |
+| GET | `calendar/` | Calendar feed |
+
+## Analytics — `/api/analytics/`
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `dashboard/`, `summary/`, `growth/`, `top-posts/`, `posts/`, `accounts/` | Insights data |
+| GET, POST | `best-time/?account=` | Heatmap, top slots, best day / peak slot; POST syncs audience data |
+| POST | `sync/` | Sync insights |
+| GET | `export/` | Export |
+
+## AI — `/api/ai/`
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `caption/` | 3 captions (from the photo/video frames when Gemini is set) |
+| POST | `reply/` | Comment reply suggestion |
+| GET, POST | `insights/` | AI analysis and suggestions |
+| GET | `hashtags/?accounts=` | Most-used hashtags |
+
+## Comments — `/api/comments/`
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `` | Inbox (filters: status, sentiment, account, search) |
+| GET | `post-previews/?comment_ids=1,2` | Post each comment is on: `{posts: {post_id: {caption, image, permalink, timestamp}}}` (cached 6 h) |
+| POST | `sync/` | Pull new comments now |
+| POST | `<id>/reply/`, `<id>/hide/`, `<id>/delete/`, `<id>/suggest-reply/` | Act on a comment |
+| GET, POST | `webhook/meta/` | Meta webhook (verify token + signed events) — no auth |
+| GET, POST, PATCH | `ai-suggestions/…` | AI reply queue: list, generate, approve, approve-all, reject |
+
+## Automation and Auto DM — `/api/automation/`
+
+| Method | Path | Description |
+|---|---|---|
+| GET, POST | `rules/` | Keyword auto-reply rules |
+| GET, PATCH, DELETE | `rules/<id>/`; POST `rules/<id>/toggle/` | One rule |
+| GET, POST | `dm-flows/` | Auto DM flows |
+| GET, PATCH, DELETE | `dm-flows/<id>/` | One flow (+ recent runs) |
+| GET | `dm-flows/posts/?account=` | Recent posts for the "which post" picker |
+| POST | `dm-flows/files/` | Upload an image / PDF / video / audio to send in DMs |
+| GET | `dm-flows/setup/` | Go-live status (webhook, messaging, last error) |
+| GET, POST | `dm-flows/<id>/activity/` | Comments on the flow's post with what happened; POST checks Instagram now |
+| POST | `dm-flows/<id>/test/` | Check whether a comment text matches (no DM sent) |
+| GET | `r/<token>/` | Tracked link redirect (no auth) |
+| GET | `logs/` | Automation log |
+
+Flow body:
+
 ```json
 {
-  "user": {
-    "id": 1,
-    "username": "sarah",
-    "email": "sarah@lumina.io",
-    "first_name": "Sarah Jenkins",
-    "role": "Agency Admin",
-    "avatar_url": ""
-  },
-  "access": "eyJhbGciOi...",
-  "refresh": "eyJhbGciOi...",
-  "tokens": {
-    "access": "eyJhbGciOi...",
-    "refresh": "eyJhbGciOi..."
+  "name": "Comment \"pic\" → DM",
+  "account_id": 3,
+  "keywords": ["pic"],
+  "post_ids": ["17912345678901234"],
+  "post_previews": [{"id": "17912345678901234", "image": "https://…", "caption": "…", "permalink": "https://…"}],
+  "is_active": true,
+  "flow": {
+    "match": "contains | exact",
+    "once_per_user": true,
+    "public_reply": {"enabled": true, "replies": ["Check your DMs 📩"]},
+    "opening_dm": {"enabled": false, "text": "…", "button": "Send me the link"},
+    "link_dm": {"text": "Here you go 👇", "url": "https://…", "button": "Open",
+                "file": {"path": "dm_files/…", "name": "photo.jpg", "kind": "image", "size": 9000}}
   }
 }
 ```
 
-### 2.2 Login User
-- **Endpoint:** `POST /api/auth/login/`
-- **Request Body:**
-```json
-{
-  "email": "sarah@lumina.io",
-  "password": "SecurePassword@123"
-}
-```
-- **Response (200 OK):**
-```json
-{
-  "user": { ... },
-  "access": "eyJhbGciOi...",
-  "refresh": "eyJhbGciOi..."
-}
-```
+Empty `post_ids` = any post.
 
-### 2.3 Refresh JWT Token
-- **Endpoint:** `POST /api/auth/token/refresh/`
-- **Request Body:**
-```json
-{
-  "refresh": "eyJhbGciOi..."
-}
-```
-- **Response (200 OK):**
-```json
-{
-  "access": "eyJhbGciOi..."
-}
-```
+## Reports — `/api/reports/`
 
----
+| Method | Path | Description |
+|---|---|---|
+| GET, POST | `` | List / create report |
+| GET, DELETE | `<id>/`; GET `<id>/download/` | One report / file |
+| GET | `export/?format=pdf\|xlsx` | Instant export |
 
-## 3. Social Account Management (`/api/social-accounts/`)
+## Notifications — `/api/notifications/`
 
-### 3.1 List Connected Accounts
-- **Endpoint:** `GET /api/social-accounts/`
-- **Response (200 OK):**
-```json
-[
-  {
-    "id": 1,
-    "platform": "instagram",
-    "name": "@lumina_studio",
-    "account_type": "Instagram Business",
-    "followers_count": 124100,
-    "profile_image_url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
-    "is_active": true,
-    "token_days_left": 42,
-    "permissions": ["instagram_basic", "instagram_content_publish", "instagram_manage_comments"]
-  }
-]
-```
-
-### 3.2 Connect New Account (OAuth Callback)
-- **Endpoint:** `POST /api/social-accounts/connect/`
-- **Request Body:**
-```json
-{
-  "platform": "instagram",
-  "name": "@lumina_creators",
-  "account_type": "Instagram Creator",
-  "followers_count": 24190,
-  "profile_image_url": "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150",
-  "permissions": ["instagram_basic", "instagram_content_publish"]
-}
-```
-- **Response (201 Created):** Returns connected `SocialAccount` object.
-
-### 3.3 Synchronize Account Metrics
-- **Endpoint:** `POST /api/social-accounts/{id}/sync/`
-- **Response (200 OK):**
-```json
-{
-  "success": true,
-  "message": "Account @lumina_studio successfully synchronized with Meta Graph API."
-}
-```
-
----
-
-## 4. Content Library & Post Creation (`/api/content/`)
-
-### 4.1 List Media Files
-- **Endpoint:** `GET /api/content/media/?category=campaign`
-- **Response (200 OK):** Array of `MediaFile` objects with URL, dimensions, and type.
-
-### 4.2 Upload Media Asset
-- **Endpoint:** `POST /api/content/media/`
-- **Content-Type:** `multipart/form-data`
-- **Form Data:** `file: <Binary>`, `title: "Autumn Lookbook"`, `category: "campaign"`
-- **Response (201 Created):** Created `MediaFile` record.
-
-### 4.3 Create Social Post
-- **Endpoint:** `POST /api/content/posts/`
-- **Request Body:**
-```json
-{
-  "title": "Autumn Drop BTS Reel",
-  "caption_text": "Step into deliberate minimalism with our Autumn capsule drop. Link in bio.",
-  "post_type": "reel",
-  "status": "draft"
-}
-```
-- **Response (201 Created):** Created `Post` object.
-
----
-
-## 5. Post Scheduling & Calendar (`/api/scheduling/`)
-
-### 5.1 Enqueue Scheduled Post
-- **Endpoint:** `POST /api/scheduling/`
-- **Request Body:**
-```json
-{
-  "social_account_id": 1,
-  "post_id": 2,
-  "scheduled_time": "2026-11-15T18:30:00Z",
-  "timezone": "America/New_York"
-}
-```
-- **Response (201 Created):**
-```json
-{
-  "id": 14,
-  "status": "queued",
-  "scheduled_time": "2026-11-15T18:30:00Z",
-  "timezone": "America/New_York"
-}
-```
-
-### 5.2 FullCalendar Event Feed
-- **Endpoint:** `GET /api/scheduling/calendar/?start=2026-11-01&end=2026-11-30`
-- **Response (200 OK):**
-```json
-[
-  {
-    "id": 14,
-    "title": "Autumn Drop BTS Reel",
-    "start": "2026-11-15T18:30:00Z",
-    "platform": "instagram",
-    "status": "queued",
-    "color": "#635beb"
-  }
-]
-```
-
----
-
-## 6. AI Intelligence Suite (`/api/ai/`)
-
-### 6.1 Generate AI Captions
-- **Endpoint:** `POST /api/ai/caption/`
-- **Request Body:**
-```json
-{
-  "topic": "Minimalist luxury tailoring for autumn",
-  "tone": "Viral Hook",
-  "platform": "Instagram Reel"
-}
-```
-- **Response (200 OK):**
-```json
-{
-  "caption": "Most fashion brands overcomplicate layering. Here is how deliberate minimalism cuts through the noise.",
-  "hashtags": ["#MinimalistStyle", "#LuminaStudio", "#EditorialDrop"],
-  "variations": [
-    {
-      "id": 1,
-      "tone": "Viral Hook",
-      "score": 96,
-      "caption": "...",
-      "hashtags": ["..."]
-    }
-  ]
-}
-```
-
-### 6.2 Generate AI Comment Reply
-- **Endpoint:** `POST /api/ai/reply/`
-- **Request Body:**
-```json
-{
-  "comment": "Where can we find the studio lighting setup details?",
-  "sentiment": "inquiry"
-}
-```
-- **Response (200 OK):**
-```json
-{
-  "suggested_reply": "Hey! We broke down the exact 3-point aperture setup in our latest guide. Dropping the breakdown link in your DM right now! ✨"
-}
-```
-
-### 6.3 AI Algorithmic Insights
-- **Endpoint:** `GET /api/ai/insights/`
-- **Response (200 OK):** High-density performance diagnosis with positive momentum, bottlenecks, content ideas, and recommended schedules.
-
----
-
-## 7. Community Comments & Inbox (`/api/comments/`)
-
-### 7.1 Unified Inbox Feed
-- **Endpoint:** `GET /api/comments/?sentiment=all`
-- **Response (200 OK):** Filtered list of inbound comments with author metadata, avatars, post thumbnails, and conversation threads.
-
-### 7.2 Submit Reply
-- **Endpoint:** `POST /api/comments/{id}/reply/`
-- **Request Body:**
-```json
-{
-  "reply_text": "Thank you! Our guide is available directly in our bio link."
-}
-```
-- **Response (201 Created):** Creates `CommentReply` record and updates parent comment `is_read = true`.
-
----
-
-## 8. Workflow Automation Rules (`/api/automation/`)
-
-### 8.1 List Rules
-- **Endpoint:** `GET /api/automation/rules/?category=All%20Triggers`
-- **Response (200 OK):** Array of active and paused rules.
-
-### 8.2 Toggle Rule Active State
-- **Endpoint:** `POST /api/automation/rules/{id}/toggle/`
-- **Response (200 OK):**
-```json
-{
-  "id": 1,
-  "name": "Viral Keyword DM & Comment Trigger",
-  "is_active": false,
-  "message": "Rule 'Viral Keyword DM & Comment Trigger' is now paused."
-}
-```
-
----
-
-## 9. Performance Reports & Exports (`/api/reports/`)
-
-### 9.1 List Archived Reports
-- **Endpoint:** `GET /api/reports/`
-- **Response (200 OK):** Historical reports with file sizes, types, and timestamps.
-
-### 9.2 Direct Document Download (Binary Stream)
-- **Endpoint:** `GET /api/reports/export/?format=pdf&title=Monthly%20Audit`
-- **Query Parameters:**
-  - `format`: `pdf` or `xlsx`
-  - `title`: Report title string
-  - `date_range_start`: `YYYY-MM-DD`
-  - `date_range_end`: `YYYY-MM-DD`
-- **Response Headers:**
-  - `Content-Type: application/pdf` (or `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`)
-  - `Content-Disposition: attachment; filename="socialsync_report_....pdf"`
-
----
-
-## 10. Notifications Stream (`/api/notifications/`)
-
-### 10.1 List Notifications
-- **Endpoint:** `GET /api/notifications/?category=All%20Alerts`
-- **Response (200 OK):**
-```json
-{
-  "unread_count": 2,
-  "results": [
-    {
-      "id": 1,
-      "title": "Carousel Published Successfully",
-      "description": "Autumn Fashion Campaign Cover deployed across Instagram Feed & Facebook Page.",
-      "notification_type": "success",
-      "category": "publishing",
-      "is_read": false
-    }
-  ]
-}
-```
-
-### 10.2 Mark All As Read
-- **Endpoint:** `POST /api/notifications/mark-all-read/`
-- **Response (200 OK):**
-```json
-{
-  "success": true,
-  "message": "All notifications marked as read"
-}
-```
-
+`GET, POST ''` · `PATCH, DELETE <id>/` · `POST <id>/read/` · `POST mark-all-read/` · `POST, DELETE clear-all/`

@@ -3,9 +3,17 @@ from django.db import models
 from apps.accounts.models import Organization
 from apps.content.models import Post, PostTarget
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
+
+
+
+class ScheduledPostScopedManager(_scoping.AccountScopedManager):
+    def scope_q(self, scope):
+        return _scoping.m2m_all_allowed_q(ScheduledPost, 'social_accounts', scope)
 
 
 class ScheduledPost(models.Model):
+    objects = ScheduledPostScopedManager()
     STATUS_CHOICES = (
         ('queued', 'Queued'),
         ('publishing', 'Publishing'),
@@ -61,6 +69,7 @@ class ScheduledPost(models.Model):
 
 
 class ScheduledJob(models.Model):
+    objects = _scoping.AccountFieldManager()
     STATUS_CHOICES = (
         ('queued', 'Queued'),
         ('running', 'Running'),
@@ -132,6 +141,7 @@ class ScheduledJob(models.Model):
 
 
 class PublishingHistory(models.Model):
+    objects = _scoping.SocialAccountFieldManager()
     STATUS_CHOICES = (
         ('success', 'Success'),
         ('failed', 'Failed'),

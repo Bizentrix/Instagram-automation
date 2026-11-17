@@ -4,21 +4,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
 import contentService, { formatMediaError, normalizeMediaAsset } from '../../services/contentService';
 import { useToast } from '../../context/ToastContext';
-import AiCaptionGenerator from '../ai-caption/AiCaptionGenerator';
+import AccountAvatars from '../../components/common/AccountAvatars';
 
 function formatBytes(bytes = 0) {
   if (!bytes || bytes <= 0) return '0 KB';
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function buildIdeaComposerText(idea) {
-  const title = (idea.title || '').trim();
-  const body = (idea.caption_text || '').trim();
-  if (body && title && !body.toLowerCase().startsWith(title.toLowerCase())) {
-    return `${title}\n\n${body}`;
-  }
-  return body || title;
 }
 
 // Posts = photos · Reels = vertical videos up to 3 min (Instagram's Reel shape) · Videos = all other videos
@@ -49,14 +40,12 @@ export default function ContentLibrary() {
 
   const tabParam = searchParams.get('tab');
   const [sectionTab, setSectionTab] = useState(
-    ['media', 'drafts', 'ai'].includes(tabParam) ? tabParam : 'media'
-  ); // 'media' | 'drafts' | 'ai'
+    ['media', 'drafts'].includes(tabParam) ? tabParam : 'media'
+  ); // 'media' | 'drafts'
   const [ideas, setIdeas] = useState([]);
   const [mediaList, setMediaList] = useState([]);
-  const [filterType, setFilterType] = useState('post');
-  const [viewMode, setViewMode] = useState('grid');
+  const [filterType, setFilterType] = useState(tabParam === 'drafts' ? 'all' : 'post');
   const [search, setSearch] = useState('');
-  const [selectedIds, setSelectedIds] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -89,7 +78,6 @@ export default function ContentLibrary() {
     setSectionTab(tab);
     setSearchParams({ tab }, { replace: true });
     setFilterType(tab === 'media' ? 'post' : 'all');
-    setSelectedIds([]);
   };
 
   const filteredIdeas = useMemo(() => {
@@ -109,11 +97,7 @@ export default function ContentLibrary() {
     const q = search.trim().toLowerCase();
     return mediaList.filter((item) => {
       const matchesType = filterType === 'all' || mediaKind(item) === filterType;
-      const tags = Array.isArray(item.tags) ? item.tags : [];
-      const matchesSearch =
-        !q ||
-        (item.filename || '').toLowerCase().includes(q) ||
-        tags.some((t) => String(t).toLowerCase().includes(q));
+      const matchesSearch = !q || (item.filename || '').toLowerCase().includes(q);
       return matchesType && matchesSearch;
     });
   }, [mediaList, filterType, search]);
@@ -127,9 +111,16 @@ export default function ContentLibrary() {
     if (!files || files.length === 0) return;
     setIsUploading(true);
     let successCount = 0;
+    let skipped = 0;
     let lastKind = 'post';
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      // Same file (name + size) is already in the library: don't store it twice.
+      const exists = mediaList.some((m) => (m.filename || '') === file.name && Number(m.file_size) === file.size);
+      if (exists) {
+        skipped++;
+        continue;
+      }
       setUploadProgress(Math.round(((i + 0.1) / files.length) * 100));
       try {
         const data = await contentService.uploadMedia(file, file.name, 'vault', (evt) => {
@@ -146,9 +137,12 @@ export default function ContentLibrary() {
       }
     }
     setSectionTab('media');
-    setFilterType(lastKind);
+    if (successCount > 0) setFilterType(lastKind);
     if (successCount > 0) {
       showToast(`Uploaded ${successCount} file${successCount === 1 ? '' : 's'} — saved under ${KIND_META[lastKind].label}`, 'success');
+    }
+    if (skipped > 0) {
+      showToast(`${skipped} file${skipped === 1 ? ' is' : 's are'} already in your library, so ${skipped === 1 ? 'it was' : 'they were'} not uploaded again.`, 'info');
     }
     setUploadProgress(null);
     setIsUploading(false);
@@ -176,47 +170,7 @@ export default function ContentLibrary() {
       }
       if (itemsFiles.length > 0) {
         await handleUploadFiles(itemsFiles);
-        return;
       }
-    }
-
-    // 2. Dragged image from web tab
-    const uriList = dataTransfer.getData('text/uri-list');
-    const textPlain = dataTransfer.getData('text/plain');
-    const html = dataTransfer.getData('text/html');
-
-    let imageUrl = uriList || textPlain || '';
-    if (!imageUrl && html) {
-      const match = html.match(/src=["'](https?:\/\/[^"']+)["']/i);
-      if (match) imageUrl = match[1];
-    }
-
-    if (imageUrl && /^https?:\/\//i.test(imageUrl.trim())) {
-      const cleanUrl = imageUrl.trim();
-      setIsUploading(true);
-      setUploadProgress(20);
-      try {
-        const resp = await fetch(cleanUrl);
-        const blob = await resp.blob();
-        const ext = cleanUrl.split('.').pop().split('?')[0].slice(0, 4) || 'jpg';
-        const file = new File([blob], `web-image.${ext}`, {
-          type: blob.type || 'image/jpeg',
-        });
-        await handleUploadFiles([file]);
-      } catch {
-        showToast('Could not fetch web image directly. Please save it to your device first.', 'error');
-      } finally {
-        setIsUploading(false);
-        setUploadProgress(null);
-      }
-    }
-  };
-
-  const handleUploadMedia = async (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length > 0) {
-      await handleUploadFiles(files);
     }
   };
 
@@ -224,9 +178,9 @@ export default function ContentLibrary() {
     try {
       await api.delete(`/api/content/posts/?id=${ideaId}`);
       setIdeas((prev) => prev.filter((item) => item.id !== ideaId));
-      showToast('Idea removed', 'info');
+      showToast('Draft deleted', 'info');
     } catch {
-      showToast('Failed to delete idea', 'error');
+      showToast('Could not delete the draft', 'error');
     }
   };
 
@@ -246,31 +200,45 @@ export default function ContentLibrary() {
     try {
       await contentService.deleteMedia(mediaId);
       setMediaList((prev) => prev.filter((m) => m.id !== mediaId));
-      setSelectedIds((prev) => prev.filter((i) => i !== mediaId));
       showToast('Media deleted from vault', 'info');
     } catch (err) {
       showToast(formatMediaError(err), 'error');
     }
   };
 
-  const handleOpenIdeaInComposer = (idea) => {
-    const caption = buildIdeaComposerText(idea);
-    const location = idea.location || '';
-    try {
-      sessionStorage.setItem(
-        'socialsync_idea_draft',
-        JSON.stringify({ caption, location })
-      );
-    } catch {
-      // ignore storage errors
-    }
-    navigate('/create-post', { state: { ideaCaption: caption, ideaLocation: location } });
+  const draftMediaList = (idea) => {
+    const items = Array.isArray(idea.media_items) ? [...idea.media_items] : [];
+    items.sort((x, y) => (x.order || 0) - (y.order || 0));
+    return items.map((i) => i.media_file).filter(Boolean);
   };
+  const draftMedia = (idea) => draftMediaList(idea)[0] || null;
 
-  const toggleSelect = (id) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
-    );
+  const draftAccounts = (idea) => (Array.isArray(idea.targets) ? idea.targets : []).map((t) => ({
+    id: t.account,
+    platform: t.account_platform,
+    username: t.account_username,
+    display_name: t.account_display_name,
+    avatar: t.account_avatar || '',
+  }));
+
+  // Reopen the whole draft in Create Post: caption, photo/video, accounts, first comment, location.
+  const handleOpenIdeaInComposer = (idea) => {
+    const caption = (idea.caption_text || '').trim();
+    navigate('/create-post', {
+      state: {
+        draftId: idea.id,
+        ideaCaption: caption,
+        ideaLocation: idea.location || '',
+        mediaAsset: draftMedia(idea) || undefined,
+        mediaAssets: draftMediaList(idea),
+        draftSong: idea.audio?.id ? idea.audio : undefined,
+        draftUserTags: Array.isArray(idea.user_tags) ? idea.user_tags : [],
+        draftCollaborators: Array.isArray(idea.collaborators) ? idea.collaborators : [],
+        draftLocationId: idea.location_id || '',
+        draftAccountIds: draftAccounts(idea).map((a) => a.id),
+        draftFirstComment: idea.first_comment || '',
+      },
+    });
   };
 
   const kindCounts = useMemo(() => {
@@ -338,17 +306,6 @@ export default function ContentLibrary() {
             <span className="material-symbols-outlined text-[16px]">edit_note</span>
             <span>Drafts ({ideas.length})</span>
           </button>
-          <button
-            type="button"
-            onClick={() => handleSectionChange('ai')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${sectionTab === 'ai'
-                ? 'bg-surface-container-lowest text-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-            <span>AI Caption Studio</span>
-          </button>
         </div>
 
         <div className="flex items-center gap-3 text-xs text-on-surface-variant">
@@ -366,9 +323,7 @@ export default function ContentLibrary() {
         </div>
       </div>
 
-      {sectionTab === 'ai' ? (
-        <AiCaptionGenerator />
-      ) : (
+      {(
         <>
           {/* Filter and View Controls Bar */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -400,71 +355,13 @@ export default function ContentLibrary() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={sectionTab === 'drafts' ? 'Search drafts or tags...' : 'Filter by filename or tag...'}
+                  placeholder={sectionTab === 'drafts' ? 'Search drafts...' : 'Search by file name...'}
                   className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
                 />
               </div>
 
-              {sectionTab === 'media' && (
-                <div className="flex items-center p-1 bg-surface-container-low rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    className={`p-1 rounded cursor-pointer ${viewMode === 'grid'
-                        ? 'bg-surface-container-lowest text-primary shadow-xs'
-                        : 'text-outline hover:text-on-surface'
-                      }`}
-                    title="Grid View"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">grid_view</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
-                    className={`p-1 rounded cursor-pointer ${viewMode === 'list'
-                        ? 'bg-surface-container-lowest text-primary shadow-xs'
-                        : 'text-outline hover:text-on-surface'
-                      }`}
-                    title="List View"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">view_list</span>
-                  </button>
-                </div>
-              )}
             </div>
           </div>
-
-          {/* Selected Batch Toolbar */}
-          {sectionTab === 'media' && selectedIds.length > 0 && (
-            <div className="p-3 rounded-xl bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-between shadow-xs">
-              <div className="flex items-center gap-2 font-label-md text-label-md font-semibold">
-                <span className="material-symbols-outlined text-[18px]">check_box</span>
-                <span>{selectedIds.length} asset(s) selected</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate('/create-post', {
-                      state: {
-                        mediaAssets: mediaList.filter((m) => selectedIds.includes(m.id)),
-                      },
-                    })
-                  }
-                  className="px-3 py-1 rounded-lg bg-primary-container text-on-primary font-label-sm text-label-sm font-semibold hover:bg-primary transition-colors cursor-pointer"
-                >
-                  Compose with Selected
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedIds([])}
-                  className="px-3 py-1 rounded-lg bg-surface-container text-on-surface font-label-sm text-label-sm hover:bg-surface-container-high transition-colors cursor-pointer"
-                >
-                  Deselect
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Body Content */}
           {isLoading ? (
@@ -504,51 +401,93 @@ export default function ContentLibrary() {
                 </button>
               </div>
               ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-space-lg">
-                {filteredIdeas.map((idea) => (
-                  <div
-                    key={idea.id}
-                    className="bg-surface-container-lowest rounded-xl border border-outline-variant/30 p-space-lg shadow-sm flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-primary/12 text-primary text-[11px] font-bold uppercase">
-                          {idea.post_type || 'feed'} draft
-                        </span>
-                        {idea.location && (
-                          <span className="px-2 py-0.5 rounded-md bg-surface-container text-on-surface-variant text-[11px] font-medium truncate max-w-[140px]">
-                            {idea.location}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-space-lg">
+                {filteredIdeas.map((idea) => {
+                  const media = draftMedia(idea);
+                  const norm = media ? normalizeMediaAsset(media) : null;
+                  const accs = draftAccounts(idea);
+                  const thumb = norm ? (norm.thumbnailUrl || (norm.fileType === 'video' ? '' : norm.fileUrl)) : '';
+                  return (
+                    <div key={idea.id} className="bg-surface-container-lowest rounded-xl border border-outline-variant/30 shadow-sm overflow-hidden flex flex-col">
+                      <button type="button" onClick={() => handleOpenIdeaInComposer(idea)} className="relative aspect-[4/3] bg-surface-container cursor-pointer" title="Edit draft">
+                        {thumb ? (
+                          <img src={thumb} alt="" className="w-full h-full object-cover" />
+                        ) : norm?.fileType === 'video' ? (
+                          <video src={norm.fileUrl || undefined} className="w-full h-full object-cover" muted />
+                        ) : (
+                          <span className="w-full h-full flex flex-col items-center justify-center gap-1 text-on-surface-variant/60">
+                            <span className="material-symbols-outlined text-[34px]">notes</span>
+                            <span className="text-[11px]">Text only</span>
                           </span>
                         )}
-                      </div>
-                      <h3 className="font-label-md text-base text-on-surface font-bold">
-                        {idea.title}
-                      </h3>
-                      <p className="font-body-sm text-xs text-on-surface-variant whitespace-pre-line line-clamp-4">
-                        {idea.caption_text}
-                      </p>
-                    </div>
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[11px] font-semibold uppercase">
+                          {idea.post_type === 'reel' ? 'Reel' : idea.post_type === 'story' ? 'Story' : 'Post'} draft
+                        </span>
+                        {draftMediaList(idea).length > 1 && (
+                          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[11px] font-semibold flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[14px]">collections</span>{draftMediaList(idea).length}
+                          </span>
+                        )}
+                        {idea.audio?.title && (
+                          <span className="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-md bg-black/60 text-white text-[11px] font-medium flex items-center gap-1 truncate">
+                            <span className="material-symbols-outlined text-[14px]">music_note</span>
+                            <span className="truncate">{idea.audio.title}{idea.audio.artist ? ` · ${idea.audio.artist}` : ''}</span>
+                          </span>
+                        )}
+                      </button>
 
-                    <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenIdeaInComposer(idea)}
-                        className="inline-flex items-center gap-1 text-primary hover:underline font-label-sm text-xs font-bold cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">edit_note</span>
-                        <span>Convert to Post</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteIdea(idea.id)}
-                        title="Delete Idea"
-                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/30 cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">delete</span>
-                      </button>
+                      <div className="p-3.5 flex-1 flex flex-col gap-2.5">
+                        <p className="text-[13px] text-on-surface whitespace-pre-line line-clamp-3 min-h-[54px]">
+                          {idea.caption_text?.trim() || <i className="text-on-surface-variant">No caption yet</i>}
+                        </p>
+                        <div className="flex items-center gap-2 flex-wrap text-[11.5px] text-on-surface-variant">
+                          {accs.length > 0 ? (
+                            <span className="flex items-center gap-1.5">
+                              <AccountAvatars accounts={accs} size={22} max={4} />
+                              {accs.length === 1 ? (accs[0].platform === 'instagram' ? `@${String(accs[0].username || '').replace(/^@/, '')}` : accs[0].display_name || accs[0].username) : `${accs.length} accounts`}
+                            </span>
+                          ) : (
+                            <span>No account chosen</span>
+                          )}
+                          {idea.first_comment && (
+                            <span className="flex items-center gap-0.5" title="Has a first comment">
+                              <span className="material-symbols-outlined text-[14px]">mode_comment</span>First comment
+                            </span>
+                          )}
+                          {idea.location && (
+                            <span className="flex items-center gap-0.5 truncate max-w-[140px]" title={idea.location}>
+                              <span className="material-symbols-outlined text-[14px]">location_on</span>{idea.location}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-auto pt-2.5 border-t border-outline-variant/20 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-on-surface-variant">
+                            Saved {new Date(idea.updated_at || idea.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenIdeaInComposer(idea)}
+                              className="h-8 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-95"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">edit</span>
+                              Edit draft
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteIdea(idea.id)}
+                              title="Delete draft"
+                              aria-label="Delete draft"
+                              className="w-8 h-8 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/30 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[17px]">delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               )
               ) : filteredMedia.length === 0 ? (
@@ -565,17 +504,14 @@ export default function ContentLibrary() {
                   </p>
                 </div>
               </div>
-              ) : viewMode === 'grid' ? (
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-space-lg">
                 {filteredMedia.map((item) => {
-                  const isSelected = selectedIds.includes(item.id);
-                  const tags = Array.isArray(item.tags) ? item.tags : [];
                   const norm = normalizeMediaAsset(item);
                   return (
                     <div
                       key={item.id}
-                      className={`group bg-surface-container-lowest rounded-xl border overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${isSelected ? 'border-primary ring-2 ring-primary/20' : 'border-outline-variant/30'
-                        }`}
+                      className="group bg-surface-container-lowest rounded-xl border border-outline-variant/30 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
                     >
                       <div className="relative aspect-square overflow-hidden bg-surface-container">
                         {norm.fileType === 'video' ? (
@@ -598,15 +534,6 @@ export default function ContentLibrary() {
                         <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-xs text-white text-[11px] font-semibold uppercase">
                           {KIND_META[mediaKind(item)].badge}{norm.duration ? ` • ${norm.duration}` : ''}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => toggleSelect(item.id)}
-                          className="absolute top-2 right-2 w-7 h-7 rounded-md bg-black/40 backdrop-blur-xs text-white flex items-center justify-center hover:bg-black/60 transition-colors cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-[16px]">
-                            {isSelected ? 'check_box' : 'check_box_outline_blank'}
-                          </span>
-                        </button>
                       </div>
 
                       <div className="p-space-md space-y-2 flex-1 flex flex-col justify-between">
@@ -634,19 +561,6 @@ export default function ContentLibrary() {
                           </div>
                         </div>
 
-                        {tags.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {tags.map((t, idx) => (
-                              <span
-                                key={idx}
-                                className="px-1.5 py-0.5 rounded bg-surface-container-low text-primary font-caption text-[10px]"
-                              >
-                                {t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
                         <div className="pt-2 border-t border-outline-variant/20 flex items-center justify-between">
                           <button
                             type="button"
@@ -666,57 +580,6 @@ export default function ContentLibrary() {
                             {confirmDeleteId === item.id && 'Delete?'}
                           </button>
                         </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              ) : (
-              <div className="bg-surface-container-lowest rounded-xl border border-outline-variant/30 divide-y divide-outline-variant/20 shadow-sm">
-                {filteredMedia.map((item) => {
-                  const norm = normalizeMediaAsset(item);
-                  return (
-                    <div key={item.id} className="p-3 flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(item.id)}
-                          onChange={() => toggleSelect(item.id)}
-                          className="w-4 h-4 rounded text-primary"
-                        />
-                        <img
-                          alt={norm.filename}
-                          className="w-12 h-12 rounded-lg object-cover flex-shrink-0 bg-surface-container"
-                          src={norm.thumbnailUrl || norm.fileUrl || undefined}
-                        />
-                        <div className="min-w-0">
-                          <p className="font-label-md text-label-md text-on-surface font-bold truncate">
-                            {norm.filename}
-                          </p>
-                          <p className="font-caption text-caption text-on-surface-variant">
-                            {norm.fileType} • {formatBytes(norm.fileSize)}
-                            {norm.dimensions ? ` • ${norm.dimensions}` : ''}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 flex-shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => navigate('/create-post', { state: { mediaAsset: item } })}
-                          className="px-3 py-1.5 rounded-lg bg-surface-container text-on-surface font-label-sm text-label-sm font-semibold hover:bg-surface-container-high transition-colors cursor-pointer"
-                        >
-                          Create Post
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMedia(item.id)}
-                          className={`p-1 rounded-md cursor-pointer inline-flex items-center gap-0.5 ${confirmDeleteId === item.id ? 'bg-error text-on-error px-2 text-[11px] font-semibold' : 'text-on-surface-variant hover:text-error'}`}
-                          title={confirmDeleteId === item.id ? 'Click again to delete' : 'Delete'}
-                        >
-                          <span className="material-symbols-outlined text-[18px]">delete</span>
-                          {confirmDeleteId === item.id && 'Delete?'}
-                        </button>
                       </div>
                     </div>
                   );
@@ -815,7 +678,7 @@ export default function ContentLibrary() {
                       {isDraggingModal ? 'Drop images or videos now' : 'Drag & drop media here'}
                     </p>
                     <p className="font-body-sm text-body-sm text-on-surface-variant mb-4 max-w-xs">
-                      Upload multiple images or videos directly from your device, or drag from web search
+                      Upload one or more photos or videos from your computer
                     </p>
 
                     <button

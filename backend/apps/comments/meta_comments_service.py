@@ -406,3 +406,38 @@ def delete_comment_on_meta(account: SocialAccount, platform_comment_id: str) -> 
         raise MetaCommentGraphError(msg, code=code, subcode=subcode, status_code=502)
     return True
 
+
+
+def get_post_preview(account, post_id: str) -> dict:
+    """Picture, caption and link of the post a comment is on (cached 6 h; Instagram image links expire)."""
+    from django.core.cache import cache
+    pid = str(post_id or '').strip()
+    if not pid or not account:
+        return {}
+    key = f'post-preview:{account.pk}:{pid}'
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    preview = {}
+    if not _is_demo(account):
+        try:
+            token = require_active_meta_token(account)
+        except MetaCommentGraphError:
+            token = ''
+        if token:
+            if account.platform == 'instagram':
+                fields = 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp'
+            else:
+                fields = 'id,message,full_picture,permalink_url,created_time'
+            data = _safe_meta_get_json(f'{graph_base(account)}/{pid}', {'fields': fields, 'access_token': token}) or {}
+            if data.get('id'):
+                preview = {
+                    'id': pid,
+                    'caption': (data.get('caption') or data.get('message') or '')[:300],
+                    'image': data.get('thumbnail_url') or data.get('media_url') or data.get('full_picture') or '',
+                    'permalink': data.get('permalink') or data.get('permalink_url') or '',
+                    'type': (data.get('media_type') or '').lower(),
+                    'timestamp': data.get('timestamp') or data.get('created_time') or '',
+                }
+    cache.set(key, preview, 6 * 3600 if preview else 600)
+    return preview

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import api from '../../services/api';
 
 // Free place search (OpenStreetMap data via Photon, Nominatim as fallback). No API key needed.
 function formatPhoton(f) {
@@ -42,14 +43,21 @@ async function searchPlaces(q, signal) {
   });
 }
 
-export default function LocationPicker({ value, onChange }) {
+/**
+ * Location box. With igAccountId it also searches Instagram places (real location tag via onLocationId);
+ * other results are plain text that goes into the caption.
+ */
+export default function LocationPicker({ value, onChange, igAccountId = null, locationId = '', onLocationId = null }) {
   const [query, setQuery] = useState(value || '');
   const [results, setResults] = useState([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
   const [highlight, setHighlight] = useState(0);
+  const [igNote, setIgNote] = useState('');
   const boxRef = useRef(null);
+  const committedRef = useRef(value || '');
+  useEffect(() => { committedRef.current = value || ''; }, [value]);
 
   useEffect(() => { setQuery(value || ''); }, [value]);
 
@@ -60,7 +68,18 @@ export default function LocationPicker({ value, onChange }) {
     const t = setTimeout(async () => {
       setLoading(true);
       try {
-        setResults(await searchPlaces(q, ctrl.signal));
+        const [osm, ig] = await Promise.all([
+          searchPlaces(q, ctrl.signal).catch(() => []),
+          igAccountId
+            ? api.get(`/api/accounts/${igAccountId}/locations/`, { params: { q }, signal: ctrl.signal })
+              .then((r) => r.data).catch(() => ({ places: [] }))
+            : Promise.resolve({ places: [] }),
+        ]);
+        setIgNote(ig?.note || '');
+        const igRows = (ig?.places || []).map((p) => ({
+          id: `ig-${p.id}`, igId: p.id, name: p.name, detail: p.detail, label: p.detail ? `${p.name}, ${p.detail.split(', ').slice(-2, -1)[0] || ''}`.replace(/, $/, '') : p.name,
+        }));
+        setResults([...igRows, ...osm]);
         setHighlight(0);
       } catch {
         /* ignore */
@@ -69,7 +88,7 @@ export default function LocationPicker({ value, onChange }) {
       }
     }, 250);
     return () => { clearTimeout(t); ctrl.abort(); };
-  }, [query, open, value]);
+  }, [query, open, value, igAccountId]);
 
   useEffect(() => {
     const close = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false); };
@@ -77,7 +96,9 @@ export default function LocationPicker({ value, onChange }) {
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
-  const pick = (label) => {
+  const pick = (label, igId = '') => {
+    committedRef.current = label;
+    onLocationId?.(igId || '');
     onChange(label);
     setQuery(label);
     setOpen(false);
@@ -116,12 +137,23 @@ export default function LocationPicker({ value, onChange }) {
           type="text"
           value={query}
           onFocus={() => setOpen(true)}
+          onBlur={() => {
+            // keep what was typed even if no suggestion was picked (a click on a suggestion still wins)
+            setTimeout(() => {
+              const typed = (boxRef.current?.querySelector('input')?.value || '').trim();
+              if (typed && typed !== committedRef.current) {
+                committedRef.current = typed;
+                onChange(typed);
+                onLocationId?.('');
+              }
+            }, 200);
+          }}
           onChange={(e) => { setQuery(e.target.value); setOpen(true); if (!e.target.value) onChange(''); }}
           onKeyDown={(e) => {
             if (!results.length) return;
             if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((h) => Math.min(h + 1, results.length - 1)); }
             if (e.key === 'ArrowUp') { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
-            if (e.key === 'Enter') { e.preventDefault(); pick(results[highlight].label); }
+            if (e.key === 'Enter') { e.preventDefault(); pick(results[highlight].label, results[highlight].igId); }
             if (e.key === 'Escape') setOpen(false);
           }}
           placeholder="Add location — start typing a place, e.g. Chennai"
@@ -148,12 +180,15 @@ export default function LocationPicker({ value, onChange }) {
                   key={r.id}
                   type="button"
                   onMouseEnter={() => setHighlight(i)}
-                  onClick={() => pick(r.label)}
+                  onClick={() => pick(r.label, r.igId)}
                   className={`w-full text-left px-3 py-2 flex items-start gap-2 cursor-pointer ${i === highlight ? 'bg-primary/8' : ''}`}
                 >
-                  <span className="material-symbols-outlined text-[16px] text-outline mt-0.5">location_on</span>
+                  <span className={`material-symbols-outlined text-[16px] mt-0.5 ${r.igId ? 'text-fuchsia-600' : 'text-outline'}`}>location_on</span>
                   <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-on-surface truncate">{r.name}</span>
+                    <span className="block text-sm font-semibold text-on-surface truncate">
+                      {r.name}
+                      {r.igId && <span className="ml-1.5 px-1.5 py-px rounded bg-fuchsia-500/10 text-fuchsia-700 text-[10px] font-bold align-middle">Instagram</span>}
+                    </span>
                     {r.detail && <span className="block text-[11px] text-on-surface-variant truncate">{r.detail}</span>}
                   </span>
                 </button>
@@ -162,6 +197,11 @@ export default function LocationPicker({ value, onChange }) {
           </div>
         )}
       </div>
+      {(locationId || (igNote && open && query.trim().length >= 2)) && (
+        <span className="absolute left-7 -bottom-4 text-[10.5px] text-on-surface-variant truncate max-w-[85%]" title={igNote}>
+          {locationId ? '✓ Tagged as an Instagram location' : 'Instagram place search needs Meta approval; this location goes in the caption.'}
+        </span>
+      )}
       <button
         type="button"
         onClick={useCurrentLocation}

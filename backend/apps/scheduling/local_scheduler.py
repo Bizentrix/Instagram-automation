@@ -4,6 +4,7 @@ Built-in background scheduler for running SocialSync WITHOUT Celery/Redis (e.g. 
 When CELERY_TASK_ALWAYS_EAGER is on (no worker), Celery Beat never runs, so scheduled posts would
 never publish. This starts one daemon thread inside the Django server that runs the same jobs:
   - publish due scheduled posts ......... every 60 s
+  - comments on Auto DM flow posts ...... every 30 s (so the DM comes quickly without webhooks)
   - sync comments (+ auto-replies/DMs) ... every 5 min
   - sync insights ........................ every 60 min
   - check/refresh access tokens ......... every 6 h
@@ -24,6 +25,7 @@ _started = False
 JOBS = [
     # (name, every_seconds, dotted path)
     ('publish due posts', 60, 'apps.scheduling.tasks.process_due_scheduled_jobs_task'),
+    ('dm flow comments', 30, 'apps.automation.poller.poll_dm_flow_comments'),
     ('sync comments', 300, 'apps.comments.tasks.sync_all_comments_task'),
     ('sync insights', 3600, 'apps.analytics.tasks.sync_all_insights_task'),
     ('refresh tokens', 21600, 'apps.social_accounts.tasks.check_and_refresh_tokens_task'),

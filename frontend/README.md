@@ -1,16 +1,29 @@
-# React + Vite
+# SocialSync — Web app (React)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + Vite + Tailwind front end for SocialSync. See the main [README](../README.md) for features and setup.
 
-Currently, two official plugins are available:
+## Commands
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```powershell
+npm install
+npm run dev:https    # https://localhost:5173 (needed for Meta login)
+npm run dev          # http://localhost:5173
+npm run build        # production build -> dist/ (served by Django/Waitress on :8000)
+npm run lint         # oxlint
+```
 
-## React Compiler
+The dev server forwards `/api` and `/media` to the Django backend on `http://127.0.0.1:8000` (`vite.config.js`), so start the backend first.
+Set `VITE_API_URL` only if the API lives on a different address.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Layout
 
-## Expanding the Oxlint configuration
+| Folder | Contents |
+|---|---|
+| `src/App.jsx` | Routes; pages are lazy-loaded |
+| `src/pages/` | One folder per screen (create-post, auto-dm, comments, analytics, admin…) |
+| `src/components/` | Layout (sidebar), connect modal, composer (post preview, location picker, emoji picker) |
+| `src/context/` | `AuthContext` (user, `isAdmin`), `SocialAccountsContext`, `ToastContext` |
+| `src/services/` | `api.js` (axios + JWT refresh) and one service per API area |
+| `src/config/` | Brand icons, avatars, account labels |
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Details: [PROJECT_STRUCTURE.md](../PROJECT_STRUCTURE.md) · [PROJECT_ARCHITECTURE.md](../PROJECT_ARCHITECTURE.md)

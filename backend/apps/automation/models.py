@@ -2,9 +2,11 @@ from django.db import models
 from apps.accounts.models import Organization
 from apps.comments.models import Comment
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
 
 
 class AutomationRule(models.Model):
+    objects = _scoping.AccountFieldManager()
     STATUS_CHOICES = (
         ('active', 'Active'),
         ('paused', 'Paused'),
@@ -58,6 +60,7 @@ class AutomationRule(models.Model):
 
 
 class AutomationLog(models.Model):
+    objects = _scoping.AccountFieldManager()
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -101,6 +104,7 @@ class AutomationLog(models.Model):
 
 
 class DMFlowRun(models.Model):
+    objects = _scoping.AccountFieldManager()
     """One person moving through a Comment-to-DM flow (comment -> DM -> button tap -> link)."""
     STAGES = (
         ('commented', 'Commented'),

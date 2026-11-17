@@ -26,7 +26,7 @@ export default function ConnectChannelModal({
   const [selectedPlatform, setSelectedPlatform] = useState(initialPlatform);
   const [selectedTier, setSelectedTier] = useState('');
   const [showInfoTip, setShowInfoTip] = useState(null);
-  const [igStepView, setIgStepView] = useState('compare'); // 'compare' | 'pre_check' | 'personal_form' | 'lookup_form'
+  const [igStepView, setIgStepView] = useState('compare'); // 'compare' | 'pre_check' | 'lookup_form'
   const [hasCheckedInstagram, setHasCheckedInstagram] = useState(false);
   const [showHelpPanel, setShowHelpPanel] = useState(false);
   const [showDifferentAccountPane, setShowDifferentAccountPane] = useState(false);
@@ -681,7 +681,7 @@ export default function ConnectChannelModal({
     >
       <div
         className={`w-full rounded-2xl bg-surface-container-lowest border border-outline-variant/40 shadow-2xl overflow-hidden transition-all ${
-          isInstagramView && igStepView === 'compare' ? 'max-w-[820px]' : 'max-w-[740px]'
+          isInstagramView && igStepView === 'compare' ? 'max-w-[560px]' : 'max-w-[740px]'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -797,10 +797,10 @@ export default function ConnectChannelModal({
               <div className="space-y-6">
                 <div className="text-center space-y-1.5">
                   <h2 className="text-[21px] sm:text-[23px] font-bold text-on-surface tracking-tight">
-                    How would you like to connect your Instagram Account?
+                    Connect your Instagram account
                   </h2>
                   <p className="text-xs sm:text-sm text-on-surface-variant">
-                    Features depend on the type of Instagram account you have and the connection you choose.
+                    SocialSync works with Instagram Business and Creator accounts.
                   </p>
                 </div>
 
@@ -811,9 +811,9 @@ export default function ConnectChannelModal({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                <div className="grid grid-cols-1 gap-4 items-stretch">
                   {/* Left Card: Professional (Business & Creator) */}
-                  <div className="md:col-span-7 p-5 rounded-2xl border border-outline-variant/45 bg-surface-container-low/40 flex flex-col justify-between space-y-5">
+                  <div className="p-5 rounded-2xl border border-outline-variant/45 bg-surface-container-low/40 flex flex-col justify-between space-y-5">
                     <div className="space-y-4">
                       <div>
                         <h3 className="text-base font-bold text-on-surface">
@@ -843,25 +843,6 @@ export default function ConnectChannelModal({
                           <span><strong>Sent Post Metrics</strong> - View past post performance</span>
                         </li>
                       </ul>
-
-                      {/* Account Tier Sub-pill */}
-                      <div className="flex items-center gap-2 pt-1">
-                        <span className="text-[11px] font-semibold text-on-surface-variant">Account Type:</span>
-                        {['business', 'creator'].map((tier) => (
-                          <button
-                            key={tier}
-                            type="button"
-                            onClick={() => setSelectedTier(tier)}
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                              selectedTier === tier || (!selectedTier && tier === 'business')
-                                ? 'border-primary bg-primary/12 text-primary'
-                                : 'border-outline-variant/40 text-on-surface-variant hover:text-on-surface'
-                            }`}
-                          >
-                            {tier.charAt(0).toUpperCase() + tier.slice(1)}
-                          </button>
-                        ))}
-                      </div>
                     </div>
 
                     <div className="space-y-2.5">
@@ -878,80 +859,8 @@ export default function ConnectChannelModal({
                       >
                         Connect to Instagram
                       </button>
-
-                      <p className="text-[11px] text-on-surface-variant flex items-start gap-1.5 leading-snug">
-                        <span className="material-symbols-outlined text-[14px] text-outline mt-0.5">info</span>
-                        <span>Instagram will prompt you to easily convert to a professional account if needed.</span>
-                      </p>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setErrorMsg('');
-                          setIgStepView('lookup_form');
-                        }}
-                        className="text-[11px] font-semibold text-primary hover:underline cursor-pointer block"
-                      >
-                        Or lookup another Business/Creator account by @username →
-                      </button>
                     </div>
                   </div>
-
-                  {/* Right Card: Personal */}
-                  <div className="md:col-span-5 p-5 rounded-2xl border border-outline-variant/45 bg-surface-container-low/40 flex flex-col justify-between space-y-5">
-                    <div className="space-y-4">
-                      <div>
-                        <h3 className="text-base font-bold text-on-surface">Personal</h3>
-                        <span className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-md bg-surface-container-high text-on-surface-variant text-[11px] font-semibold">
-                          <span className="material-symbols-outlined text-[14px]">notifications_active</span>
-                          Notification-Based Posting Only
-                        </span>
-                      </div>
-
-                      <ul className="space-y-2.5 text-xs sm:text-[13px] text-on-surface">
-                        <li className="flex items-start gap-2">
-                          <span className="material-symbols-outlined text-[16px] text-emerald-600 mt-0.5">check</span>
-                          <span><strong>Notifications</strong> - We notify you, then you finish in app</span>
-                        </li>
-                      </ul>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTier('personal');
-                        setErrorMsg('');
-                        setIgStepView('personal_form');
-                      }}
-                      className="w-full py-2.5 px-4 rounded-xl border border-outline-variant/60 bg-surface-container-lowest hover:bg-surface-container text-on-surface font-semibold text-sm transition-colors cursor-pointer"
-                    >
-                      Setup a Personal Account
-                    </button>
-                  </div>
-                </div>
-
-                {/* Help Accordion */}
-                <div className="pt-2 border-t border-outline-variant/20">
-                  <button
-                    type="button"
-                    onClick={() => setShowHelpPanel((v) => !v)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
-                  >
-                    <span>Help</span>
-                    <span className="material-symbols-outlined text-[16px]">
-                      {showHelpPanel ? 'expand_less' : 'expand_more'}
-                    </span>
-                  </button>
-                  {showHelpPanel && (
-                    <div className="mt-2 p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs text-on-surface-variant space-y-1.5">
-                      <p>
-                        • <strong>Professional (Business/Creator):</strong> Uses official Meta OAuth so SocialSync fetches your real profile, followers, post count, and lets you auto-publish &amp; confirm exact account (`Is this the account you want to connect?`).
-                      </p>
-                      <p>
-                        • <strong>Personal:</strong> Meta does not allow automatic publishing on Personal accounts, so SocialSync sets up weekly Queue Slots and sends actionable Reminders when posts are due.
-                      </p>
-                    </div>
-                  )}
                 </div>
               </div>
             ) : igStepView === 'pre_check' ? (
@@ -1161,125 +1070,7 @@ export default function ConnectChannelModal({
                   </div>
                 )}
               </div>
-            ) : (
-              /* Buffer-Accurate Instagram Personal Account Onboarding ("Add Your Instagram Personal Account to SocialSync") */
-              <form onSubmit={(e) => handleReminderConnect(e, 'instagram', 'personal')} className="space-y-6 py-2">
-                <div className="text-center space-y-1.5">
-                  <h2 className="text-[21px] sm:text-[23px] font-bold text-on-surface tracking-tight">
-                    Add Your Instagram Personal Account to SocialSync
-                  </h2>
-                  <p className="text-xs sm:text-sm text-on-surface-variant">
-                    You&apos;ll be able to plan your posts and set up notifications to publish them.
-                  </p>
-                </div>
-
-                {errorMsg && (
-                  <div className="max-w-md mx-auto p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700">
-                    {errorMsg}
-                  </div>
-                )}
-
-                <div className="max-w-md mx-auto space-y-5">
-                  {/* Account Name Field */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-on-surface">
-                      Account name (your Instagram username)
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      autoFocus
-                      value={handleInput}
-                      onChange={(e) => setHandleInput(e.target.value)}
-                      placeholder="your_username"
-                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-primary/50 focus:border-primary bg-surface-container-lowest text-sm text-on-surface focus:outline-none transition-colors"
-                    />
-                    <p className="text-[11px] text-on-surface-variant">
-                      Find it after the slash: <span className="font-medium">www.instagram.com/<em>username</em></span>
-                    </p>
-                  </div>
-
-                  {/* Avatar Optional Upload Box */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-on-surface">
-                      Avatar (optional)
-                    </label>
-                    <div className="p-3.5 rounded-xl border border-outline-variant/45 bg-surface-container-low/40 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {avatarPreviewUrl ? (
-                          <img
-                            src={avatarPreviewUrl}
-                            alt="Avatar preview"
-                            className="w-11 h-11 rounded-xl object-cover flex-shrink-0 ring-1 ring-outline-variant/30"
-                          />
-                        ) : (
-                          <div className="w-11 h-11 rounded-xl bg-primary/15 text-primary flex items-center justify-center flex-shrink-0">
-                            <span className="material-symbols-outlined text-[24px]">person</span>
-                          </div>
-                        )}
-                        <div className="text-[11px] text-on-surface-variant leading-snug">
-                          <p>At least 180×180 pixels, less than 2 MB</p>
-                          {avatarFile && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAvatarFile(null);
-                                setAvatarPreviewUrl('');
-                              }}
-                              className="text-error font-semibold hover:underline mt-0.5 cursor-pointer"
-                            >
-                              Remove image
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-outline-variant/50 bg-surface-container-lowest hover:bg-surface-container text-xs font-semibold text-on-surface cursor-pointer flex-shrink-0 transition-colors">
-                        <span className="material-symbols-outlined text-[16px]">add_photo_alternate</span>
-                        <span>Upload Image</span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          onChange={handleAvatarFileChange}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Footer: Left Help + Right Continue CTA */}
-                <div className="pt-4 border-t border-outline-variant/20 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowHelpPanel((v) => !v)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
-                    >
-                      <span>Help</span>
-                      <span className="material-symbols-outlined text-[16px]">
-                        {showHelpPanel ? 'expand_less' : 'expand_more'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="submit"
-                      disabled={submitting || !handleInput.trim()}
-                      className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-sm font-bold hover:opacity-95 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs"
-                    >
-                      {submitting ? 'Connecting...' : 'Continue'}
-                    </button>
-                  </div>
-
-                  {showHelpPanel && (
-                    <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs text-on-surface-variant space-y-1.5">
-                      <p>• Enter only your Instagram handle (for example <code className="font-mono">your_name</code> or <code className="font-mono">@your_name</code>).</p>
-                      <p>• SocialSync will automatically seed default weekly posting slots ({timezoneInput}) and send reminder notifications whenever scheduled posts are ready to publish in Instagram.</p>
-                    </div>
-                  )}
-                </div>
-              </form>
-            )
+            ) : null
           ) : (
             /* =============================================================== */
             /* Non-Instagram Channels (Facebook Page/Group + 7 Other Networks) */

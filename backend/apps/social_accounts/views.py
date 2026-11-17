@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from .models import SocialAccount, OAuthCredential, MetaOAuthSession, ChannelScheduleSlot
 from .serializers import SocialAccountSerializer
 from apps.accounts.models import Organization
+from apps.accounts.permissions import IsWorkspaceAdmin, is_workspace_admin
 from apps.accounts.permissions import resolve_user_organization
 from apps.content.models import Post
 from apps.notifications.models import Notification
@@ -221,6 +222,8 @@ class SocialAccountListView(views.APIView):
         return Response(serializer.data)
 
     def delete(self, request):
+        if not is_workspace_admin(request.user):
+            return Response({'error': IsWorkspaceAdmin.message}, status=status.HTTP_403_FORBIDDEN)
         org = _get_request_org(request)
         qs = SocialAccount.objects.filter(organization=org).exclude(status='disconnected')
         count = qs.count()
@@ -236,7 +239,7 @@ class SocialAccountListView(views.APIView):
 
 class MetaConnectUrlView(views.APIView):
     """GET /api/accounts/connect/meta/ -> return Meta OAuth URL scoped to user's organization."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def get(self, request):
         org = _get_request_org(request)
@@ -471,7 +474,7 @@ class ConnectStartView(views.APIView):
     Step 1: Validates questionnaire answers and initializes connection flow.
     Returns the official Meta OAuth authorization URL scoped to user's organization.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def post(self, request):
         org = _get_request_org(request)
@@ -620,7 +623,7 @@ class ConnectAvailableView(views.APIView):
     Step 3 & Multi-Account Discovery: Returns real Meta accounts discovered from live OAuth session
     scoped strictly to the authenticated user's organization.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def get(self, request):
         org = _get_request_org(request)
@@ -706,7 +709,7 @@ class LookupInstagramView(views.APIView):
     """
     Live Instagram Business/Creator profile lookup via Meta Graph API business_discovery.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def get(self, request):
         username = (request.query_params.get('username') or '').strip()
@@ -774,7 +777,7 @@ class ConnectConfirmView(views.APIView):
     """
     Step 4: Connects selected real accounts with Fernet-encrypted tokens scoped to the org.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def post(self, request):
         selected_accounts = request.data.get('selected_accounts') or request.data.get('accounts') or []
@@ -875,7 +878,7 @@ class DisconnectAccountView(views.APIView):
     Disconnects a specific SocialAccount scoped to user's organization,
     marking status='disconnected' & clearing credentials while keeping analytics history.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def delete(self, request, pk):
         return self._disconnect(request, pk)
@@ -906,7 +909,7 @@ class DisconnectAllAccountsView(views.APIView):
     """
     Disconnects all connected social accounts for the authenticated user's organization.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def delete(self, request):
         return self._disconnect_all(request)
@@ -933,7 +936,7 @@ class ReconnectAccountView(views.APIView):
     POST /api/accounts/<pk>/reconnect/ -> attempts real Meta token refresh;
     marks expired + returns OAuth re-authorization URL on failure.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def post(self, request, pk):
         org = _get_request_org(request)
@@ -1012,7 +1015,7 @@ class SyncAccountView(views.APIView):
 
 # Compatibility & Live Verification endpoints
 class OAuthUrlView(views.APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def get(self, request):
         org = _get_request_org(request)
@@ -1044,7 +1047,7 @@ class OAuthCallbackView(views.APIView):
         return MetaCallbackView()._handle(request)
 
 class ConnectAccountView(views.APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
     def post(self, request):
         platform = request.data.get('platform', 'instagram').lower()
         name = (request.data.get('name') or '').strip()
@@ -1065,7 +1068,7 @@ class VerifyAndConnectInstagramView(views.APIView):
     """
     Verifies and connects an authentic Instagram Business/Creator account live via Meta Graph API.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
     def post(self, request):
         org = _get_request_org(request)
         username = (request.data.get('username') or '').strip()
@@ -1114,7 +1117,7 @@ class VerifyAndConnectInstagramView(views.APIView):
         }, status=status.HTTP_201_CREATED)
 
 class DetectedAccountsView(views.APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
     def get(self, request):
         return ConnectAvailableView().get(request)
 
@@ -1122,7 +1125,7 @@ class ConnectBulkView(views.APIView):
     """
     Connects multiple authentic Meta accounts at once scoped to user's organization.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def post(self, request):
         org = _get_request_org(request)
@@ -1169,7 +1172,7 @@ class ConnectReminderChannelView(views.APIView):
     """
     Buffer-style Notification / Reminder channel onboarding scoped by Organization.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
     def post(self, request):
         platform = (request.data.get('platform') or '').lower().strip()
@@ -1377,6 +1380,8 @@ class HomeSummaryView(views.APIView):
         })
 
     def patch(self, request):
+        if not is_workspace_admin(request.user):
+            return Response({'error': IsWorkspaceAdmin.message}, status=status.HTTP_403_FORBIDDEN)
         org = _get_request_org(request)
         goal = request.data.get('weekly_posting_goal')
         if goal is not None:
@@ -1486,3 +1491,126 @@ class AccountOverviewView(views.APIView):
             'schedule_slots': slots,
             'generated_at': dj_tz.now(),
         })
+
+
+class AccountMediaView(views.APIView):
+    """All posts on an Instagram account / Facebook Page (members only see assigned accounts)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        from .media_service import MediaError, list_account_media
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            data = list_account_media(acc, after=request.query_params.get('after') or None)
+        except MediaError as exc:
+            return Response({'detail': exc.message}, status=exc.status)
+        data['media_count'] = acc.media_count
+        data['can_delete'] = is_workspace_admin(request.user)
+        return Response(data)
+
+
+class AccountMediaDeleteView(views.APIView):
+    """Delete or change a post on Instagram/Facebook (workspace admins only)."""
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
+
+    def delete(self, request, pk, media_id):
+        from .media_service import MediaError, delete_account_media
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            delete_account_media(acc, media_id)
+        except MediaError as exc:
+            return Response({'detail': exc.message}, status=exc.status)
+        if acc.media_count:
+            acc.media_count = max(0, acc.media_count - 1)
+            acc.save(update_fields=['media_count'])
+        return Response({'deleted': True, 'id': media_id})
+
+    def patch(self, request, pk, media_id):
+        """{comments_enabled: bool} for Instagram, {caption: str} for Facebook posts."""
+        from .media_service import MediaError, update_account_media
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        data = request.data
+        enabled = data.get('comments_enabled') if 'comments_enabled' in data else None
+        if enabled is not None and not isinstance(enabled, bool):
+            enabled = str(enabled).lower() in ('1', 'true', 'yes', 'on')
+        try:
+            update_account_media(acc, media_id, comments_enabled=enabled,
+                                 caption=data.get('caption') if 'caption' in data else None)
+        except MediaError as exc:
+            return Response({'detail': exc.message}, status=exc.status)
+        return Response({'updated': True, 'id': media_id})
+
+
+class AccountMediaInsightsView(views.APIView):
+    """Views / reach / saves / shares for a page of posts (loaded after the posts themselves)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        from .media_service import get_media_insights
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        ids = [i for i in (request.query_params.get('ids') or '').split(',') if i.strip()]
+        return Response(get_media_insights(acc, ids))
+
+
+class AccountAudioSearchView(views.APIView):
+    """GET /api/accounts/<pk>/audio/?q=...  songs Instagram allows on Reels (empty q = trending)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        from .media_service import MediaError, browse_instagram_audio, cached_audio_search
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        q = request.query_params.get('q', '').strip()
+        audio_type = request.query_params.get('type', 'music')
+        try:
+            if request.query_params.get('browse') and not q and audio_type == 'music':
+                songs = browse_instagram_audio(acc)
+            else:
+                songs = cached_audio_search(acc, q, audio_type)
+        except MediaError as exc:
+            return Response({'detail': exc.message}, status=exc.status)
+        return Response({'songs': songs})
+
+
+class AccountUserLookupView(views.APIView):
+    """GET /api/accounts/<pk>/users/lookup/?username=...  Preview an Instagram account for collaborators."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        from .media_service import lookup_instagram_user
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        result = lookup_instagram_user(acc, request.query_params.get('username', ''))
+        if result is None:
+            return Response({'detail': 'Enter a valid Instagram username.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)
+
+
+class AccountLocationSearchView(views.APIView):
+    """GET /api/accounts/<pk>/locations/?q=...  Instagram places for a real location tag."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        from .media_service import search_instagram_locations
+        org = _get_request_org(request)
+        acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
+        if not acc:
+            return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        places, note = search_instagram_locations(acc, request.query_params.get('q', ''))
+        return Response({'places': places, 'note': note})

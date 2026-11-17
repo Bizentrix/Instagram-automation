@@ -3,9 +3,17 @@ from django.contrib.auth.models import User
 from apps.accounts.models import Organization
 from apps.content.models import Post
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
+
+
+
+class CommentReplyScopedManager(_scoping.AccountScopedManager):
+    def scope_q(self, scope):
+        return _scoping.Q(comment__social_account_id__in=scope.account_ids)
 
 
 class Comment(models.Model):
+    objects = _scoping.SocialAccountFieldManager()
     SENTIMENT_CHOICES = (
         ('positive', 'Positive'),
         ('inquiry', 'Inquiry'),
@@ -70,6 +78,7 @@ class Comment(models.Model):
 
 
 class CommentReply(models.Model):
+    objects = CommentReplyScopedManager()
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -100,6 +109,7 @@ class CommentReply(models.Model):
 
 
 class AIReplySuggestion(models.Model):
+    objects = _scoping.AccountFieldManager()
     STATUS_CHOICES = (
         ('pending', 'Pending'),
         ('approved', 'Approved'),

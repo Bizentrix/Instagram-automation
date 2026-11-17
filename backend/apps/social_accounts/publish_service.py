@@ -1,5 +1,7 @@
+import json
 import logging
 import os
+import subprocess
 import time
 import uuid
 
@@ -211,6 +213,230 @@ def _host_on_facebook_cdn(account: SocialAccount, path: str, is_video: bool, mim
     )
 
 
+# ---------------------------------------------------------------- several photos / song (carousel, Reel slideshow)
+
+IG_CAROUSEL_MAX = 10
+SLIDESHOW_SINGLE_SECONDS = 10   # one photo + song -> 10 s Reel
+SLIDESHOW_SECONDS_PER_PHOTO = 3  # several photos + song -> 3 s each
+
+
+def _post_media_assets(post) -> list:
+    """All media of the post in order (MediaAsset objects)."""
+    if post is None:
+        return []
+    return [pm.media_file for pm in post.media_items.select_related('media_file').order_by('order', 'id') if pm.media_file]
+
+
+def _asset_local_path(mf):
+    try:
+        path = mf.file.path if mf.file else ''
+    except (NotImplementedError, ValueError):
+        path = ''
+    return path if path and os.path.exists(path) else ''
+
+
+def _public_base():
+    return (getattr(settings, 'META_PUBLIC_MEDIA_BASE_URL', '') or os.getenv('META_PUBLIC_MEDIA_BASE_URL', '')).strip()
+
+
+def _public_url_for_asset(account: SocialAccount, mf, retry_delays=None) -> str:
+    """A web address Instagram can download this photo/video from (fitted to Instagram's photo shape)."""
+    if mf.external_url and _is_public_http_url(mf.external_url):
+        return mf.external_url
+    path = _asset_local_path(mf)
+    is_video = mf.file_type == 'video'
+    if not path:
+        raise MetaPublishError(f"The file {mf.filename} is missing on this computer.", retryable=False)
+    if not is_video:
+        path = _fit_image_for_instagram(path)
+    base = _public_base()
+    if base:
+        rel = os.path.relpath(path, settings.MEDIA_ROOT).replace(os.sep, '/')
+        return f"{base.rstrip('/')}/{settings.MEDIA_URL.strip('/')}/{rel}"
+    mime = mf.mime_type or ('video/mp4' if is_video else 'image/jpeg')
+    return _host_on_facebook_cdn(account, path, is_video, 'image/jpeg' if not is_video else mime, retry_delays=retry_delays)
+
+
+def _wait_for_container(account, token, container_id, is_video, poll_delays=None, retry_delays=None):
+    delays = poll_delays
+    if delays is None:
+        delays = getattr(settings, 'META_CONTAINER_POLL_DELAYS', None) or (
+            (3, 5, 5) + (5,) * 40 if is_video else (2, 3, 5, 5, 5, 5))
+    last = ''
+    for wait_sec in list(delays) + [0]:
+        info = _meta_request_with_retry('GET', f"{graph_base(account)}/{container_id}",
+                                        params={'fields': 'status_code,status', 'access_token': token},
+                                        retry_delays=retry_delays, timeout=15)
+        code = (info.get('status_code') or '').upper()
+        last = code or str(info.get('status') or '')
+        if code in ('FINISHED', 'PUBLISHED'):
+            return
+        if code in ('ERROR', 'EXPIRED'):
+            raise MetaPublishError(f"Instagram could not process the media ({code}): {info.get('status') or 'error'}",
+                                   retryable=False)
+        if wait_sec:
+            time.sleep(wait_sec)
+    raise MetaPublishError(f"Instagram is still processing the media (last status: {last or 'IN_PROGRESS'}).",
+                           retryable=True)
+
+
+def _publish_instagram_carousel(account, token, caption, assets, post_target, poll_delays=None, retry_delays=None):
+    """Instagram carousel: one container per photo/video, then a CAROUSEL container, then publish."""
+    ig_user_id = account.external_id or account.account_id
+    container_url = f"{graph_base(account)}/{ig_user_id}/media"
+    children = []
+    post = post_target.post if post_target is not None else None
+    for idx, mf in enumerate(assets[:IG_CAROUSEL_MAX]):
+        url = _public_url_for_asset(account, mf, retry_delays=retry_delays)
+        is_video = mf.file_type == 'video'
+        data = {'is_carousel_item': 'true', 'access_token': token}
+        data.update({'media_type': 'VIDEO', 'video_url': url} if is_video else {'image_url': url})
+        if not is_video:
+            data.update(instagram_extras(post, 'carousel_child', idx))
+        resp = _meta_request_with_retry('POST', container_url, data=data, retry_delays=retry_delays, timeout=25)
+        if not resp.get('id'):
+            raise MetaPublishError("Instagram did not accept one of the carousel photos.", retryable=True)
+        children.append((resp['id'], is_video))
+    for child_id, is_video in children:
+        _wait_for_container(account, token, child_id, is_video, poll_delays, retry_delays)
+    parent = _meta_request_with_retry('POST', container_url, data={
+        'media_type': 'CAROUSEL', 'children': ','.join(c for c, _ in children),
+        'caption': caption, 'access_token': token, **instagram_extras(post, 'carousel_parent'),
+    }, retry_delays=retry_delays, timeout=25)
+    parent_id = parent.get('id')
+    if not parent_id:
+        raise MetaPublishError("Instagram did not return a carousel container ID.", retryable=True)
+    if post_target is not None:
+        post_target.container_id = parent_id
+        post_target.save(update_fields=['container_id', 'updated_at'])
+    _wait_for_container(account, token, parent_id, any(v for _, v in children), poll_delays, retry_delays)
+    pub = _meta_request_with_retry('POST', f"{graph_base(account)}/{ig_user_id}/media_publish",
+                                   data={'creation_id': parent_id, 'access_token': token},
+                                   retry_delays=retry_delays, timeout=20)
+    if not pub.get('id'):
+        raise MetaPublishError("Instagram media_publish did not return a post ID.", retryable=True)
+    return pub['id'], _instagram_permalink(account, pub['id'], token)
+
+
+def build_photo_slideshow(image_paths, out_path, seconds_each=None) -> str:
+    """
+    Turn photos into a vertical 1080x1920 MP4 (each photo centred on a blurred copy of itself) with a
+    silent audio track, so Instagram can publish it as a Reel and add the chosen song.
+    """
+    from apps.content.media_processing import resolve_ffmpeg_binary
+    ffmpeg = resolve_ffmpeg_binary()
+    if not ffmpeg:
+        raise MetaPublishError("Making a Reel from photos needs ffmpeg (pip install imageio-ffmpeg).", retryable=False)
+    n = len(image_paths)
+    each = seconds_each or (SLIDESHOW_SINGLE_SECONDS if n == 1 else SLIDESHOW_SECONDS_PER_PHOTO)
+    cmd = [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error']
+    for p in image_paths:
+        cmd += ['-loop', '1', '-t', str(each), '-i', p]
+    cmd += ['-f', 'lavfi', '-t', str(each * n), '-i', 'anullsrc=r=44100:cl=stereo']
+    parts = []
+    for i in range(n):
+        parts.append(
+            f"[{i}:v]split[a{i}][b{i}];"
+            f"[a{i}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:5[bg{i}];"
+            f"[b{i}]scale=1080:1920:force_original_aspect_ratio=decrease[fg{i}];"
+            f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v{i}]"
+        )
+    graph = ';'.join(parts) + ';' + ''.join(f'[v{i}]' for i in range(n)) + f'concat=n={n}:v=1:a=0[out]'
+    cmd += ['-filter_complex', graph, '-map', '[out]', '-map', f'{n}:a',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-b:a', '64k',
+            '-shortest', '-movflags', '+faststart', out_path]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    if proc.returncode != 0 or not os.path.exists(out_path):
+        raise MetaPublishError(f"Could not make the Reel from the photos: {(proc.stderr or '').strip()[-300:]}",
+                               retryable=False)
+    return out_path
+
+
+def _reel_video_for_post(post, assets) -> str:
+    """Local MP4 for a post with a song: its video, or a slideshow made from its photos."""
+    videos = [a for a in assets if a.file_type == 'video' and _asset_local_path(a)]
+    if videos:
+        return _asset_local_path(videos[0])
+    photos = [_asset_local_path(a) for a in assets if a.file_type != 'video']
+    photos = [p for p in photos if p][:IG_CAROUSEL_MAX]
+    if not photos:
+        raise MetaPublishError("Add a photo or video to post with a song.", retryable=False)
+    out_dir = os.path.join(settings.MEDIA_ROOT, 'reels')
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, f"post_{post.pk}_{uuid.uuid4().hex[:8]}.mp4")
+    return build_photo_slideshow(photos, out)
+
+
+def instagram_extras(post, kind: str, media_index: int = 0) -> dict:
+    """
+    Tagged people / collaborators / location for an Instagram container.
+    kind: 'image' (single photo), 'reel', 'carousel_child', 'carousel_parent'.
+    """
+    if post is None:
+        return {}
+    out = {}
+    tags = getattr(post, 'user_tags', None) or []
+    if kind in ('image', 'carousel_child'):
+        mine = [{'username': t['username'], 'x': t.get('x', 0.5), 'y': t.get('y', 0.5)}
+                for t in tags if int(t.get('media_index') or 0) == media_index]
+        if mine:
+            out['user_tags'] = json.dumps(mine)
+    elif kind == 'reel' and tags:
+        names = []
+        for t in tags:
+            if t['username'] not in names:
+                names.append(t['username'])
+        out['user_tags'] = json.dumps([{'username': n} for n in names])
+    if kind in ('image', 'reel', 'carousel_parent'):
+        if getattr(post, 'location_id', ''):
+            out['location_id'] = post.location_id
+        collabs = getattr(post, 'collaborators', None) or []
+        if collabs:
+            out['collaborators'] = json.dumps(collabs[:3])
+    return out
+
+
+def _audio_configuration(post) -> dict:
+    audio = getattr(post, 'audio', None) or {}
+    if not audio.get('id'):
+        return {}
+    return {'audio_id': str(audio['id']), 'audio_volume': 100, 'video_volume': 30}
+
+
+def _publish_facebook_multi_photo(account, token, caption, assets, retry_delays=None):
+    """Facebook Page post with several photos: upload each unpublished, then one post with all of them."""
+    page_id = account.external_id or account.account_id
+    ids = []
+    for mf in assets:
+        if mf.file_type == 'video':
+            continue  # Facebook multi-photo posts take photos only
+        path = _asset_local_path(mf)
+        if path:
+            with open(path, 'rb') as fh:
+                resp = _meta_request_with_retry(
+                    'POST', f"{GRAPH_API_BASE}/{page_id}/photos",
+                    data={'published': 'false', 'access_token': token},
+                    files={'source': (os.path.basename(path), fh, mf.mime_type or 'image/jpeg')},
+                    retry_delays=retry_delays, timeout=90)
+        elif mf.external_url:
+            resp = _meta_request_with_retry('POST', f"{GRAPH_API_BASE}/{page_id}/photos",
+                                            data={'published': 'false', 'url': mf.external_url, 'access_token': token},
+                                            retry_delays=retry_delays, timeout=60)
+        else:
+            continue
+        if resp.get('id'):
+            ids.append(resp['id'])
+    if not ids:
+        raise MetaPublishError("None of the photos could be uploaded to Facebook.", retryable=True)
+    data = {'message': caption, 'access_token': token}
+    for i, fbid in enumerate(ids):
+        data[f'attached_media[{i}]'] = json.dumps({'media_fbid': fbid})
+    resp = _meta_request_with_retry('POST', f"{GRAPH_API_BASE}/{page_id}/feed", data=data,
+                                    retry_delays=retry_delays, timeout=30)
+    post_id = resp.get('id')
+    return post_id, f"https://www.facebook.com/{post_id}"
+
+
 def _extract_meta_error(payload: dict, http_status: int | None = None) -> tuple[str, bool, dict]:
     err = payload.get('error') if isinstance(payload, dict) else None
     if isinstance(err, dict):
@@ -298,7 +524,8 @@ def _upload_resumable_video(upload_uri: str, token: str, path: str, timeout: int
 
 def _publish_instagram(account: SocialAccount, token: str, caption: str, media_url: str,
                        format_type: str, post_target: PostTarget | None,
-                       poll_delays=None, retry_delays=None, local_file=None) -> tuple[str, str]:
+                       poll_delays=None, retry_delays=None, local_file=None, audio=None,
+                       extras=None) -> tuple[str, str]:
     ig_user_id = account.external_id or account.account_id
     is_video_post = format_type in ('reel', 'video') or (format_type == 'story' and local_file and local_file[1])
     resumable_path = None
@@ -320,6 +547,9 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
         }
         if format_type != 'story':
             payload.update({'caption': caption, 'share_to_feed': 'true'})
+            if audio:
+                payload['audio_configuration'] = json.dumps(audio)
+            payload.update(extras or {})
     elif format_type == 'reel' or format_type == 'video':
         payload = {
             'media_type': 'REELS',
@@ -328,6 +558,9 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
             'share_to_feed': 'true',
             'access_token': token,
         }
+        if audio:
+            payload['audio_configuration'] = json.dumps(audio)
+        payload.update(extras or {})
     elif format_type == 'story':
         key = 'video_url' if any(media_url.lower().endswith(ext) for ext in ('.mp4', '.mov', '.webm')) else 'image_url'
         payload = {
@@ -341,6 +574,7 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
             'caption': caption,
             'access_token': token,
         }
+        payload.update(extras or {})
 
     c_resp = _meta_request_with_retry('POST', container_url, data=payload, retry_delays=retry_delays, timeout=25)
     container_id = c_resp.get('id')
@@ -523,7 +757,8 @@ def _publish_target_impl(
     post = post_target.post
     caption = (post_target.custom_caption or (post.caption_text if post else '') or '').strip()
     loc = (getattr(post, 'location', '') or '').strip() if post else ''
-    if loc and loc.lower() not in caption.lower():
+    has_real_location = bool(getattr(post, 'location_id', '')) and account.platform == 'instagram'
+    if loc and loc.lower() not in caption.lower() and not has_real_location:
         # Instagram/Facebook APIs need a Facebook place ID to tag a location; show it in the caption instead
         caption = f"{caption}\n\n\U0001F4CD {loc}".strip()
     format_type = post.post_type if post else 'feed'
@@ -634,12 +869,25 @@ def _publish_target_impl(
     post_target.error_message = ''
     post_target.save(update_fields=['status', 'error_message', 'updated_at'])
 
+    from .demo_service import is_demo_account, simulate_publish
+    assets = _post_media_assets(post) if not is_demo_account(account) else []
+    audio_cfg = _audio_configuration(post) if post else {}
+    photo_assets = [a for a in assets if a.file_type != 'video']
+    if audio_cfg and len(assets) > 1 and format_type != 'reel':
+        audio_cfg = {}  # several photos as a carousel: Meta's API can't attach a song to a carousel
+    special = (not is_demo_account(account)) and (
+        (account.platform == 'instagram' and audio_cfg and format_type != 'story')
+        or (account.platform == 'instagram' and len(assets) > 1 and format_type not in ('story', 'reel'))
+        or (account.platform == 'facebook' and len(photo_assets) > 1)
+    )
+
     resolved_url, is_video = resolve_publishable_media(post=post, media_url=media_url, format_type=format_type)
     effective_format = 'video' if (is_video and format_type == 'feed') else format_type
 
-    from .demo_service import is_demo_account, simulate_publish
     local_file = None if resolved_url else _local_media_file(post)
-    if (resolved_url and not is_demo_account(account) and account.platform == 'instagram'
+    if special:
+        pass  # carousel / multi-photo / Reel-with-song prepare their own media below
+    elif (resolved_url and not is_demo_account(account) and account.platform == 'instagram'
             and not is_video and effective_format not in ('reel', 'video')):
         # Public address available (tunnel): still fit the photo into Instagram's 4:5..1.91:1 range
         local_img = _local_media_file(post)
@@ -647,7 +895,7 @@ def _publish_target_impl(
             fitted = _fit_image_for_instagram(local_img[0])
             if fitted != local_img[0] and '/' in resolved_url:
                 resolved_url = f"{resolved_url.rsplit('/', 1)[0]}/{os.path.basename(fitted)}"
-    if (not is_demo_account(account) and account.platform == 'instagram'
+    if (not special and not is_demo_account(account) and account.platform == 'instagram'
             and not resolved_url and local_file and not local_file[1]):
         # Photo on this PC and no public URL: host it on Facebook's CDN via the linked Page.
         # (Videos don't need this - they are sent straight to Instagram with a resumable upload.)
@@ -656,6 +904,20 @@ def _publish_target_impl(
 
     if is_demo_account(account):
         post_id, permalink = simulate_publish(account, post, post_target)
+    elif account.platform == 'instagram' and audio_cfg and format_type != 'story':
+        # Song chosen: publish a Reel (the video, or a slideshow of the photos) with the song attached
+        reel_path = _reel_video_for_post(post, assets)
+        post_id, permalink = _publish_instagram(
+            account, raw_token, caption, '', 'reel', post_target,
+            poll_delays=poll_delays, retry_delays=retry_delays,
+            local_file=(reel_path, True, 'video/mp4'), audio=audio_cfg,
+            extras=instagram_extras(post, 'reel'),
+        )
+    elif account.platform == 'instagram' and len(assets) > 1 and format_type not in ('story', 'reel'):
+        post_id, permalink = _publish_instagram_carousel(
+            account, raw_token, caption, assets, post_target, poll_delays=poll_delays, retry_delays=retry_delays)
+    elif account.platform == 'facebook' and len(photo_assets) > 1:
+        post_id, permalink = _publish_facebook_multi_photo(account, raw_token, caption, photo_assets, retry_delays)
     elif account.platform == 'instagram':
         post_id, permalink = _publish_instagram(
             account,
@@ -667,6 +929,9 @@ def _publish_target_impl(
             poll_delays=poll_delays,
             retry_delays=retry_delays,
             local_file=local_file,
+            extras=instagram_extras(
+                post, 'reel' if (is_video or effective_format in ('reel', 'video')) else 'image')
+            if effective_format != 'story' else {},
         )
     else:
         post_id, permalink = _publish_facebook(
@@ -674,7 +939,8 @@ def _publish_target_impl(
             raw_token,
             caption,
             resolved_url,
-            effective_format,
+            # a song makes the Instagram post a Reel; Facebook just gets the photo
+            effective_format if is_video else 'feed',
             is_video=is_video,
             retry_delays=retry_delays,
             local_file=local_file,

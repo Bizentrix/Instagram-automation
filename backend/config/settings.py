@@ -48,6 +48,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'apps.accounts.middleware.AccountScopeResetMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -59,6 +60,9 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'config.urls'
+
+# Public self sign-up is off: the workspace admin creates every user.
+ALLOW_PUBLIC_SIGNUP = os.getenv('ALLOW_PUBLIC_SIGNUP', 'False').lower() in ('1', 'true', 'yes')
 
 TEMPLATES = [
     {
@@ -170,8 +174,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Django REST Framework Settings
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
-        'rest_framework.authentication.SessionAuthentication',
+        'apps.accounts.authentication.ScopedJWTAuthentication',
+        'apps.accounts.authentication.ScopedSessionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -201,7 +205,12 @@ CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv(
     'CORS_ALLOWED_ORIGINS',
     'http://localhost:5173,https://localhost:5173,http://127.0.0.1:5173',
 ).split(',') if o.strip()]
-CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv(
+    'CSRF_TRUSTED_ORIGINS',
+    'http://localhost:5173,https://localhost:5173,http://127.0.0.1:5173,https://127.0.0.1:5173',
+).split(',') if o.strip()]
+if FRONTEND_URL and FRONTEND_URL not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(FRONTEND_URL)
 
 # Built React app (frontend/dist) served by Django in production: one server for app + API
 FRONTEND_DIST_DIR = Path(os.getenv('FRONTEND_DIST_DIR', BASE_DIR.parent / 'frontend' / 'dist'))
@@ -296,6 +305,10 @@ CELERY_BEAT_SCHEDULE = {
     'sync-social-insights': {
         'task': 'apps.analytics.tasks.sync_all_insights_task',
         'schedule': 3600.0,
+    },
+    'dm-flow-comments': {
+        'task': 'apps.automation.tasks.poll_dm_flow_comments_task',
+        'schedule': 30.0,
     },
     'sync-social-comments': {
         'task': 'apps.comments.tasks.sync_all_comments_task',

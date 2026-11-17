@@ -122,6 +122,26 @@ export default function BestTimeToPost() {
     () => new Set(topSlots.map((s) => `${s.weekday}-${s.hour}`)),
     [topSlots]
   );
+  // Next real date for a weekday/hour slot (weekday 0 = Monday). Past today -> next week.
+  const nextDate = (weekday, hour = 0) => {
+    if (weekday === undefined || weekday === null) return null;
+    const now = new Date();
+    const d = new Date(now);
+    const todayMon0 = (now.getDay() + 6) % 7;
+    let add = (Number(weekday) - todayMon0 + 7) % 7;
+    d.setHours(Number(hour) || 0, 0, 0, 0);
+    if (add === 0 && d <= now) add = 7;
+    d.setDate(d.getDate() + add);
+    return d;
+  };
+  const fmtDate = (d, opts = {}) => (d ? d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...opts }) : '');
+  const relDay = (d) => {
+    if (!d) return '';
+    const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+    return days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+  };
+  const bestNext = topSlots[0] ? nextDate(topSlots[0].weekday, topSlots[0].hour) : null;
+  const secondNext = topSlots[1] ? nextDate(topSlots[1].weekday, topSlots[1].hour) : null;
   const igSummary = bestTimeData?.platform_summary?.instagram;
   const fbSummary = bestTimeData?.platform_summary?.facebook;
 
@@ -203,6 +223,11 @@ export default function BestTimeToPost() {
             <h3 className="font-headline-xl text-headline-xl text-on-surface font-bold tracking-tight">
               {isLoading ? '...' : bestTimeData?.best_day || 'No data yet'}
             </h3>
+            {bestNext && (
+              <p className="text-[13px] font-semibold text-primary mt-0.5">
+                Next: {fmtDate(bestNext, { year: 'numeric' })} <span className="text-on-surface-variant font-normal">({relDay(bestNext)})</span>
+              </p>
+            )}
             <p className="font-caption text-caption text-tertiary flex items-center gap-1 mt-1 font-semibold">
               <span className="material-symbols-outlined text-[14px]">trending_up</span>
               <span>
@@ -228,6 +253,9 @@ export default function BestTimeToPost() {
             <h3 className="font-headline-xl text-headline-xl text-on-surface font-bold tracking-tight">
               {isLoading ? '...' : bestTimeData?.peak_time_slot || '—'}
             </h3>
+            {bestNext && (
+              <p className="text-[13px] font-semibold text-primary mt-0.5">on {fmtDate(bestNext, { weekday: 'long' })}</p>
+            )}
             <p className="font-caption text-caption text-tertiary flex items-center gap-1 mt-1 font-semibold">
               <span className="material-symbols-outlined text-[14px]">bolt</span>
               <span>
@@ -255,9 +283,12 @@ export default function BestTimeToPost() {
             <h3 className="font-headline-xl text-headline-xl text-on-surface font-bold tracking-tight">
               {isLoading ? '...' : bestTimeData?.secondary_sweetspot || '—'}
             </h3>
+            {secondNext && (
+              <p className="text-[13px] font-semibold text-primary mt-0.5">Next: {fmtDate(secondNext, { year: 'numeric' })}</p>
+            )}
             <p className="font-caption text-caption text-on-surface-variant flex items-center gap-1 mt-1">
               {topSlots[2]
-                ? `#3 Slot: ${topSlots[2].weekday_name} at ${topSlots[2].time_label}`
+                ? `#3 Slot: ${fmtDate(nextDate(topSlots[2].weekday, topSlots[2].hour))} at ${topSlots[2].time_label}`
                 : 'Second highest audience window'}
             </p>
           </div>
@@ -286,6 +317,28 @@ export default function BestTimeToPost() {
         </div>
       </div>
 
+      {/* Best next date + time */}
+      {bestNext && (
+        <button type="button" onClick={() => handleScheduleAtSlot(topSlots[0])}
+          className="w-full text-left p-space-md rounded-xl bg-gradient-to-r from-primary to-violet-500 text-white shadow-sm flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:opacity-95">
+          <span className="flex items-center gap-3">
+            <span className="w-11 h-11 rounded-xl bg-white/20 flex flex-col items-center justify-center leading-none">
+              <span className="text-[10px] uppercase font-semibold">{bestNext.toLocaleDateString(undefined, { month: 'short' })}</span>
+              <span className="text-lg font-bold">{bestNext.getDate()}</span>
+            </span>
+            <span>
+              <span className="block text-[11px] uppercase tracking-wider font-semibold opacity-85">Best date &amp; time to post next</span>
+              <span className="block text-lg font-bold">
+                {bestNext.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} at {topSlots[0].time_label}
+              </span>
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-primary text-xs font-bold">
+            <span className="material-symbols-outlined text-[16px]">event</span>Schedule for this time
+          </span>
+        </button>
+      )}
+
       {/* Top 3 Slots Action Strip */}
       {topSlots.length > 0 && (
         <div className="bg-surface-container-lowest p-space-md rounded-xl border border-outline-variant/30 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -305,7 +358,7 @@ export default function BestTimeToPost() {
               >
                 <span className="font-bold">#{idx + 1}</span>
                 <span>
-                  {slot.weekday_name} at {slot.time_label}
+                  {fmtDate(nextDate(slot.weekday, slot.hour))} · {slot.time_label}
                 </span>
                 <span className="text-[11px] opacity-80">({Math.round(slot.score)}%)</span>
               </button>
@@ -379,6 +432,9 @@ export default function BestTimeToPost() {
                 >
                   <span className="font-label-sm text-label-sm font-bold text-on-surface text-right pr-2">
                     {row.short_day}
+                    <span className="block text-[10px] font-normal text-on-surface-variant">
+                      {nextDate(row.weekday, 23)?.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                    </span>
                   </span>
                   {row.hours.map((cell) => {
                     const isTop = topSlotKeys.has(`${row.weekday}-${cell.hour}`);

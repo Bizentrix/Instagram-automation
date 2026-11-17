@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
+import AccountAvatars from '../../components/common/AccountAvatars';
+import { accountLabel, scheduledAccounts } from '../../config/accountLabel';
 
 function formatStatusLabel(status) {
   const s = (status || '').toLowerCase();
@@ -300,10 +302,10 @@ export function CalendarEventInspectorModal({
       <div className="w-full max-w-lg rounded-2xl bg-surface-container-lowest border border-outline-variant/45 shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b border-outline-variant/25 flex items-center justify-between bg-surface-container-low/50">
           <div className="flex items-center gap-2.5 min-w-0">
-            <ChannelBrandIcon platform={props.platform || 'instagram'} size={28} rounded="rounded-lg" />
+            <AccountAvatars accounts={scheduledAccounts(props)} size={30} />
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-on-surface truncate">
-                {props.account || cfg.name}
+              <h3 className="text-sm font-bold text-on-surface break-words">
+                {scheduledAccounts(props).map(accountLabel).join(' · ') || cfg.name}
               </h3>
               <p className="text-[11px] text-on-surface-variant">
                 {props.publishing_mode === 'notification' ? 'Notification Reminder' : 'Auto-Publish'}

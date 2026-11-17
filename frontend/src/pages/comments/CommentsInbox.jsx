@@ -1,19 +1,13 @@
 import PageHeader from '../../components/common/PageHeader';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Navigate } from 'react-router-dom';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
 import commentService, { formatCommentError } from '../../services/commentService';
 import { formatAiError } from '../../services/aiService';
-import AiCommentAssistant from './AiCommentAssistant';
-import WorkflowAutomation from '../automation/WorkflowAutomation';
 import { accountLabel } from '../../config/accountLabel';
+import { resolveMediaUrl } from '../../services/contentService';
 
-const COMMUNITY_TABS = [
-  { id: 'inbox', label: 'Inbox', icon: 'forum' },
-  { id: 'ai-assistant', label: 'AI Replies', icon: 'smart_toy' },
-  { id: 'automation', label: 'Automation', icon: 'account_tree' },
-];
 
 const SENTIMENT_LABELS = {
   positive: 'Positive',
@@ -36,16 +30,12 @@ function getInitials(name) {
 }
 
 export default function CommentsInbox() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { accounts } = useSocialAccounts();
   const { showToast } = useToast();
 
   const tabParam = searchParams.get('tab');
-  const activeTab = COMMUNITY_TABS.some((t) => t.id === tabParam) ? tabParam : 'inbox';
 
-  const switchTab = (tabId) => {
-    setSearchParams({ tab: tabId }, { replace: true });
-  };
 
   const [threads, setThreads] = useState([]);
   const [counts, setCounts] = useState({
@@ -81,7 +71,6 @@ export default function CommentsInbox() {
   };
 
   useEffect(() => {
-    if (activeTab !== 'inbox') return undefined;
     const reqId = ++requestIdRef.current;
     commentService
       .getComments(buildQueryParams(filter, accountFilter, searchTerm))
@@ -104,7 +93,7 @@ export default function CommentsInbox() {
       requestIdRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, filter, accountFilter, searchTerm, reloadNonce]);
+  }, [filter, accountFilter, searchTerm, reloadNonce]);
 
   const triggerReload = () => {
     setLoading(true);
@@ -115,6 +104,26 @@ export default function CommentsInbox() {
     () => threads.find((t) => t.id === selectedThreadId) || threads[0] || null,
     [threads, selectedThreadId]
   );
+
+  // Which post each comment is on (picture + caption + link), one lookup per post
+  const [postPreviews, setPostPreviews] = useState({});
+  useEffect(() => {
+    const seen = new Set();
+    const ids = [];
+    threads.forEach((t) => {
+      if (t.post_id && !seen.has(t.post_id) && !postPreviews[t.post_id]) { seen.add(t.post_id); ids.push(t.id); }
+    });
+    if (!ids.length) return undefined;
+    let cancelled = false;
+    commentService.getPostPreviews(ids.slice(0, 60))
+      .then((map) => { if (!cancelled) setPostPreviews((prev) => ({ ...prev, ...map })); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threads]);
+  const postOf = (t) => (t?.post_id ? postPreviews[t.post_id] : null) || {};
+  const postImage = (t) => resolveMediaUrl(postOf(t).image || t?.post_thumbnail || '');
+  const postCaption = (t) => postOf(t).caption || (t?.post_title && !/^(instagram|facebook) post$/i.test(t.post_title) ? t.post_title : '');
 
   const handleSyncComments = async () => {
     setSyncing(true);
@@ -203,22 +212,17 @@ export default function CommentsInbox() {
     }
   };
 
+  // Old links to the removed Automation tab go to Auto DM
+  if (tabParam === 'automation') return <Navigate to="/auto-dm" replace />;
+
   return (
     <div className="flex flex-col w-full space-y-space-md">
       <PageHeader
         title="Community"
-        subtitle="Reply to comments, let AI draft responses and automate replies across all your channels"
-        tabs={COMMUNITY_TABS}
-        activeTab={activeTab}
-        onTabChange={switchTab}
+        subtitle="Read and reply to comments from all your Instagram and Facebook accounts in one place"
       />
 
-      {activeTab === 'ai-assistant' ? (
-        <AiCommentAssistant />
-      ) : activeTab === 'automation' ? (
-        <WorkflowAutomation />
-      ) : (
-        <>
+      <>
           {errorMsg && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 font-label-md text-label-md flex items-center justify-between gap-2 shadow-xs">
               <div className="flex items-center gap-2">
@@ -403,7 +407,17 @@ export default function CommentsInbox() {
                             <span className="w-2 h-2 rounded-full bg-primary inline-block" title="Unread" />
                           )}
                         </div>
+                        {postCaption(item) && (
+                          <p className="text-[11px] text-on-surface-variant truncate">
+                            <span className="material-symbols-outlined text-[12px] align-[-2px] mr-0.5">photo</span>
+                            on: {postCaption(item)}
+                          </p>
+                        )}
                       </div>
+                      {postImage(item) ? (
+                        <img src={postImage(item)} alt="" title={postCaption(item) || 'Post'} referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-md object-cover flex-shrink-0 border border-outline-variant/30" />
+                      ) : null}
                     </div>
                   );
                 })
@@ -466,25 +480,39 @@ export default function CommentsInbox() {
                     </div>
 
                     {/* Post Context Preview */}
-                    <div className="p-3 rounded-lg bg-surface-container-low/60 border border-outline-variant/20 flex items-center gap-3">
-                      {activeThread.post_thumbnail ? (
-                        <img
-                          alt="Post preview"
-                          className="w-10 h-10 rounded-md object-cover flex-shrink-0"
-                          src={activeThread.post_thumbnail}
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-md bg-surface-container flex items-center justify-center text-outline flex-shrink-0">
-                          <span className="material-symbols-outlined text-[18px]">article</span>
+                    {(() => {
+                      const img = postImage(activeThread);
+                      const cap = postCaption(activeThread);
+                      const link = postOf(activeThread).permalink;
+                      const ts = postOf(activeThread).timestamp;
+                      return (
+                        <div className="p-3 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 flex items-start gap-3">
+                          {img ? (
+                            <a href={link || img} target="_blank" rel="noreferrer" className="flex-shrink-0">
+                              <img alt="Post" referrerPolicy="no-referrer" className="w-20 h-20 rounded-lg object-cover" src={img} />
+                            </a>
+                          ) : (
+                            <div className="w-20 h-20 rounded-lg bg-surface-container flex items-center justify-center text-outline flex-shrink-0">
+                              <span className="material-symbols-outlined text-[24px]">image</span>
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="font-caption text-[11px] text-outline uppercase font-semibold">Comment on this post</p>
+                            <p className="text-[13px] text-on-surface font-semibold line-clamp-2 whitespace-pre-line mt-0.5">
+                              {cap || 'Instagram post'}
+                            </p>
+                            <p className="text-[11px] text-on-surface-variant mt-1 flex items-center gap-2 flex-wrap">
+                              {ts && <span>Posted {new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+                              {link && (
+                                <a href={link} target="_blank" rel="noreferrer" className="font-semibold text-primary hover:underline inline-flex items-center gap-0.5">
+                                  View post <span className="material-symbols-outlined text-[13px]">open_in_new</span>
+                                </a>
+                              )}
+                            </p>
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0">
-                        <p className="font-caption text-[11px] text-outline uppercase font-semibold">Comment On</p>
-                        <p className="font-label-sm text-label-sm text-on-surface font-bold truncate">
-                          {activeThread.post_title || 'Published Post'}
-                        </p>
-                      </div>
-                    </div>
+                      );
+                    })()}
 
                     {/* Inbound Comment */}
                     <div className="p-3.5 rounded-xl bg-surface-container-low text-on-surface font-body-sm text-body-sm leading-relaxed">
@@ -541,8 +569,7 @@ export default function CommentsInbox() {
               )}
             </div>
           </div>
-        </>
-      )}
+      </>
     </div>
   );
 }

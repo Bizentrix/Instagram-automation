@@ -1,119 +1,110 @@
-# SocialSync &mdash; Environment Setup & Configuration
+# SocialSync — Environment & Integrations
 
-This document provides a configuration guide for external services, database drivers, Celery task workers, and AI credentials.
+All settings live in **`backend/.env`** (copy `.env.example` from the project root). The backend reads only this file.
 
 ---
 
-## 1. Environment Variable Reference (`.env`)
+## 1. Settings reference
 
-Create a `.env` file in the project root:
+### Core
 
-```ini
-# ========================================================
-# CORE DJANGO SETTINGS
-# ========================================================
-SECRET_KEY=socialsync-insecure-django-secret-key-prod-randomized
-DEBUG=True
-ALLOWED_HOSTS=*
+| Variable | Meaning |
+|---|---|
+| `SECRET_KEY` | Long random string. Required when `DEBUG=False`. `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
+| `DEBUG` | `True` for local development, `False` for production |
+| `ALLOWED_HOSTS` | Domains people open the app on, comma separated |
+| `FRONTEND_URL` | Address of the web app (used in password-reset emails) |
+| `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Only when app and API are on different domains |
+| `FERNET_KEY` | Encrypts saved Instagram/Facebook tokens. `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `ALLOW_PUBLIC_SIGNUP` | `False` (default): only admins create users. `True` re-enables the public sign-up API |
+| `JWT_ACCESS_HOURS` | Login session length in hours (default 12; refresh token 30 days) |
 
-# ========================================================
-# POSTGRESQL DATABASE
-# ========================================================
-DB_NAME=socialsync_db
-DB_USER=postgres
-DB_PASSWORD=Billgates@123
-DB_HOST=localhost
-DB_PORT=5432
+### Database and background jobs
 
-# ========================================================
-# CELERY TASK QUEUE & REDIS
-# ========================================================
-REDIS_URL=redis://localhost:6379/0
-# When CELERY_ALWAYS_EAGER is True, Celery tasks run synchronously without a standalone Redis process
-CELERY_ALWAYS_EAGER=True
+| Variable | Meaning |
+|---|---|
+| `DATABASE_URL` | `postgresql://user:password@localhost:5432/socialsync_db` |
+| `USE_SQLITE` | `True` for a quick try-out without PostgreSQL |
+| `CELERY_ALWAYS_EAGER` | `True` (default): the built-in scheduler runs jobs inside the server. `False`: use Redis + Celery worker + Beat |
+| `REDIS_URL` | Only with `CELERY_ALWAYS_EAGER=False` |
+| `LOCAL_SCHEDULER` | `auto` / `True` / `False` — the built-in scheduler |
+| `AUTO_TUNNEL` | `True` (default): start a free Cloudflare tunnel on a PC so Meta can reach it. `False` to turn off |
 
-# ========================================================
-# GOOGLE GEMINI API (FREE TIER)
-# ========================================================
-GEMINI_API_KEY=your_google_gemini_api_key_here
+### AI
 
-# ========================================================
-# META GRAPH API CREDENTIALS (INSTAGRAM & FACEBOOK)
-# ========================================================
-META_APP_ID=your_meta_app_id_here
-META_APP_SECRET=your_meta_app_secret_here
-META_REDIRECT_URI=http://localhost:5173/social-accounts
+| Variable | Meaning |
+|---|---|
+| `GEMINI_API_KEY` | Free key from [Google AI Studio](https://aistudio.google.com/apikey). Without it a built-in fallback writes captions from your description |
+
+### Meta (Instagram + Facebook)
+
+| Variable | Meaning |
+|---|---|
+| `META_APP_ID`, `META_APP_SECRET` | From your Meta app → Settings → Basic. Empty = **Demo Mode** |
+| `META_REDIRECT_URI` | `https://localhost:5173/social-accounts` (add the same URL in the Meta app) |
+| `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` | Optional Instagram Login (no Facebook Page needed) |
+| `META_PUBLIC_MEDIA_BASE_URL` | Public https address Meta downloads media from. Leave empty on a PC — the auto tunnel fills it |
+| `META_ENABLE_POST_DELETE` | `True` adds `instagram_manage_contents` (delete Instagram posts from SocialSync) |
+| `META_ENABLE_MESSAGING` | `True` adds `instagram_manage_messages` + `pages_messaging` (Auto DM) |
+| `PUBLIC_BASE_URL` | Public address of the backend for webhooks and link tracking (auto tunnel fills it) |
+| `META_WEBHOOK_VERIFY_TOKEN` | Any secret word; the same word goes in Meta app → Webhooks |
+| `AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR` | Anti-spam ceiling per account (default 50) |
+
+### Email and storage
+
+| Variable | Meaning |
+|---|---|
+| `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | Password-reset emails. Empty `EMAIL_HOST` prints emails in the backend window |
+| `MEDIA_STORAGE_BACKEND` | `local` (default), `s3` or `cloudinary` |
+| `AWS_*`, `CLOUDINARY_URL` | Credentials for S3 / Cloudinary |
+
+---
+
+## 2. Meta app setup
+
+1. Create a **Business** app at [developers.facebook.com](https://developers.facebook.com/).
+2. Add **Instagram** and **Facebook Login for Business**. Put the App ID and secret in `backend/.env`.
+3. Add the redirect URL `https://localhost:5173/social-accounts` (and your production address).
+4. Permissions SocialSync asks for:
+
+| Feature | Permissions |
+|---|---|
+| Connect, publish, insights, comments | `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments`, `instagram_manage_insights`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement`, `business_management` |
+| Delete Instagram posts | `instagram_manage_contents` (`META_ENABLE_POST_DELETE=True`) |
+| Auto DM | `instagram_manage_messages`, `pages_messaging` (`META_ENABLE_MESSAGING=True`) |
+| Real Instagram location tags | *Page Public Metadata Access* (App Review) |
+
+5. After adding permissions, connect the account again with **Manage All Accounts → Connect channel** (Reconnect only refreshes the old permissions).
+6. Until App Review is approved (app in Development mode), only people with a role on the Meta app can connect, and Auto DM can only message app roles / Instagram Testers.
+
+### Auto DM notes
+
+- Meta sends instant comment webhooks only to apps that are **Live** with **Advanced Access**. SocialSync therefore also reads the comments of every flow's posts **every 30 seconds** (`apps/automation/poller.py`) — flows work either way.
+- Test from a **different** Instagram account; an account can never DM itself. The account must be public.
+
+---
+
+## 3. Public https address (auto tunnel)
+
+Instagram downloads photos/videos from a public https URL and webhooks need one too. On a PC the backend starts a free Cloudflare "quick tunnel" by itself (downloading `cloudflared` into `backend/bin/` once) and writes the address to `backend/tunnel_url.txt`. Webhook registration status is written to `backend/webhook_status.txt`.
+Manual alternative: `cloudflared tunnel --url http://localhost:8000` and put the address in `META_PUBLIC_MEDIA_BASE_URL` / `PUBLIC_BASE_URL`.
+
+---
+
+## 4. Background jobs
+
+| Job | Every | Built-in scheduler | Celery Beat |
+|---|---|---|---|
+| Publish due scheduled posts | 60 s | ✓ | `process-due-scheduled-jobs` |
+| Read comments on Auto DM flow posts | 30 s | ✓ | `dm-flow-comments` |
+| Sync comments (+ auto replies) | 5 min | ✓ | `sync-social-comments` |
+| Sync insights | 60 min | ✓ | `sync-social-insights` |
+| Refresh tokens | 6 h | ✓ | `token-refresh-check` |
+| Sync audience activity (best time) | 6 h | — (use *Sync Audience Data*) | `sync-audience-activity` |
+
+With `CELERY_ALWAYS_EAGER=False` run Redis plus:
+
+```powershell
+celery -A config worker --loglevel=info -P solo
+celery -A config beat --loglevel=info
 ```
-
----
-
-## 2. Google Gemini API Integration
-
-1. Visit [Google AI Studio](https://aistudio.google.com/).
-2. Click **Get API key** and generate a free-tier API key.
-3. Paste the key into `.env`:
-   ```ini
-   GEMINI_API_KEY=AIzaSy...
-   ```
-4. The backend service (`apps/ai_assistant/gemini_service.py`) automatically imports the modern `google.genai` SDK:
-   - When a valid key is provided, calls query `gemini-2.5-flash` for high-speed captioning, viral score inference, and sentiment reply generation.
-   - If the API key is not yet set or hits a rate limit, the service seamlessly engages the built-in fallback heuristic engine so the UI remains 100% interactive and operational.
-
----
-
-## 3. Meta Developer App Configuration (Instagram & Facebook)
-
-To publish posts and pull insights from production Instagram and Facebook channels:
-
-1. Navigate to the [Meta for Developers Portal](https://developers.facebook.com/).
-2. Create an App with the **Business** use case.
-3. Add **Instagram Graph API** and **Facebook Login for Business** products.
-4. Under **Settings > Basic**, copy your **App ID** and **App Secret** into `.env`.
-5. Under **Facebook Login > Settings**, add the OAuth redirect URI:
-   ```
-   http://localhost:5173/social-accounts
-   ```
-6. Required Meta permission scopes configured in SocialSync:
-   - `pages_show_list`
-   - `pages_read_engagement`
-   - `pages_manage_posts`
-   - `instagram_basic`
-   - `instagram_content_publish`
-   - `instagram_manage_comments`
-   - `instagram_manage_insights`
-
----
-
-## 4. Background Task Queue (Celery & Redis)
-
-### Development Mode (Zero-Config Eager Queue)
-By default, `CELERY_TASK_ALWAYS_EAGER = True` is enabled in `backend/config/settings.py`. Scheduled posts dispatched via Page 08 execute immediately in-process without requiring a running Redis server.
-
-### Production Daemon Mode
-For true asynchronous, timed scheduling:
-1. Start a local or remote Redis instance:
-   ```powershell
-   redis-server
-   ```
-2. In `.env`, set:
-   ```ini
-   CELERY_ALWAYS_EAGER=False
-   ```
-3. Start the Celery worker process:
-   ```powershell
-   celery -A config worker --loglevel=info -P solo
-   ```
-4. Start the Celery Beat scheduler:
-   ```powershell
-   celery -A config beat --loglevel=info
-   ```
-
----
-
-## 5. Security & Token Lifetimes
-
-In `backend/config/settings.py`, JWT tokens are managed via `djangorestframework-simplejwt`:
-- **Access Token Lifetime:** 60 minutes
-- **Refresh Token Lifetime:** 7 days
-- **Token Rotation:** Active (new refresh tokens are issued on rotation, invalidating old credentials).
-

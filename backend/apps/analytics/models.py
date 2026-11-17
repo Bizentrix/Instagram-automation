@@ -3,9 +3,11 @@ from django.utils import timezone
 from apps.accounts.models import Organization
 from apps.content.models import Post, PostTarget
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
 
 
 class PostAnalytics(models.Model):
+    objects = _scoping.AccountFieldManager()
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -47,6 +49,7 @@ class PostAnalytics(models.Model):
 
 
 class AccountAnalytics(models.Model):
+    objects = _scoping.SocialAccountFieldManager()
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -78,6 +81,7 @@ class AccountAnalytics(models.Model):
 
 
 class PostInsightSnapshot(models.Model):
+    objects = _scoping.AccountFieldManager()
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='post_insight_snapshots')
     post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name='insight_snapshots')
     post_target = models.ForeignKey(
@@ -120,6 +124,7 @@ class PostInsightSnapshot(models.Model):
 
 
 class AccountInsightSnapshot(models.Model):
+    objects = _scoping.AccountFieldManager()
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='account_insight_snapshots')
     account = models.ForeignKey(SocialAccount, on_delete=models.CASCADE, related_name='insight_snapshots')
     followers_count = models.IntegerField(default=0)
@@ -150,6 +155,7 @@ class AccountInsightSnapshot(models.Model):
 
 
 class AudienceActivity(models.Model):
+    objects = _scoping.AccountFieldManager()
     SOURCE_CHOICES = (
         ('meta_online_followers', 'Meta Online Followers'),
         ('historical_posts', 'Historical Post Engagement'),

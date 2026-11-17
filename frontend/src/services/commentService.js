@@ -39,6 +39,11 @@ export const commentService = {
     return response.data;
   },
 
+  getPostPreviews: async (commentIds) => {
+    const response = await api.get('/api/comments/post-previews/', { params: { comment_ids: commentIds.join(',') } });
+    return response.data?.posts || {};
+  },
+
   suggestReply: async (commentId) => {
     const response = await api.post(`/api/comments/${commentId}/suggest-reply/`, {});
     return response.data;

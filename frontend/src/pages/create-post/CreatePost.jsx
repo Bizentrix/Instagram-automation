@@ -6,15 +6,19 @@ import { NavLink, useLocation } from 'react-router-dom';
 import aiService, { formatAiError } from '../../services/aiService';
 import contentService, { formatMediaError, normalizeMediaAsset } from '../../services/contentService';
 import schedulingService from '../../services/schedulingService';
+import api from '../../services/api';
 import analyticsService from '../../services/analyticsService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 import logo from '../../assets/logo.png';
+import PostPreview from '../../components/composer/PostPreview';
 
 const AI_TONES = ['Engaging'];
 
 export default function CreatePost() {
+  const { isAdmin } = useAuth();
   const {
     selectedAccount,
     accounts,
@@ -52,6 +56,30 @@ export default function CreatePost() {
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [mediaUploadError, setMediaUploadError] = useState('');
+  // Several photos/videos in one post (Instagram carousel / Facebook multi-photo). First item = mediaId above.
+  const [primaryRaw, setPrimaryRaw] = useState(null);
+  const [extraMedia, setExtraMedia] = useState([]);
+  const [pickerMode, setPickerMode] = useState('replace'); // library picker: 'replace' | 'add'
+  const addMoreInputRef = useRef(null);
+  // Instagram song (Audio API). Posts with a song publish to Instagram as a Reel.
+  const [song, setSong] = useState(null);
+  const [songModalOpen, setSongModalOpen] = useState(false);
+  const [songQuery, setSongQuery] = useState('');
+  const [songResults, setSongResults] = useState([]);
+  const [songLoading, setSongLoading] = useState(false);
+  const [songError, setSongError] = useState('');
+  const [playingSongId, setPlayingSongId] = useState(null);
+  const songAudioRef = useRef(null);
+  // Instagram extras: tagged people on photos, collaborators, real location tag
+  const [userTags, setUserTags] = useState([]); // [{username, x, y, media_index}]
+  const [collaborators, setCollaborators] = useState([]);
+  const [collabInput, setCollabInput] = useState('');
+  const [showCollabs, setShowCollabs] = useState(false);
+  const [locationId, setLocationId] = useState('');
+  const [tagModalOpen, setTagModalOpen] = useState(false);
+  const [tagIndex, setTagIndex] = useState(0);
+  const [pendingTag, setPendingTag] = useState(null); // {x, y}
+  const [pendingName, setPendingName] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [aiTone] = useState(AI_TONES[0]);
   const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
@@ -66,6 +94,11 @@ export default function CreatePost() {
   const [aspectRatio, setAspectRatio] = useState('4:5');
   const [locationTag, setLocationTag] = useState('');
   const [firstComment, setFirstComment] = useState('');
+  // Draft being edited (opened from Content Library → Drafts): saving/publishing updates it instead of making a copy.
+  const [draftId, setDraftId] = useState(null);
+  const [dpPopupId, setDpPopupId] = useState(null);
+  const dpPopupTimer = useRef(null);
+  useEffect(() => () => clearTimeout(dpPopupTimer.current), []);
   const [showCustomSchedule, setShowCustomSchedule] = useState(false);
   const schedulePickerRef = useRef(null);
   useEffect(() => {
@@ -79,6 +112,7 @@ export default function CreatePost() {
   );
   const [customTime, setCustomTime] = useState('18:00');
   const [statusMessage, setStatusMessage] = useState('');
+  const [statusTone, setStatusTone] = useState('success'); // success | error | info
   const [bestTime, setBestTime] = useState(null);
   const [scheduleConfirmation, setScheduleConfirmation] = useState(null);
   const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -96,6 +130,7 @@ export default function CreatePost() {
   const applySelectedMediaAsset = (rawAsset) => {
     const normalized = normalizeMediaAsset(rawAsset);
     if (!normalized) return null;
+    setPrimaryRaw(rawAsset);
     setMediaId(normalized.id);
     setMediaType(normalized.fileType);
     setMediaName(normalized.filename);
@@ -127,6 +162,21 @@ export default function CreatePost() {
 
     if (stateMediaAsset) {
       applySelectedMediaAsset(stateMediaAsset);
+    }
+
+    if (Array.isArray(location.state?.mediaAssets) && location.state.mediaAssets.length > 1) {
+      setExtraMedia(location.state.mediaAssets.slice(1, 10));
+    }
+    if (location.state?.draftSong?.id) setSong(location.state.draftSong);
+    if (Array.isArray(location.state?.draftUserTags)) setUserTags(location.state.draftUserTags);
+    if (Array.isArray(location.state?.draftCollaborators)) setCollaborators(location.state.draftCollaborators);
+    if (location.state?.draftLocationId) setLocationId(location.state.draftLocationId);
+
+    if (location.state?.draftId) {
+      setDraftId(location.state.draftId);
+      setFirstComment(location.state.draftFirstComment || '');
+      setStatusTone('info');
+      setStatusMessage('Editing your saved draft. Publish or schedule it, or save your changes as a draft again.');
     }
 
     if (stateCaption) {
@@ -199,14 +249,32 @@ export default function CreatePost() {
     [uniqueAccounts]
   );
 
-  // Automatically pre-select primary active target when accounts load
+  // Pre-select a target once when accounts load (later, the user is free to untick everything)
+  const autoSelectDoneRef = useRef(false);
   useEffect(() => {
+    // Opening Create Post from a specific account ("Post" button) selects that account again
+    if (location.state?.prefillAccountId || location.state?.draftAccountIds) autoSelectDoneRef.current = false;
+  }, [location.state?.prefillAccountId, location.state?.draftAccountIds]);
+  useEffect(() => {
+    if (autoSelectDoneRef.current) return;
+    const draftAccountIds = (location.state?.draftAccountIds || []).map(String);
+    if (draftAccountIds.length && publishingTargets.length > 0) {
+      const matches = publishingTargets.filter((t) => draftAccountIds.includes(String(t.account.id)));
+      if (matches.length) {
+        autoSelectDoneRef.current = true;
+        setSelectedPlatforms(matches.map((t) => t.id));
+        setActivePreviewAccountId(matches[0].account.id);
+        setActiveNetworkAccountId(matches[0].account.id);
+        return;
+      }
+    }
     const prefillAccountId = location.state?.prefillAccountId;
     if (prefillAccountId && publishingTargets.length > 0) {
       const prefillMatch = publishingTargets.find(
         (t) => String(t.account.id) === String(prefillAccountId)
       );
       if (prefillMatch) {
+        autoSelectDoneRef.current = true;
         setSelectedPlatforms([prefillMatch.id]);
         setActivePreviewAccountId(prefillMatch.account.id);
         setActiveNetworkAccountId(prefillMatch.account.id);
@@ -217,6 +285,7 @@ export default function CreatePost() {
       const targetAcc = selectedAccount || uniqueAccounts[0];
       const match = publishingTargets.find((t) => t.account.id === targetAcc.id) || publishingTargets[0];
       if (match) {
+        autoSelectDoneRef.current = true;
         setSelectedPlatforms([match.id]);
         setActivePreviewAccountId(targetAcc.id);
         setActiveNetworkAccountId(targetAcc.id);
@@ -224,6 +293,7 @@ export default function CreatePost() {
     }
   }, [
     location.state?.prefillAccountId,
+    location.state?.draftAccountIds,
     uniqueAccounts,
     selectedAccount,
     publishingTargets,
@@ -446,6 +516,234 @@ export default function CreatePost() {
     }
   };
 
+  // ---- several photos/videos in one post
+  const MAX_ITEMS = 10;
+  const allMedia = useMemo(() => {
+    const list = [];
+    if (mediaUrl) list.push({ key: `p-${mediaId || 'local'}`, id: mediaId, url: mediaUrl, type: mediaType, poster: mediaThumbnail, raw: primaryRaw });
+    extraMedia.forEach((raw) => {
+      const n = normalizeMediaAsset(raw);
+      if (n) list.push({ key: `e-${n.id}`, id: n.id, url: n.fileUrl, type: n.fileType, poster: n.thumbnailUrl, raw });
+    });
+    return list;
+  }, [mediaUrl, mediaId, mediaType, mediaThumbnail, primaryRaw, extraMedia]);
+  const allMediaIds = allMedia.map((m) => m.id).filter(Boolean);
+
+  const addExtraFiles = async (files) => {
+    const room = MAX_ITEMS - allMedia.length;
+    const list = Array.from(files || []).slice(0, Math.max(0, room));
+    if (Array.from(files || []).length > list.length) showToast(`A post can have up to ${MAX_ITEMS} photos or videos.`, 'info');
+    for (const file of list) {
+      setIsUploadingMedia(true);
+      try {
+        const data = await contentService.uploadMedia(file, file.name, 'composer');
+        if (!mediaId && !extraMedia.length && list[0] === file && !mediaUrl) {
+          applySelectedMediaAsset(data);
+        } else {
+          setExtraMedia((prev) => [...prev, data].slice(0, MAX_ITEMS - 1));
+        }
+      } catch (err) {
+        showToast(formatMediaError(err), 'error');
+      } finally {
+        setIsUploadingMedia(false);
+      }
+    }
+  };
+
+  const clearPrimary = () => {
+    setPrimaryRaw(null);
+    setMediaId(null);
+    setMediaUrl('');
+    setMediaThumbnail('');
+    setMediaFrames([]);
+    setMediaName('');
+    setMediaType('image');
+  };
+
+  const setOrder = (list) => {
+    const raws = list.map((m) => m.raw).filter(Boolean);
+    if (!raws.length) { clearPrimary(); setExtraMedia([]); return; }
+    applySelectedMediaAsset(raws[0]);
+    setExtraMedia(raws.slice(1));
+  };
+
+  const removeMediaAt = (index) => {
+    setUserTags((prev) => prev.filter((t) => t.media_index !== index)
+      .map((t) => (t.media_index > index ? { ...t, media_index: t.media_index - 1 } : t)));
+    if (index === 0) {
+      if (extraMedia.length) {
+        applySelectedMediaAsset(extraMedia[0]);
+        setExtraMedia((prev) => prev.slice(1));
+      } else {
+        clearPrimary();
+      }
+      return;
+    }
+    setExtraMedia((prev) => prev.filter((_, k) => k !== index - 1));
+  };
+
+  const moveMedia = (index, dir) => {
+    const to = index + dir;
+    if (to < 0 || to >= allMedia.length || allMedia.some((m) => !m.raw)) return;
+    const list = [...allMedia];
+    [list[index], list[to]] = [list[to], list[index]];
+    setUserTags((prev) => prev.map((t) => {
+      if (t.media_index === index) return { ...t, media_index: to };
+      if (t.media_index === to) return { ...t, media_index: index };
+      return t;
+    }));
+    setOrder(list);
+  };
+
+  // ---- song (Instagram Audio API)
+  const songAccount = useMemo(
+    () => selectedChannelAccounts.find((a) => a.platform === 'instagram')
+      || uniqueAccounts.find((a) => a.platform === 'instagram') || null,
+    [selectedChannelAccounts, uniqueAccounts]
+  );
+
+  const songReqRef = useRef(0);
+  const searchSongs = async (q, opts = {}) => {
+    if (!songAccount) return;
+    const reqId = ++songReqRef.current;
+    setSongLoading(true);
+    setSongError('');
+    try {
+      const params = opts.original ? { type: 'original_sound', q: q || undefined } : (q ? { q } : { browse: 1 });
+      const res = await api.get(`/api/accounts/${songAccount.id}/audio/`, { params });
+      if (reqId === songReqRef.current) setSongResults(res.data?.songs || []);
+    } catch (err) {
+      if (reqId === songReqRef.current) {
+        setSongResults([]);
+        setSongError(err?.response?.data?.detail || 'Could not load songs from Instagram.');
+      }
+    } finally {
+      if (reqId === songReqRef.current) setSongLoading(false);
+    }
+  };
+
+  const [songChip, setSongChip] = useState('foryou');
+  const SONG_CHIPS = [
+    { id: 'foryou', label: 'For you' },
+    { id: 'trending', label: 'Trending', q: '' },
+    { id: 'tamil', label: 'Tamil', q: 'tamil' },
+    { id: 'hindi', label: 'Hindi', q: 'hindi' },
+    { id: 'english', label: 'English', q: 'english' },
+    { id: 'telugu', label: 'Telugu', q: 'telugu' },
+    { id: 'malayalam', label: 'Malayalam', q: 'malayalam' },
+    { id: 'kannada', label: 'Kannada', q: 'kannada' },
+    { id: 'love', label: 'Love', q: 'love' },
+    { id: 'party', label: 'Party', q: 'party' },
+    { id: 'devotional', label: 'Devotional', q: 'devotional' },
+    { id: 'instrumental', label: 'Instrumental', q: 'instrumental' },
+    { id: 'original', label: 'Original audio', original: true },
+  ];
+  const pickSongChip = (chip) => {
+    setSongChip(chip.id);
+    setSongQuery('');
+    if (chip.id === 'foryou') searchSongs('');
+    else if (chip.original) searchSongs('', { original: true });
+    else if (chip.id === 'trending') {
+      // plain trending list (no browse merge)
+      const reqId = ++songReqRef.current;
+      setSongLoading(true); setSongError('');
+      api.get(`/api/accounts/${songAccount.id}/audio/`)
+        .then((res) => { if (reqId === songReqRef.current) setSongResults(res.data?.songs || []); })
+        .catch((err) => { if (reqId === songReqRef.current) { setSongResults([]); setSongError(err?.response?.data?.detail || 'Could not load songs from Instagram.'); } })
+        .finally(() => { if (reqId === songReqRef.current) setSongLoading(false); });
+    } else searchSongs(chip.q);
+  };
+
+  // live search while typing
+  useEffect(() => {
+    if (!songModalOpen) return undefined;
+    const q = songQuery.trim();
+    if (!q) return undefined;
+    const t = setTimeout(() => { setSongChip(''); searchSongs(q, { original: songChip === 'original' }); }, 450);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [songQuery, songModalOpen]);
+
+  const openSongPicker = () => {
+    setSongModalOpen(true);
+    if (!songResults.length) { setSongChip('foryou'); searchSongs(''); }
+  };
+
+  const stopSongPreview = () => {
+    songAudioRef.current?.pause();
+    setPlayingSongId(null);
+  };
+
+  const togglePreview = (s) => {
+    if (!s.preview_url) return;
+    if (playingSongId === s.id) { stopSongPreview(); return; }
+    if (songAudioRef.current) {
+      songAudioRef.current.src = s.preview_url;
+      songAudioRef.current.play().catch(() => {});
+      setPlayingSongId(s.id);
+    }
+  };
+
+  const fmtDuration = (ms) => {
+    const sec = Math.round((ms || 0) / 1000);
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
+
+  // Several photos + song: swipe post (Meta can't attach the song) unless "Reel" is chosen
+  const severalMedia = allMedia.length > 1;
+  const songAsReel = !!song && (!severalMedia || igFormat === 'reel');
+
+  // ---- tag people / collaborators
+  const cleanName = (v) => String(v || '').trim().replace(/^@+/, '').toLowerCase();
+  const validName = (v) => /^[a-z0-9._]{1,30}$/.test(v);
+
+  const typedCollab = cleanName(collabInput);
+  const collabSuggestions = useMemo(() => {
+    const own = new Set(selectedChannelAccounts.map((a) => cleanName(a.username || a.name)));
+    return uniqueAccounts
+      .filter((a) => a.platform === 'instagram')
+      .map((a) => ({ username: cleanName(a.username || a.name), name: a.name || '', avatar: a.avatar || a.profile_picture_url || '', mine: true }))
+      .filter((a) => a.username && !own.has(a.username) && !collaborators.includes(a.username)
+        && (!typedCollab || a.username.includes(typedCollab) || a.name.toLowerCase().includes(typedCollab)));
+  }, [uniqueAccounts, selectedChannelAccounts, collaborators, typedCollab]);
+
+  const [collabLookup, setCollabLookup] = useState(null); // {username, found, name, avatar, followers, note} | 'loading'
+  useEffect(() => {
+    if (!showCollabs || !songAccount || !validName(typedCollab) || typedCollab.length < 3) { setCollabLookup(null); return undefined; }
+    let cancelled = false;
+    setCollabLookup('loading');
+    const t = setTimeout(async () => {
+      try {
+        const res = await api.get(`/api/accounts/${songAccount.id}/users/lookup/`, { params: { username: typedCollab } });
+        if (!cancelled) setCollabLookup(res.data || null);
+      } catch {
+        if (!cancelled) setCollabLookup({ username: typedCollab, found: false, note: '' });
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [typedCollab, showCollabs, songAccount]);
+
+  const addTag = () => {
+    const name = cleanName(pendingName);
+    if (!validName(name)) { showToast('Enter a valid Instagram username', 'info'); return; }
+    setUserTags((prev) => [
+      ...prev.filter((t) => !(t.media_index === tagIndex && t.username === name)),
+      { username: name, x: pendingTag?.x ?? 0.5, y: pendingTag?.y ?? 0.5, media_index: tagIndex },
+    ]);
+    setPendingTag(null);
+    setPendingName('');
+  };
+
+  const addCollaborator = (picked) => {
+    const name = cleanName(typeof picked === 'string' ? picked : collabInput);
+    if (!name) return;
+    if (!validName(name)) { showToast('Enter a valid Instagram username', 'info'); return; }
+    if (collaborators.includes(name)) { setCollabInput(''); return; }
+    if (collaborators.length >= 3) { showToast('Instagram allows up to 3 collaborators', 'info'); return; }
+    setCollaborators((prev) => [...prev, name]);
+    setCollabInput('');
+  };
+
   const handleImageUpload = (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -527,6 +825,7 @@ export default function CreatePost() {
 
     const postMode = dispatchType === 'now' ? 'now' : 'schedule';
     if (dispatchType === 'now') {
+      setStatusTone('info');
       setStatusMessage('Dispatching post across selected channels...');
     }
 
@@ -543,14 +842,21 @@ export default function CreatePost() {
         location: locationTag,
         first_comment: firstComment.trim(),
         media_id: mediaId,
+        media_ids: allMediaIds.length > 1 ? allMediaIds : undefined,
         media_url: mediaUrl,
-        format_type: formatType,
+        format_type: songAsReel ? 'reel' : formatType,
+        audio: song || undefined,
+        user_tags: userTags,
+        collaborators,
+        location_id: locationId || '',
         account_ids: targetAccountIds,
         dispatch_type: dispatchType,
         scheduled_time: scheduledIso,
         per_channel_captions: resolvedPerChannel,
         timezone: userTz,
+        post_id: draftId || undefined,
       });
+      setDraftId(null); // the draft is now a scheduled/published post
 
       if (dispatchType === 'now') {
         const firstResult = res?.results?.[0];
@@ -560,12 +866,14 @@ export default function CreatePost() {
           postCount: res?.results?.length || targetAccountIds.length,
           summary: res?.message,
         });
+        setStatusTone('success');
         setStatusMessage(res?.message || `Published to ${targetNames.join(', ')}!`);
         showToast(res?.message || `Published to ${targetNames.join(', ')}!`, 'success');
       } else {
         const confirmMsg =
           res?.confirmation?.confirmation_message ||
           `Scheduled across ${targetNames.join(', ')}.`;
+        setStatusTone('success');
         setStatusMessage(confirmMsg);
         showToast(confirmMsg, 'success');
         setShowCustomSchedule(false);
@@ -578,6 +886,7 @@ export default function CreatePost() {
       await fetchHomeSummary();
     } catch (err) {
       const errMsg = err?.response?.data?.error || 'Could not dispatch post.';
+      setStatusTone('error');
       setStatusMessage(errMsg);
       showToast(errMsg, 'error');
     } finally {
@@ -593,21 +902,30 @@ export default function CreatePost() {
     }
     setIsSubmitting(true);
     try {
-      await schedulingService.createPost({
+      const res = await schedulingService.createPost({
         mode: 'draft',
+        post_id: draftId || undefined,
         title: (clean.split('\n')[0] || mediaName || 'Draft Post').slice(0, 60),
         caption: clean,
         location: locationTag,
         first_comment: firstComment.trim(),
         media_id: mediaId,
+        media_ids: allMediaIds.length > 1 ? allMediaIds : undefined,
         media_url: mediaUrl,
+        audio: song || {},
+        user_tags: userTags,
+        collaborators,
+        location_id: locationId || '',
         account_ids: selectedChannelAccounts.map((a) => a.id),
       });
+      if (res?.id) setDraftId(res.id);
+      setStatusTone('success');
       setStatusMessage('Draft saved. Find it anytime in Content Library or Calendar.');
       showToast('Draft saved to Content Library!', 'success');
       await fetchHomeSummary();
     } catch (err) {
       const errMsg = err?.response?.data?.error || 'Failed to save draft.';
+      setStatusTone('error');
       setStatusMessage(errMsg);
       showToast(errMsg, 'error');
     } finally {
@@ -640,9 +958,23 @@ export default function CreatePost() {
       </div>
 
       {statusMessage && (
-        <div className="p-3 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed font-label-md text-label-md flex items-center gap-2 shadow-xs">
-          <span className="material-symbols-outlined text-[18px]">check_circle</span>
-          <span>{statusMessage}</span>
+        <div
+          role={statusTone === 'error' ? 'alert' : 'status'}
+          className={`p-3 rounded-xl font-label-md text-label-md flex items-start gap-2 shadow-xs break-words ${
+            statusTone === 'error'
+              ? 'bg-error-container text-on-error-container'
+              : statusTone === 'info'
+                ? 'bg-surface-container text-on-surface'
+                : 'bg-tertiary-fixed text-on-tertiary-fixed'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px] shrink-0">
+            {statusTone === 'error' ? 'error' : statusTone === 'info' ? 'progress_activity' : 'check_circle'}
+          </span>
+          <span className="min-w-0 flex-1">{statusMessage}</span>
+          <button type="button" onClick={() => setStatusMessage('')} className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer" aria-label="Dismiss">
+            <span className="material-symbols-outlined text-[18px]">close</span>
+          </button>
         </div>
       )}
 
@@ -687,20 +1019,22 @@ export default function CreatePost() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto p-0.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto p-0.5">
               {publishingTargets.length === 0 ? (
                 <div className="col-span-full p-4 rounded-xl border border-dashed border-outline-variant/40 text-center space-y-2">
                   <p className="text-xs text-on-surface-variant">
-                    No channels connected yet. Connect any of your channels to queue or publish posts.
+                    {isAdmin
+                      ? 'No channels connected yet. Connect any of your channels to queue or publish posts.'
+                      : 'No accounts assigned to you yet. Ask your admin to assign an Instagram or Facebook account.'}
                   </p>
-                  <button
+                  {isAdmin && <button
                     type="button"
                     onClick={() => openConnectChannelModal(null)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[15px]">add_circle</span>
                     <span>Connect a New Channel</span>
-                  </button>
+                  </button>}
                 </div>
               ) : (
                 publishingTargets.map((target) => {
@@ -709,7 +1043,7 @@ export default function CreatePost() {
                   return (
                     <label
                       key={target.id}
-                      onClick={() => togglePlatform(target.id)}
+                      title={target.handle}
                       className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all ${isChecked
                         ? 'border-primary-container bg-primary-fixed/20 shadow-xs'
                         : 'border-outline-variant/30 hover:bg-surface-container-low'
@@ -718,27 +1052,45 @@ export default function CreatePost() {
                       <input
                         type="checkbox"
                         checked={isChecked}
-                        onChange={() => { }}
-                        className="w-4 h-4 rounded text-primary focus:ring-primary flex-shrink-0"
+                        onChange={() => togglePlatform(target.id)}
+                        className="w-4 h-4 rounded text-primary focus:ring-primary flex-shrink-0 cursor-pointer"
                       />
-                      <ChannelBrandIcon platform={target.platform} size={22} rounded="rounded-md" />
+                      {(() => {
+                        const pic = target.account.avatar || target.account.profile_picture_url || '';
+                        const initial = String(target.handle || '?').replace(/^@+/, '')[0]?.toUpperCase() || '?';
+                        return (
+                          <span className="relative flex-shrink-0">
+                            {pic ? (
+                              <img src={pic} alt="" className="w-9 h-9 rounded-full object-cover border border-outline-variant/30"
+                                onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextSibling.style.display = 'flex'; }} />
+                            ) : null}
+                            <span style={{ display: pic ? 'none' : 'flex' }}
+                              className="w-9 h-9 rounded-full bg-primary/10 text-primary items-center justify-center text-[13px] font-bold">
+                              {initial}
+                            </span>
+                            <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white bg-white">
+                              <ChannelBrandIcon platform={target.platform} size={14} rounded="rounded-full" />
+                            </span>
+                          </span>
+                        );
+                      })()}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <p className="font-label-md text-label-md text-on-surface font-bold truncate">
-                            {target.handle}
-                          </p>
+                        <p className="font-label-md text-label-md text-on-surface font-bold leading-snug break-all">
+                          {target.handle}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-0.5">
                           <span
-                            className={`px-1 py-0.2 rounded text-[9px] font-bold ${isReminder ? 'bg-amber-500/15 text-amber-800' : 'bg-emerald-500/15 text-emerald-700'
+                            className={`px-1.5 py-px rounded text-[10px] font-bold ${isReminder ? 'bg-amber-500/15 text-amber-800' : 'bg-emerald-500/15 text-emerald-700'
                               }`}
                           >
                             {target.platform === 'instagram'
                               ? effectiveIgFormat === 'reel' ? 'Reel' : 'Post'
                               : 'Page'}
                           </span>
+                          <span className="font-caption text-[11px] text-on-surface-variant">
+                            {target.platform === 'instagram' ? 'Instagram' : 'Facebook'}{isReminder ? ' · Reminder' : ''}
+                          </span>
                         </div>
-                        <p className="font-caption text-[11px] text-on-surface-variant truncate">
-                          {isReminder ? 'Reminder Mode' : 'Auto-Publish'}
-                        </p>
                       </div>
                     </label>
                   );
@@ -831,8 +1183,14 @@ export default function CreatePost() {
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragging(false);
-                const dropped = e.dataTransfer.files?.[0];
-                if (dropped) handleMediaFile(dropped);
+                const dropped = Array.from(e.dataTransfer.files || []);
+                if (!dropped.length) return;
+                if (!mediaUrl) {
+                  handleMediaFile(dropped[0]);
+                  if (dropped.length > 1) addExtraFiles(dropped.slice(1));
+                } else {
+                  addExtraFiles(dropped);
+                }
               }}
               className={`relative group rounded-xl overflow-hidden border transition-colors bg-surface-container min-h-56 max-h-[480px] flex items-center justify-center ${isDragging ? 'border-primary ring-2 ring-primary/25 bg-primary/5' : 'border-outline-variant/30'
                 }`}
@@ -873,21 +1231,14 @@ export default function CreatePost() {
                     </button>
                     <button
                       type="button"
-                      onClick={handleOpenLibraryPicker}
+                      onClick={() => { setPickerMode('replace'); handleOpenLibraryPicker(); }}
                       className="px-3 py-1.5 rounded-lg bg-white/95 text-on-surface font-label-md text-label-md font-semibold cursor-pointer hover:bg-white shadow-sm transition-colors"
                     >
                       From Library
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setMediaId(null);
-                        setMediaUrl('');
-                        setMediaThumbnail('');
-                        setMediaFrames([]);
-                        setMediaName('');
-                        setMediaType('image');
-                      }}
+                      onClick={() => removeMediaAt(0)}
                       title="Remove media"
                       className="p-1.5 rounded-lg bg-white/95 text-error hover:bg-white shadow-sm cursor-pointer"
                     >
@@ -921,7 +1272,7 @@ export default function CreatePost() {
                     </button>
                     <button
                       type="button"
-                      onClick={handleOpenLibraryPicker}
+                      onClick={() => { setPickerMode('replace'); handleOpenLibraryPicker(); }}
                       className="px-3.5 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-on-surface font-label-md text-xs font-semibold hover:bg-surface-container transition-colors cursor-pointer"
                     >
                       Choose from Library
@@ -930,6 +1281,226 @@ export default function CreatePost() {
                 </div>
               )}
             </div>
+
+            {/* Several photos/videos in one post */}
+            <input
+              ref={addMoreInputRef}
+              type="file"
+              multiple
+              accept="image/*,video/*"
+              className="hidden"
+              onChange={(e) => { const f = Array.from(e.target.files || []); e.target.value = ''; addExtraFiles(f); }}
+            />
+            {mediaUrl && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {allMedia.map((m, k) => (
+                    <div key={m.key} className={`relative flex-shrink-0 w-16 h-16 rounded-lg overflow-hidden border-2 ${k === 0 ? 'border-primary' : 'border-outline-variant/40'} bg-surface-container group/thumb`}>
+                      {m.type === 'video'
+                        ? (m.poster ? <img src={m.poster} alt="" className="w-full h-full object-cover" /> : <video src={m.url} muted className="w-full h-full object-cover" />)
+                        : <img src={m.url} alt="" className="w-full h-full object-cover" />}
+                      <span className="absolute top-0.5 left-0.5 min-w-4 h-4 px-1 rounded bg-black/60 text-white text-[9.5px] font-bold flex items-center justify-center">{k + 1}</span>
+                      <button type="button" onClick={() => removeMediaAt(k)} aria-label={`Remove item ${k + 1}`} title="Remove"
+                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer">
+                        <span className="material-symbols-outlined text-[12px]">close</span>
+                      </button>
+                      {allMedia.length > 1 && (
+                        <span className="absolute bottom-0 inset-x-0 flex justify-between opacity-0 group-hover/thumb:opacity-100 transition-opacity">
+                          <button type="button" disabled={k === 0} onClick={() => moveMedia(k, -1)} aria-label="Move left"
+                            className="w-5 h-5 bg-black/60 text-white flex items-center justify-center disabled:opacity-0 cursor-pointer">
+                            <span className="material-symbols-outlined text-[14px]">chevron_left</span>
+                          </button>
+                          <button type="button" disabled={k === allMedia.length - 1} onClick={() => moveMedia(k, 1)} aria-label="Move right"
+                            className="w-5 h-5 bg-black/60 text-white flex items-center justify-center disabled:opacity-0 cursor-pointer">
+                            <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  {allMedia.length < MAX_ITEMS && (
+                    <div className="flex-shrink-0 flex flex-col gap-1">
+                      <button type="button" disabled={isUploadingMedia} onClick={() => addMoreInputRef.current?.click()}
+                        className="h-[30px] px-2.5 rounded-lg border border-dashed border-primary/50 text-primary text-[11px] font-semibold hover:bg-primary/5 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                        <span className="material-symbols-outlined text-[15px]">add_photo_alternate</span>
+                        {isUploadingMedia ? 'Uploading…' : 'Add photo'}
+                      </button>
+                      <button type="button" onClick={() => { setPickerMode('add'); if (!libraryPickerOpen) handleOpenLibraryPicker(); }}
+                        className="h-[30px] px-2.5 rounded-lg border border-dashed border-outline-variant/60 text-on-surface-variant text-[11px] font-semibold hover:bg-surface-container inline-flex items-center gap-1 cursor-pointer">
+                        <span className="material-symbols-outlined text-[15px]">photo_library</span>
+                        From library
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-on-surface-variant">
+                  {songAsReel
+                    ? `${allMedia.length} ${allMedia.length === 1 ? 'photo' : 'items'} + song → Instagram gets a Reel${allMedia.length > 1 && !allMedia.some((m) => m.type === 'video') ? ' slideshow' : ''}. Facebook gets the ${allMedia.length > 1 ? 'photos' : 'photo'} without the song.`
+                    : allMedia.length > 1
+                      ? `${allMedia.length} items → Instagram carousel (swipe) and a Facebook multi-photo post. Use the arrows to change the order; item 1 is the cover.`
+                      : `Add up to ${MAX_ITEMS} photos or videos to make a carousel.`}
+                </p>
+              </div>
+            )}
+
+            {/* Tag people / collaborators (Instagram) */}
+            {mediaUrl && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button type="button" onClick={() => { setTagIndex(0); setPendingTag(null); setTagModalOpen(true); }}
+                    className="h-9 px-3 rounded-lg border border-outline-variant/50 text-[13px] font-semibold text-on-surface hover:bg-surface-container inline-flex items-center gap-1.5 cursor-pointer">
+                    <span className="material-symbols-outlined text-[18px]">person_add</span>
+                    Tag people{userTags.length ? ` (${userTags.length})` : ''}
+                  </button>
+                  <button type="button" onClick={() => setShowCollabs((v) => !v)}
+                    className={`h-9 px-3 rounded-lg border text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${showCollabs ? 'border-primary text-primary bg-primary/5' : 'border-outline-variant/50 text-on-surface hover:bg-surface-container'}`}>
+                    <span className="material-symbols-outlined text-[18px]">group_add</span>
+                    Collaborators{collaborators.length ? ` (${collaborators.length})` : ''}
+                  </button>
+                  {userTags.length > 0 && (
+                    <span className="text-[11.5px] text-on-surface-variant truncate">
+                      Tagged: {Array.from(new Set(userTags.map((t) => `@${t.username}`))).join(', ')}
+                    </span>
+                  )}
+                </div>
+                {showCollabs && (
+                  <div className="p-3 rounded-xl border border-outline-variant/40 bg-surface-container-low/40 space-y-2">
+                    <p className="text-[12px] text-on-surface-variant">
+                      Invite up to 3 Instagram accounts. When they accept, the post appears on their profile too.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {collaborators.map((c) => (
+                        <span key={c} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-primary/10 text-primary text-[12px] font-semibold">
+                          @{c}
+                          <button type="button" onClick={() => setCollaborators((prev) => prev.filter((x) => x !== c))} aria-label={`Remove ${c}`}
+                            className="w-4 h-4 rounded-full hover:bg-primary/20 flex items-center justify-center cursor-pointer">
+                            <span className="material-symbols-outlined text-[13px]">close</span>
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    {collaborators.length < 3 && (
+                      <div className="space-y-1.5">
+                        <form onSubmit={(e) => { e.preventDefault(); addCollaborator(); }} className="flex items-center gap-1.5">
+                          <div className="relative flex-1 max-w-xs">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 material-symbols-outlined text-[16px] text-on-surface-variant">search</span>
+                            <input value={collabInput} onChange={(e) => setCollabInput(e.target.value)} placeholder="Search @username" autoComplete="off"
+                              className="h-9 w-full pl-8 pr-2.5 rounded-lg border border-outline-variant/50 text-[13px] bg-white focus:outline-none focus:border-primary" />
+                          </div>
+                          <button type="submit" disabled={!validName(typedCollab)} className="h-9 px-3 rounded-lg bg-primary text-on-primary text-[12px] font-semibold cursor-pointer disabled:opacity-50">Add</button>
+                        </form>
+                        <div className="rounded-lg border border-outline-variant/40 bg-white divide-y divide-outline-variant/20 max-h-56 overflow-y-auto">
+                          {typedCollab && validName(typedCollab) && !collaborators.includes(typedCollab)
+                            && !collabSuggestions.some((x) => x.username === typedCollab) && (
+                            <button type="button" onClick={() => addCollaborator(collabLookup?.found ? collabLookup.username : typedCollab)}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-container cursor-pointer">
+                              {collabLookup && collabLookup !== 'loading' && collabLookup.found && collabLookup.avatar
+                                ? <img src={collabLookup.avatar} alt="" className="w-8 h-8 rounded-full object-cover" />
+                                : <span className="w-8 h-8 rounded-full bg-gradient-to-br from-fuchsia-500 to-amber-400 text-white flex items-center justify-center text-[13px] font-bold">{typedCollab[0]?.toUpperCase()}</span>}
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[13px] font-semibold text-on-surface truncate">
+                                  @{collabLookup?.found ? collabLookup.username : typedCollab}
+                                  {collabLookup?.found && <span className="material-symbols-outlined text-[14px] text-sky-500 align-[-2px] ml-1">verified</span>}
+                                </span>
+                                <span className="block text-[11px] text-on-surface-variant truncate">
+                                  {collabLookup === 'loading' ? 'Checking Instagram…'
+                                    : collabLookup?.found ? `${collabLookup.name || 'Instagram account'}${collabLookup.followers != null ? ` · ${Number(collabLookup.followers).toLocaleString()} followers` : ''}`
+                                      : collabLookup?.note || 'Invite this username'}
+                                </span>
+                              </span>
+                              <span className="text-[12px] font-semibold text-primary">Invite</span>
+                            </button>
+                          )}
+                          {collabSuggestions.length > 0 && (
+                            <p className="px-3 pt-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-on-surface-variant">Your accounts</p>
+                          )}
+                          {collabSuggestions.map((sug) => (
+                            <button key={sug.username} type="button" onClick={() => addCollaborator(sug.username)}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-container cursor-pointer">
+                              {sug.avatar
+                                ? <img src={sug.avatar} alt="" className="w-8 h-8 rounded-full object-cover" />
+                                : <span className="w-8 h-8 rounded-full bg-primary/15 text-primary flex items-center justify-center text-[13px] font-bold">{sug.username[0]?.toUpperCase()}</span>}
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[13px] font-semibold text-on-surface truncate">@{sug.username}</span>
+                                <span className="block text-[11px] text-on-surface-variant truncate">{sug.name && sug.name !== sug.username ? sug.name : 'Connected in SocialSync'}</span>
+                              </span>
+                              <span className="text-[12px] font-semibold text-primary">Invite</span>
+                            </button>
+                          ))}
+                          {!typedCollab && collabSuggestions.length === 0 && (
+                            <p className="px-3 py-2.5 text-[12px] text-on-surface-variant">Type an Instagram username to search.</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Song (Instagram) */}
+            <div className="flex items-center gap-2.5 p-2.5 rounded-xl border border-outline-variant/40 bg-surface-container-low/40">
+              {song ? (
+                <>
+                  <span className="w-10 h-10 rounded-lg overflow-hidden bg-gradient-to-br from-fuchsia-500 to-amber-400 flex items-center justify-center flex-shrink-0">
+                    {song.cover ? <img src={song.cover} alt="" className="w-full h-full object-cover" /> : <span className="material-symbols-outlined text-white text-[20px]">music_note</span>}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-semibold text-on-surface truncate">{song.title}</p>
+                    <p className="text-[11.5px] text-on-surface-variant truncate">{song.artist}{song.duration_ms ? ` · ${fmtDuration(song.duration_ms)}` : ''}{songAsReel ? ' · Instagram posts as a Reel' : ''}</p>
+                  </div>
+                  <button type="button" onClick={openSongPicker} className="h-8 px-3 rounded-lg border border-outline-variant/50 text-xs font-semibold hover:bg-surface-container cursor-pointer">Change</button>
+                  <button type="button" onClick={() => setSong(null)} aria-label="Remove song" title="Remove song"
+                    className="w-8 h-8 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/30 flex items-center justify-center cursor-pointer">
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
+                    <span className="material-symbols-outlined text-[20px]">music_note</span>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-semibold text-on-surface">Add a song</p>
+                    <p className="text-[11.5px] text-on-surface-variant">
+                      {songAccount ? 'Pick music from Instagram’s licensed library. Instagram posts with a song publish as a Reel.' : 'Connect an Instagram account to add music.'}
+                    </p>
+                  </div>
+                  <button type="button" disabled={!songAccount} onClick={openSongPicker}
+                    className="h-8 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:opacity-95 cursor-pointer disabled:opacity-50 inline-flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[16px]">add</span>Song
+                  </button>
+                </>
+              )}
+            </div>
+            {song && severalMedia && (
+              <div className="p-3 rounded-xl border border-amber-300/60 bg-amber-50 space-y-2">
+                <p className="text-[12px] text-amber-900 leading-snug">
+                  You have {allMedia.length} photos and a song. Meta doesn’t let apps add a song to a swipe post (only the Instagram app can), so choose how Instagram should get it:
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'feed', icon: 'view_carousel', title: 'Swipe post', sub: `${allMedia.length} photos to swipe · no song` },
+                    { id: 'reel', icon: 'movie', title: 'Reel with song', sub: 'Photos play one after another' },
+                  ].map((opt) => {
+                    const active = (opt.id === 'reel') === (igFormat === 'reel');
+                    return (
+                      <button key={opt.id} type="button" onClick={() => setIgFormat(opt.id)}
+                        className={`text-left p-2.5 rounded-lg border cursor-pointer flex items-start gap-2 ${active ? 'border-primary bg-white ring-1 ring-primary' : 'border-outline-variant/50 bg-white/60 hover:bg-white'}`}>
+                        <span className={`material-symbols-outlined text-[20px] ${active ? 'text-primary' : 'text-on-surface-variant'}`}>{opt.icon}</span>
+                        <span className="min-w-0">
+                          <span className="block text-[12.5px] font-semibold text-on-surface">{opt.title}</span>
+                          <span className="block text-[11px] text-on-surface-variant">{opt.sub}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {!songAsReel && (
+                  <p className="text-[11px] text-amber-900/80">Tip: after it’s posted, you can add the song yourself in the Instagram app if it offers “Add music” when editing the post.</p>
+                )}
+              </div>
+            )}
 
             {mediaType === 'video' && mediaFrames.length > 0 && (
               <div className="space-y-1.5">
@@ -953,7 +1524,7 @@ export default function CreatePost() {
             {libraryPickerOpen && (
               <div className="p-3 rounded-xl bg-surface-container-low/70 border border-outline-variant/40 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-on-surface">Select from Media Vault</span>
+                  <span className="text-xs font-bold text-on-surface">{pickerMode === 'add' && mediaUrl ? 'Add a photo or video to this post' : 'Select from Media Vault'}</span>
                   <div className="flex items-center gap-3">
                     <NavLink to="/content-library" className="text-[11px] font-semibold text-primary hover:underline">
                       Open Full Library
@@ -980,6 +1551,13 @@ export default function CreatePost() {
                           key={item.id}
                           type="button"
                           onClick={() => {
+                            if (pickerMode === 'add' && mediaUrl) {
+                              if (allMedia.some((m) => m.id === item.id)) { showToast('That file is already in this post.', 'info'); return; }
+                              if (allMedia.length >= MAX_ITEMS) { showToast(`A post can have up to ${MAX_ITEMS} photos or videos.`, 'info'); return; }
+                              setExtraMedia((prev) => [...prev, item]);
+                              setLibraryPickerOpen(false);
+                              return;
+                            }
                             const selected = applySelectedMediaAsset(item);
                             setLibraryPickerOpen(false);
                             if (selected?.id && !captionRef.current.trim()) {
@@ -1276,7 +1854,13 @@ export default function CreatePost() {
             )}
 
             {/* Location */}
-            <LocationPicker value={locationTag} onChange={setLocationTag} />
+            <LocationPicker
+              value={locationTag}
+              onChange={(v) => { setLocationTag(v); if (!v) setLocationId(''); }}
+              igAccountId={songAccount?.id}
+              locationId={locationId}
+              onLocationId={setLocationId}
+            />
 
             {/* Auto first comment (posted right after the post goes live) */}
             <div>
@@ -1384,7 +1968,7 @@ export default function CreatePost() {
           )}
 
           {/* Buffer 4-Action Dispatch Bar */}
-          <div className="p-3.5 rounded-xl bg-surface-container-lowest/95 backdrop-blur-md border border-outline-variant/40 shadow-md xl:sticky xl:bottom-3 z-20 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="p-3.5 rounded-xl bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={handleSaveDraft}
@@ -1506,27 +2090,77 @@ export default function CreatePost() {
 
         {/* RIGHT COLUMN: Pixel-Accurate Device Preview Simulator (5 cols) */}
         <div className={`lg:col-span-5 flex flex-col items-center space-y-3 lg:sticky lg:top-4 self-start ${mobileTab === 'edit' ? 'hidden lg:flex' : 'flex'}`}>
-          {/* Dynamic Channel Preview Tab Switcher */}
-          <div className="flex items-center gap-1.5 flex-wrap justify-center p-1 bg-surface-container-low rounded-xl max-w-full">
-            {(selectedChannelAccounts.length > 0 ? selectedChannelAccounts : uniqueAccounts).slice(0, 4).map((acc) => {
-              const cfg = getChannelConfig(acc.platform);
-              const isActive = (activePreviewAccountId || selectedAccount?.id) === acc.id;
-              return (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => setActivePreviewAccountId(acc.id)}
-                  className={`px-2.5 py-1 rounded-lg font-label-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${isActive
-                    ? 'bg-surface-container-lowest text-primary shadow-xs'
-                    : 'text-on-surface-variant'
-                    }`}
-                >
-                  <ChannelBrandIcon platform={acc.platform} size={14} rounded="rounded" />
-                  <span>{cfg.name}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Compact preview switcher: small profile pictures; click one to preview it and see its username */}
+          {(() => {
+            const switcherAccounts = selectedChannelAccounts.length > 0 ? selectedChannelAccounts : uniqueAccounts;
+            if (switcherAccounts.length < 2) return null;
+            const shownId = (
+              uniqueAccounts.find((a) => a.id === activePreviewAccountId) ||
+              selectedChannelAccounts[0] ||
+              selectedAccount ||
+              uniqueAccounts[0] ||
+              {}
+            ).id;
+            return (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 px-2 py-1.5 rounded-full bg-surface-container-low max-w-[320px]">
+                {switcherAccounts.map((acc) => {
+                  const isActive = shownId === acc.id;
+                  const name = acc.platform === 'instagram'
+                    ? `@${String(acc.username || acc.name || '').replace(/^@+/, '')}`
+                    : acc.display_name || acc.name || acc.username;
+                  const pic = acc.avatar || acc.profile_picture_url || '';
+                  const initial = String(name || '?').replace(/^@/, '').charAt(0).toUpperCase();
+                  return (
+                    <div key={acc.id} className="relative">
+                      <button
+                        type="button"
+                        title={name}
+                        aria-label={`Preview as ${name}`}
+                        onClick={() => {
+                          setActivePreviewAccountId(acc.id);
+                          setDpPopupId(acc.id);
+                          clearTimeout(dpPopupTimer.current);
+                          dpPopupTimer.current = setTimeout(() => setDpPopupId(null), 2200);
+                        }}
+                        className={`relative block rounded-full cursor-pointer transition-all ${isActive ? 'ring-2 ring-primary ring-offset-2 ring-offset-surface-container-low' : 'opacity-70 hover:opacity-100'}`}
+                      >
+                        {pic ? (
+                          <img
+                            src={pic}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="w-6 h-6 rounded-full object-cover bg-surface-container"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              e.currentTarget.nextSibling.style.display = 'flex';
+                            }}
+                          />
+                        ) : null}
+                        <span
+                          className="w-6 h-6 rounded-full bg-primary-fixed/40 text-primary text-[10px] font-bold items-center justify-center"
+                          style={{ display: pic ? 'none' : 'flex' }}
+                        >
+                          {initial}
+                        </span>
+                        <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-white leading-none">
+                          <ChannelBrandIcon platform={acc.platform} size={9} rounded="rounded-full" />
+                        </span>
+                      </button>
+                      {dpPopupId === acc.id && (
+                        <span
+                          role="status"
+                          className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-30 whitespace-nowrap px-2.5 py-1 rounded-lg bg-inverse-surface text-inverse-on-surface text-[11px] font-semibold shadow-lg"
+                        >
+                          {name}
+                          <span className="absolute left-1/2 -translate-x-1/2 -top-1 w-2 h-2 rotate-45 bg-inverse-surface" />
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {(() => {
             const previewAcc =
@@ -1535,95 +2169,182 @@ export default function CreatePost() {
               selectedAccount ||
               uniqueAccounts[0] ||
               null;
-            const previewCaption = previewAcc ? getCaptionForAccount(previewAcc.id) : caption;
-            const previewAvatar = previewAcc?.avatar || previewAcc?.profile_picture_url || logo;
-            const previewHandle = previewAcc
-              ? (previewAcc.name || previewAcc.username || '').replace(/^@/, '')
-              : 'No Channel Connected';
-
             return (
-              <div className="w-full max-w-[320px] bg-surface-container-lowest rounded-[32px] p-2.5 shadow-xl border-[5px] border-outline-variant/35 overflow-hidden relative">
-                <div className="w-20 h-3.5 bg-outline-variant/40 rounded-full mx-auto mb-1.5 flex items-center justify-center">
-                  <div className="w-2 h-2 rounded-full bg-outline-variant/80"></div>
-                </div>
-
-                {/* Account Header */}
-                <div className="flex items-center justify-between px-2 py-1">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <img
-                      alt="Profile"
-                      referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover ring-1 ring-primary-container bg-surface-container flex-shrink-0"
-                      src={previewAvatar}
-                      onError={(e) => {
-                        e.currentTarget.src = logo;
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <p className="font-label-sm text-[11px] font-bold text-on-surface leading-none truncate">
-                        {previewHandle}
-                      </p>
-                      <p className="font-caption text-[9px] text-on-surface-variant leading-none mt-0.5 truncate">
-                        {locationTag || (previewAcc ? getChannelConfig(previewAcc.platform).name : 'SocialSync')}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="material-symbols-outlined text-[16px] text-on-surface-variant">more_horiz</span>
-                </div>
-
-                {/* Creative Canvas */}
-                {mediaUrl ? (
-                  <div
-                    className={`${aspectRatio === '1:1'
-                      ? 'aspect-square max-h-56'
-                      : aspectRatio === '9:16'
-                        ? 'aspect-[9/16] max-h-60'
-                        : 'aspect-[4/5] max-h-56'
-                      } bg-neutral-900/5 overflow-hidden rounded-md my-1 mx-auto flex items-center justify-center`}
-                  >
-                    {mediaType === 'video' ? (
-                      <video
-                        src={mediaUrl}
-                        poster={mediaThumbnail || undefined}
-                        controls
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <img alt="Post feed asset" className="w-full h-full object-contain" src={mediaUrl} />
-                    )}
-                  </div>
-                ) : (
-                  <div className="h-44 bg-surface-container/60 rounded-md my-1 flex flex-col items-center justify-center text-on-surface-variant p-3 text-center">
-                    <span className="material-symbols-outlined text-[24px] opacity-50">perm_media</span>
-                    <span className="text-[10px] mt-1">Upload or drop media on the left</span>
-                  </div>
-                )}
-
-                {/* Engagement Action Bar */}
-                <div className="flex items-center justify-between px-2 py-1 text-on-surface">
-                  <div className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[18px] text-rose-500">favorite</span>
-                    <span className="material-symbols-outlined text-[18px]">chat_bubble_outline</span>
-                    <span className="material-symbols-outlined text-[18px]">send</span>
-                  </div>
-                  <span className="material-symbols-outlined text-[18px]">bookmark_border</span>
-                </div>
-
-                {/* Live Caption */}
-                <div className="px-2 pb-1.5 space-y-1">
-                  <p className="font-body-sm text-[11px] text-on-surface line-clamp-3 leading-relaxed">
-                    <span className="font-bold mr-1">{previewHandle}</span>
-                    {previewCaption || 'Start typing your caption on the left...'}
-                  </p>
-                  <p className="font-caption text-[9px] text-on-surface-variant uppercase tracking-wider pt-0.5">
-                    {previewAcc?.publishing_mode === 'notification' ? 'Queue & Reminder Mode' : 'Automatic Publishing Preview'}
-                  </p>
-                </div>
-              </div>
+              <PostPreview
+                account={previewAcc}
+                caption={previewAcc ? getCaptionForAccount(previewAcc.id) : caption}
+                firstComment={firstComment}
+                location={locationTag}
+                mediaUrl={mediaUrl}
+                mediaType={mediaType}
+                mediaThumbnail={mediaThumbnail}
+                aspectRatio={aspectRatio}
+                formatType={songAsReel ? 'reel' : effectiveIgFormat}
+                fallbackAvatar={logo}
+                items={allMedia}
+                song={songAsReel ? song : null}
+                collaborators={collaborators}
+              />
             );
           })()}
         </div>
       </div>
+      <audio ref={songAudioRef} onEnded={() => setPlayingSongId(null)} className="hidden" />
+      {songModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => { stopSongPreview(); setSongModalOpen(false); }} />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-lg max-h-[85vh] rounded-2xl bg-surface-container-lowest shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 pt-4 pb-3 border-b border-outline-variant/30 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-on-surface flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary text-[20px]">music_note</span>Add a song
+                </h3>
+                <button type="button" onClick={() => { stopSongPreview(); setSongModalOpen(false); }} aria-label="Close"
+                  className="w-8 h-8 rounded-lg hover:bg-surface-container flex items-center justify-center cursor-pointer">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+              <form onSubmit={(e) => { e.preventDefault(); searchSongs(songQuery.trim()); }} className="flex gap-2">
+                <div className="relative flex-1">
+                  <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[18px] text-outline">search</span>
+                  <input value={songQuery} onChange={(e) => setSongQuery(e.target.value)} placeholder="Search songs or artists"
+                    className="w-full h-10 pl-9 pr-3 rounded-lg border border-outline-variant/50 text-sm focus:outline-none focus:border-primary" autoFocus />
+                </div>
+                <button type="submit" className="h-10 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold cursor-pointer">Search</button>
+              </form>
+              <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style={{ scrollbarWidth: 'thin' }}>
+                {SONG_CHIPS.map((chip) => (
+                  <button key={chip.id} type="button" onClick={() => pickSongChip(chip)}
+                    className={`flex-shrink-0 h-7 px-3 rounded-full text-[12px] font-semibold cursor-pointer border ${songChip === chip.id ? 'bg-primary text-on-primary border-primary' : 'border-outline-variant/50 text-on-surface hover:bg-surface-container'}`}>
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-on-surface-variant">
+                {songLoading ? 'Searching Instagram’s music library…' : `${songResults.length} song${songResults.length === 1 ? '' : 's'}`} for {songAccount ? `@${String(songAccount.username || '').replace(/^@/, '')}` : 'your account'}.
+                {' '}Can’t see a song? Type its name or the singer — any song Instagram allows for business accounts will come up.
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2">
+              {songLoading ? (
+                <p className="p-6 text-center text-sm text-on-surface-variant">Loading songs…</p>
+              ) : songError ? (
+                <p className="m-3 p-3 rounded-lg bg-error-container/40 text-error text-sm">{songError}</p>
+              ) : songResults.length === 0 ? (
+                <p className="p-6 text-center text-sm text-on-surface-variant">No songs found. Try the song name, the movie/album or the singer. Some songs aren’t licensed for business accounts in your country.</p>
+              ) : songResults.map((s2) => (
+                <div key={s2.id} className={`flex items-center gap-3 p-2 rounded-xl hover:bg-surface-container-low ${song?.id === s2.id ? 'bg-primary/8' : ''}`}>
+                  <button type="button" onClick={() => togglePreview(s2)} disabled={!s2.preview_url}
+                    title={s2.preview_url ? (playingSongId === s2.id ? 'Stop preview' : 'Play preview') : 'No preview available'}
+                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-gradient-to-br from-fuchsia-500 to-amber-400 flex-shrink-0 flex items-center justify-center cursor-pointer disabled:cursor-default">
+                    {s2.cover && <img src={s2.cover} alt="" className="absolute inset-0 w-full h-full object-cover" />}
+                    <span className={`relative flex items-center justify-center text-white ${s2.preview_url && s2.cover ? 'absolute inset-0 bg-black/30' : ''}`}>
+                      <span className="material-symbols-outlined text-[22px]">{s2.preview_url ? (playingSongId === s2.id ? 'pause' : 'play_arrow') : 'music_note'}</span>
+                    </span>
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13.5px] font-semibold text-on-surface truncate">{s2.title}</p>
+                    <p className="text-[12px] text-on-surface-variant truncate">{s2.artist}{s2.duration_ms ? ` · ${fmtDuration(s2.duration_ms)}` : ''}</p>
+                  </div>
+                  <button type="button" onClick={() => { stopSongPreview(); setSong(s2); setSongModalOpen(false); }}
+                    className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${song?.id === s2.id ? 'bg-primary text-on-primary' : 'border border-outline-variant/50 hover:bg-surface-container'}`}>
+                    {song?.id === s2.id ? 'Selected' : 'Use'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {tagModalOpen && allMedia.length > 0 && (() => {
+        const cur = allMedia[Math.min(tagIndex, allMedia.length - 1)];
+        const curTags = userTags.filter((t) => t.media_index === tagIndex);
+        const isVid = cur.type === 'video';
+        return (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/55" onClick={() => setTagModalOpen(false)} />
+            <div role="dialog" aria-modal="true" className="relative w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl bg-surface-container-lowest shadow-2xl">
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-outline-variant/30">
+                <h3 className="text-base font-bold text-on-surface flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary text-[20px]">person_add</span>Tag people
+                </h3>
+                <button type="button" onClick={() => setTagModalOpen(false)} className="h-9 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold cursor-pointer">Done</button>
+              </div>
+              <div className="p-5 space-y-3">
+                <p className="text-[12.5px] text-on-surface-variant">
+                  {isVid ? 'Videos and Reels tag people by name. Type a username below.' : 'Click on the photo where the person is, then type their Instagram username.'}
+                  {songAsReel ? ' With a song the post becomes a Reel, so tags show as names.' : ''}
+                </p>
+                <div className="relative bg-black rounded-xl overflow-hidden select-none">
+                  {isVid ? (
+                    <video src={cur.url} poster={cur.poster || undefined} muted className="w-full max-h-[55vh] object-contain" />
+                  ) : (
+                    <img src={cur.url} alt="" draggable={false}
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setPendingTag({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+                        setPendingName('');
+                      }}
+                      className="w-full max-h-[55vh] object-contain cursor-crosshair" />
+                  )}
+                  {!isVid && curTags.map((t) => (
+                    <span key={t.username} style={{ left: `${t.x * 100}%`, top: `${t.y * 100}%` }}
+                      className="absolute -translate-x-1/2 translate-y-1 px-2 py-1 rounded-md bg-black/80 text-white text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap">
+                      {t.username}
+                      <button type="button" onClick={() => setUserTags((prev) => prev.filter((x) => !(x.media_index === tagIndex && x.username === t.username)))}
+                        aria-label={`Remove tag ${t.username}`} className="w-4 h-4 rounded-full hover:bg-white/20 flex items-center justify-center cursor-pointer">
+                        <span className="material-symbols-outlined text-[13px]">close</span>
+                      </button>
+                    </span>
+                  ))}
+                  {!isVid && pendingTag && (
+                    <form onSubmit={(e) => { e.preventDefault(); addTag(); }}
+                      style={{ left: `${Math.min(Math.max(pendingTag.x, 0.15), 0.85) * 100}%`, top: `${Math.min(pendingTag.y, 0.85) * 100}%` }}
+                      className="absolute -translate-x-1/2 translate-y-1 flex items-center gap-1 p-1 rounded-lg bg-white shadow-xl">
+                      <input autoFocus value={pendingName} onChange={(e) => setPendingName(e.target.value)} placeholder="@username"
+                        className="h-8 w-36 px-2 rounded-md border border-outline-variant/50 text-[13px] focus:outline-none focus:border-primary" />
+                      <button type="submit" className="h-8 px-2.5 rounded-md bg-primary text-on-primary text-[12px] font-semibold cursor-pointer">Tag</button>
+                    </form>
+                  )}
+                </div>
+                {isVid && (
+                  <form onSubmit={(e) => { e.preventDefault(); setPendingTag({ x: 0.5, y: 0.5 }); addTag(); }} className="flex gap-2">
+                    <input value={pendingName} onChange={(e) => setPendingName(e.target.value)} placeholder="@username"
+                      className="flex-1 h-9 px-3 rounded-lg border border-outline-variant/50 text-sm focus:outline-none focus:border-primary" />
+                    <button type="submit" className="h-9 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold cursor-pointer">Tag</button>
+                  </form>
+                )}
+                {isVid && curTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {curTags.map((t) => (
+                      <span key={t.username} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-primary/10 text-primary text-[12px] font-semibold">
+                        @{t.username}
+                        <button type="button" onClick={() => setUserTags((prev) => prev.filter((x) => !(x.media_index === tagIndex && x.username === t.username)))}
+                          className="w-4 h-4 rounded-full hover:bg-primary/20 flex items-center justify-center cursor-pointer"><span className="material-symbols-outlined text-[13px]">close</span></button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {allMedia.length > 1 && (
+                  <div className="flex items-center gap-2 overflow-x-auto pt-1">
+                    {allMedia.map((m, k) => {
+                      const n = userTags.filter((t) => t.media_index === k).length;
+                      return (
+                        <button key={m.key} type="button" onClick={() => { setTagIndex(k); setPendingTag(null); }}
+                          className={`relative flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${k === tagIndex ? 'border-primary' : 'border-transparent opacity-70 hover:opacity-100'}`}>
+                          <img src={m.type === 'video' ? (m.poster || '') : m.url} alt="" className="w-full h-full object-cover bg-surface-container" />
+                          {n > 0 && <span className="absolute bottom-0.5 right-0.5 min-w-4 h-4 px-1 rounded-full bg-primary text-on-primary text-[10px] font-bold flex items-center justify-center">{n}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <p className="text-[11px] text-on-surface-variant">Tags are sent to Instagram only. Facebook posts go out without tags.</p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

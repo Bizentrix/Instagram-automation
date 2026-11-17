@@ -1,124 +1,95 @@
-# SocialSync &mdash; Installation & Setup Guide
+# SocialSync — Installation Guide
 
-This guide details the exact steps to configure, install, and run SocialSync on a local development machine or production host.
-
----
-
-## 1. System Prerequisites
-
-Before starting, ensure the following tools are installed:
-- **Operating System:** Windows 10/11, macOS, or Linux
-- **Python:** Version 3.12 or higher
-- **Node.js:** Version 18.x or higher (with `npm` 9.x+)
-- **PostgreSQL:** Version 15+ (PostgreSQL 18 tested and verified)
-- **Redis (Optional):** Version 6.x+ (if background Celery daemon is preferred over eager mode)
+How to install and run SocialSync on a Windows PC (macOS/Linux commands are the same apart from the paths and the `activate` line).
 
 ---
 
-## 2. PostgreSQL Database Setup
+## 1. What you need
 
-1. Launch your PostgreSQL terminal (`psql`) as superuser `postgres`:
+| Tool | Version |
+|---|---|
+| Python | 3.12 or newer |
+| Node.js | 20 or newer (with npm) |
+| PostgreSQL | 16 or newer (18 tested) |
+| Redis | Optional — only when you run a separate Celery worker |
+
+---
+
+## 2. Database
+
+Create an empty database called `socialsync_db` in pgAdmin, or:
+
 ```sql
 CREATE DATABASE socialsync_db;
 ```
 
-2. Confirm user privileges:
-```sql
-GRANT ALL PRIVILEGES ON DATABASE socialsync_db TO postgres;
-```
+If PostgreSQL is stopped, start it (PowerShell as admin): `Start-Service postgresql-x64-18`.
 
 ---
 
-## 3. Backend Installation (Django)
+## 3. Backend (Django API, port 8000)
 
-1. Open PowerShell / Command Prompt at project root:
-```powershell
-cd c:\Users\Vennila\Desktop\pages
-```
+From the project folder:
 
-2. Create and activate a Python virtual environment:
 ```powershell
-python -m venv backend_venv
-.\backend_venv\Scripts\Activate.ps1
-```
-*(On macOS/Linux: `source backend_venv/bin/activate`)*
-
-3. Install required Python packages:
-```powershell
-pip install django djangorestframework djangorestframework-simplejwt django-cors-headers psycopg2-binary celery redis google-genai pillow reportlab openpyxl requests python-dotenv packaging
+python -m venv venv
+.\venv\Scripts\activate                 # macOS/Linux: source venv/bin/activate
+pip install -r backend\requirements.txt
+copy .env.example backend\.env          # the backend only reads backend\.env
 ```
 
-4. Create `.env` file from `.env.example`:
+Edit `backend\.env` — at least `SECRET_KEY`, `FERNET_KEY` and `DATABASE_URL` (see [ENVIRONMENT_SETUP.md](ENVIRONMENT_SETUP.md)). Then:
+
 ```powershell
-Copy-Item .env.example .env
-```
-Ensure your PostgreSQL credentials match in `.env`:
-```ini
-DB_NAME=socialsync_db
-DB_USER=postgres
-DB_PASSWORD=YourPasswordHere
-DB_HOST=localhost
-DB_PORT=5432
+cd backend
+python manage.py migrate
+python seed_data.py                     # demo workspace + admin login (first time only)
+python manage.py runserver 8000
 ```
 
-5. Run database migrations:
-```powershell
-python backend\manage.py makemigrations
-python backend\manage.py migrate
-```
+Log in with the demo admin: username **sarah.jenkins**, password **SocialSync@2026** (change it after the first login).
+Create more people under **Admin** in the sidebar, or with `python manage.py createsuperuser`.
 
-6. Seed the database with sample agency data:
-```powershell
-python backend\seed_data.py
-```
-*(Creates Lumina Creative Studio organization, Sarah Jenkins admin account, connected Instagram & Facebook accounts, sample posts, analytics, comments, and rules).*
-
-7. Verify the installation with the automated test suite:
-```powershell
-python backend\test_workflows.py
-```
-*(Should output `TEST RESULTS: 8 / 8 SUITES PASSED (100.0%)`)*
-
-8. Start the Django API server:
-```powershell
-python backend\manage.py runserver 8000
-```
-The API is now running at `http://localhost:8000`.
+While the backend runs, its built-in scheduler publishes scheduled posts every minute, checks Auto DM comments every 30 seconds and syncs comments every 5 minutes — no Redis or Celery needed.
 
 ---
 
-## 4. Frontend Installation (React.js)
+## 4. Web app (React + Vite, port 5173)
 
-1. Open a new terminal in the `frontend` directory:
-```powershell
-cd c:\Users\Vennila\Desktop\pages\frontend
-```
-
-2. Install dependencies:
-```powershell
-npm install
-```
-
-3. (Optional) Configure environment variables:
-If connecting to an API host other than `http://localhost:8000`, create `.env.local`:
-```ini
-VITE_API_URL=http://localhost:8000
-```
-
-4. Launch the Vite development server:
-```powershell
-npm run dev
-```
-The application will launch at `http://localhost:5173`.
-
----
-
-## 5. Production Build
-
-To compile an optimized static production bundle:
 ```powershell
 cd frontend
-npm run build
+npm install
+npm run dev:https          # https://localhost:5173 — Meta login needs https
 ```
-This produces an asset bundle in `frontend/dist/` ready for static hosting or Django reverse proxying.
 
+`npm run dev` (plain http) also works if you don't connect real Meta accounts. Vite forwards `/api` and `/media` to the backend on port 8000.
+
+---
+
+## 5. Production (one server for app + API)
+
+1. In `backend\.env`: `DEBUG=False`, a long random `SECRET_KEY`, `ALLOWED_HOSTS`, `FRONTEND_URL`, `DATABASE_URL` and the `EMAIL_*` settings.
+2. Double-click **`start_production.bat`**. It creates the `venv`, installs packages, builds the web app (`frontend/dist`), migrates the database, collects static files and starts **Waitress** on port 8000 — app and API on one address.
+3. Put HTTPS in front (Cloudflare Tunnel, IIS/Nginx reverse proxy or a cloud load balancer).
+
+Linux equivalent:
+
+```bash
+pip install -r backend/requirements.txt
+(cd frontend && npm ci && npm run build)
+cd backend && python manage.py migrate && python manage.py collectstatic --noinput
+waitress-serve --port=8000 config.wsgi:application
+```
+
+---
+
+## 6. Check the installation
+
+```powershell
+cd backend
+python manage.py test apps       # 151 automated tests, all should pass
+cd ..\frontend
+npm run build                    # must finish without errors
+```
+
+More: [TESTING_GUIDE.md](TESTING_GUIDE.md)

@@ -169,6 +169,8 @@ export function AuthProvider({ children }) {
         signup,
         logout,
         isAuthenticated: Boolean(user && token),
+        // Admins connect accounts and manage users; members only use assigned accounts.
+        isAdmin: Boolean(user?.is_workspace_admin),
       }}
     >
       {children}

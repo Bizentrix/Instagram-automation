@@ -41,3 +41,55 @@ def resolve_user_organization(user):
     UserProfile.objects.update_or_create(user=user, defaults={'organization': org})
     BrandVoiceSettings.objects.get_or_create(organization=org)
     return org
+
+
+# --- Workspace admin vs. member access -------------------------------------
+
+ADMIN_ROLES = ('owner',)
+
+
+def get_membership(user):
+    if not user or not getattr(user, 'is_authenticated', False):
+        return None
+    return TeamMember.objects.filter(user=user).select_related('organization').first()
+
+
+def is_workspace_admin(user, membership=None):
+    """Superusers and workspace owners manage accounts and users."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser:
+        return True
+    membership = membership or get_membership(user)
+    # A user without any membership gets their own workspace (as owner) on
+    # first use, see resolve_user_organization().
+    return membership is None or membership.role in ADMIN_ROLES
+
+
+def member_account_ids(user):
+    """
+    None for admins (no restriction); otherwise the ids of the social
+    accounts an admin assigned to this member.
+    """
+    membership = get_membership(user)
+    if is_workspace_admin(user, membership):
+        return None
+    through = TeamMember.assigned_accounts.through
+    return list(
+        through.objects.filter(
+            teammember_id=membership.pk,
+            socialaccount__organization_id=membership.organization_id,
+        ).values_list('socialaccount_id', flat=True)
+    )
+
+
+try:  # DRF permission class
+    from rest_framework.permissions import BasePermission
+
+    class IsWorkspaceAdmin(BasePermission):
+        message = 'Only a workspace admin can do this. Ask your admin.'
+
+        def has_permission(self, request, view):
+            return is_workspace_admin(request.user)
+except ImportError:  # pragma: no cover
+    pass

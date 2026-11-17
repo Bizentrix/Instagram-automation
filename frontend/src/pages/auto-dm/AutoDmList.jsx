@@ -5,6 +5,7 @@ import automationService, { formatAutomationError } from '../../services/automat
 import { useToast } from '../../context/ToastContext';
 import { ChannelBrandIcon } from '../../config/channelsConfig';
 import { initialsAvatar } from '../../config/avatar';
+import { resolveMediaUrl } from '../../services/contentService';
 
 const FUNNEL = [
   { key: 'comments', label: 'Comments', icon: 'chat_bubble' },
@@ -96,6 +97,23 @@ export default function AutoDmList() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [flows, setFlows] = useState([]);
+  const [livePosts, setLivePosts] = useState({});
+
+  // fresh thumbnails for flows limited to specific posts (Instagram image links expire)
+  useEffect(() => {
+    const accIds = Array.from(new Set(flows.filter((f) => f.post_ids?.length && f.account?.id).map((f) => f.account.id)));
+    if (!accIds.length) return undefined;
+    let cancelled = false;
+    Promise.all(accIds.map((id) => automationService.getDmFlowPosts(id).then((d) => d.results || []).catch(() => [])))
+      .then((lists) => {
+        if (cancelled) return;
+        const map = {};
+        lists.flat().forEach((p) => { if (p?.id) map[p.id] = p; });
+        setLivePosts(map);
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flows.map((f) => `${f.id}:${(f.post_ids || []).join(',')}`).join('|')]);
   const [setup, setSetup] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -208,7 +226,7 @@ export default function AutoDmList() {
                     <button type="button" onClick={() => navigate(`/auto-dm/${f.id}`)} className="text-[15px] font-bold text-on-surface hover:text-primary truncate block text-left cursor-pointer">{f.name}</button>
                     <p className="text-xs text-on-surface-variant truncate">
                       {acc ? (acc.platform === 'instagram' ? `@${acc.username.replace(/^@/, '')}` : acc.display_name || acc.username) : 'All accounts'} ·{' '}
-                      {f.post_ids?.length ? `${f.post_ids.length} post${f.post_ids.length > 1 ? 's' : ''}` : 'Any post'}
+                      {f.post_ids?.length ? `Only on ${f.post_ids.length} post${f.post_ids.length > 1 ? 's' : ''}` : 'Any post'}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {(f.keywords || []).map((k) => (
@@ -221,6 +239,31 @@ export default function AutoDmList() {
                     <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.is_active ? 'left-[22px]' : 'left-0.5'}`} />
                   </button>
                 </div>
+                {f.post_ids?.length > 0 && (
+                  <div className="mx-4 mb-3 flex flex-wrap gap-2">
+                    {(f.posts?.length ? f.posts : f.post_ids.map((id) => ({ id }))).slice(0, 3).map((p) => {
+                      const fresh = livePosts[p.id] || {};
+                      const image = fresh.image || p.image;
+                      const link = fresh.permalink || p.permalink;
+                      const Tag = link ? 'a' : 'div';
+                      return (
+                        <Tag key={p.id} {...(link ? { href: link, target: '_blank', rel: 'noreferrer' } : {})}
+                          title={link ? 'Open this post on Instagram' : undefined}
+                          className="flex items-center gap-2 p-1.5 pr-3 rounded-xl border border-outline-variant/35 bg-surface-container-low/60 hover:border-primary/50 min-w-0 flex-1 basis-[220px]">
+                          <span className="w-11 h-11 rounded-lg overflow-hidden bg-surface-container flex-shrink-0">
+                            {image ? <img src={resolveMediaUrl(image)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              : <span className="w-full h-full flex items-center justify-center material-symbols-outlined text-[18px] text-on-surface-variant">image</span>}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-primary">Works on this post</span>
+                            <span className="block text-[12.5px] text-on-surface truncate">{fresh.caption || p.caption || 'Post'}</span>
+                          </span>
+                        </Tag>
+                      );
+                    })}
+                    {f.post_ids.length > 3 && <span className="self-center text-xs text-on-surface-variant">+{f.post_ids.length - 3} more</span>}
+                  </div>
+                )}
                 <div className="mx-4 mb-4 grid grid-cols-5 rounded-xl bg-surface-container-low/70 divide-x divide-outline-variant/25">
                   {FUNNEL.map((s) => (
                     <div key={s.key} className="py-2.5 text-center">

@@ -15,6 +15,7 @@ def _register(client, email='owner@example.com', password='Sunflower#Field92', *
     }, format='json')
 
 
+@override_settings(ALLOW_PUBLIC_SIGNUP=True)
 class AuthSecurityTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -51,7 +52,7 @@ class AuthSecurityTests(TestCase):
         self.assertIn('access', res.data)
 
 
-@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', FRONTEND_URL='https://app.example.com')
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', FRONTEND_URL='https://app.example.com', ALLOW_PUBLIC_SIGNUP=True)
 class PasswordResetTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -85,7 +86,7 @@ class PasswordResetTests(TestCase):
         self.assertEqual(res.status_code, 400)
 
 
-@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', ALLOW_PUBLIC_SIGNUP=True)
 class TeamPermissionTests(TestCase):
     def setUp(self):
         self.owner_client = APIClient()
@@ -122,6 +123,7 @@ class TeamPermissionTests(TestCase):
         self.assertEqual(res.status_code, 400)
 
 
+@override_settings(ALLOW_PUBLIC_SIGNUP=True)
 class FirstCommentAndTimezoneTests(TestCase):
     def setUp(self):
         from apps.social_accounts.models import SocialAccount
@@ -149,3 +151,10 @@ class FirstCommentAndTimezoneTests(TestCase):
         self.assertTrue(_post_first_comment(self.acc, '', post, 'demo_media_1').startswith('demo_comment_'))
         post.first_comment = ''
         self.assertEqual(_post_first_comment(self.acc, '', post, 'demo_media_1'), '')
+
+
+class SignupDisabledTests(TestCase):
+    def test_public_signup_is_off_by_default(self):
+        res = _register(APIClient())
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(User.objects.filter(email='owner@example.com').exists())

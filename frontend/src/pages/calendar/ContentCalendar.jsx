@@ -15,6 +15,8 @@ import {
   QuickSlotScheduleModal,
 } from './CalendarModals';
 import './calendar-fullcalendar.css';
+import AccountAvatars from '../../components/common/AccountAvatars';
+import { accountLabel, scheduledAccounts } from '../../config/accountLabel';
 
 const TIMEZONE_CHOICES = [
   { id: 'Asia/Kolkata', label: 'Kolkata (IST)' },
@@ -1225,15 +1227,11 @@ export default function ContentCalendar() {
                               <span className="text-xs font-bold text-on-surface min-w-[68px] pt-1">
                                 {formatTimeInTz(ev.start, displayTimezone)}
                               </span>
-                              <ChannelBrandIcon
-                                platform={props.platform || 'instagram'}
-                                size={28}
-                                rounded="rounded-lg"
-                              />
+                              <AccountAvatars accounts={scheduledAccounts(props)} size={28} />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-xs font-bold text-on-surface">
-                                    {props.account || props.platform}
+                                    {scheduledAccounts(props).map(accountLabel).join(' · ') || props.platform}
                                   </span>
                                   <span className="px-2 py-0.5 rounded-full bg-primary/12 text-primary text-[10px] font-bold uppercase">
                                     {props.status}

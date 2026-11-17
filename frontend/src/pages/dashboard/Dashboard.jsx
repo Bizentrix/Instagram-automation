@@ -382,7 +382,7 @@ export default function Dashboard() {
                     step3Done ? 'text-emerald-600' : 'text-outline-variant'
                   }`}
                   style={step3Done ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                  title={step3Done ? 'Active automation rules found' : 'Pending'}
+                  title={step3Done ? 'Auto DM is active' : 'Pending'}
                 >
                   check_circle
                 </span>
@@ -394,11 +394,11 @@ export default function Dashboard() {
             <div>
               <button
                 type="button"
-                onClick={() => navigate('/comments-inbox?tab=automation')}
+                onClick={() => navigate('/auto-dm')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-outline-variant/45 bg-surface-container-low/50 hover:bg-surface-container text-xs font-semibold text-on-surface transition-colors cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[16px]">account_tree</span>
-                <span>Set up automation</span>
+                <span className="material-symbols-outlined text-[16px]">quickreply</span>
+                <span>Set up Auto DM</span>
               </button>
             </div>
           </div>
@@ -604,11 +604,11 @@ export default function Dashboard() {
                   type="button"
                   onClick={() => {
                     setApiModalOpen(false);
-                    navigate('/automation');
+                    navigate('/auto-dm');
                   }}
                   className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold cursor-pointer"
                 >
-                  Open Automation Studio ({automationRulesCount} Active)
+                  Open Auto DM ({automationRulesCount} Active)
                 </button>
               </div>
             </div>

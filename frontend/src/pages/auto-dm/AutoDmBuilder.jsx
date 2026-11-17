@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, useNavigate, useParams } from 'react-router-dom';
 import automationService, { formatAutomationError } from '../../services/automationService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
 import { ChannelBrandIcon } from '../../config/channelsConfig';
 import { initialsAvatar } from '../../config/avatar';
-import { resolveMediaUrl } from '../../services/contentService';
+import contentService, { normalizeMediaAsset, resolveMediaUrl } from '../../services/contentService';
 
 const BTN_MAX = 20;
 
@@ -101,6 +101,99 @@ function Step({ n, icon, title, hint, right, children, last = false, muted = fal
   );
 }
 
+function timeAgo(iso) {
+  if (!iso) return '';
+  const sec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  if (sec < 3600) return `${Math.round(sec / 60)} min ago`;
+  if (sec < 86400) return `${Math.round(sec / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function LiveActivity({ flowId, keyword, accountName, isActive }) {
+  const [data, setData] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const load = useCallback(async (check = false) => {
+    try {
+      if (check) setChecking(true);
+      const d = check ? await automationService.checkDmFlowNow(flowId) : await automationService.getDmFlowActivity(flowId);
+      setData(d);
+    } catch {
+      /* keep the last result */
+    } finally {
+      setChecking(false);
+    }
+  }, [flowId]);
+  useEffect(() => {
+    load(false);
+    const t = setInterval(() => load(false), 15000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const check = data?.checks?.[0];
+  const items = data?.items || [];
+  const STATE = {
+    sent: ['bg-emerald-500', 'text-emerald-700'],
+    failed: ['bg-rose-500', 'text-rose-600'],
+    skipped: ['bg-outline-variant', 'text-on-surface-variant'],
+  };
+  return (
+    <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-bold text-on-surface flex items-center gap-1.5">
+          <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-outline-variant'}`} />
+          Live activity
+        </p>
+        <button type="button" onClick={() => load(true)} disabled={checking || !isActive}
+          className="h-8 px-3 rounded-lg border border-outline-variant/50 text-xs font-semibold hover:bg-surface-container disabled:opacity-50 cursor-pointer inline-flex items-center gap-1">
+          <span className={`material-symbols-outlined text-[16px] ${checking ? 'animate-spin' : ''}`}>refresh</span>
+          {checking ? 'Checking…' : 'Check now'}
+        </button>
+      </div>
+      <p className="text-[11.5px] text-on-surface-variant">
+        {!isActive ? 'The flow is paused — turn it Live to start answering comments.'
+          : check ? (check.ok ? `SocialSync checks new comments every 30 seconds · last check ${timeAgo(check.at)}.` : '')
+            : 'SocialSync checks new comments every 30 seconds.'}
+      </p>
+      {check && !check.ok && check.error && (
+        <p className="flex gap-1.5 text-[11.5px] text-rose-700 bg-rose-500/8 rounded-lg p-2">
+          <span className="material-symbols-outlined text-[16px]">error</span>{check.error}
+        </p>
+      )}
+      {data?.own_comment && (
+        <p className="flex gap-1.5 text-[11.5px] text-amber-900 bg-amber-500/12 rounded-lg p-2 leading-snug">
+          <span className="material-symbols-outlined text-[16px]">info</span>
+          <span>You commented “{data.own_comment.text}” from <b>@{String(data.own_comment.account || accountName || '').replace(/^@/, '')}</b> itself. Instagram never lets an account DM itself — comment from a <b>different</b> Instagram account to test.</span>
+        </p>
+      )}
+      {items.length === 0 ? (
+        <div className="rounded-xl bg-surface-container-low p-3 text-[12px] text-on-surface-variant space-y-1.5">
+          <p className="font-semibold text-on-surface">No comments yet. To test:</p>
+          <p>1. Open the post on Instagram from <b>another</b> account (a friend’s or a second account).</p>
+          <p>2. Comment <b className="uppercase">{keyword || 'link'}</b>.</p>
+          <p>3. Wait up to 30 seconds — the DM arrives in Messages (or Message requests).</p>
+        </div>
+      ) : (
+        <ul className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+          {items.map((it) => {
+            const [dot, tone] = STATE[it.state] || STATE.skipped;
+            return (
+              <li key={it.id} className="flex items-start gap-2 text-xs">
+                <span className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${dot}`} />
+                <span className="min-w-0 flex-1">
+                  <span className="font-semibold text-on-surface">@{String(it.username || '').replace(/^@/, '')}</span>
+                  <span className="text-on-surface-variant"> · “{it.text}” · {timeAgo(it.at)}</span>
+                  <span className={`block ${tone}`}>{it.message}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Q({ n, title, hint, children }) {
   return (
     <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest shadow-sm p-4 space-y-3">
@@ -160,10 +253,50 @@ function ButtonLabel({ value, onChange, label = 'Button text' }) {
 const KIND_ICON = { file: 'picture_as_pdf', image: 'image', video: 'movie', audio: 'music_note' };
 const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
 
+const dmFileUrl = (file) => (file?.path ? resolveMediaUrl(`/media/${String(file.path).replace(/^\/+/, '')}`) : '');
+const DM_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.mp3,.m4a,.aac,.wav';
+
+function LibraryPicker({ onPick, onClose }) {
+  const [items, setItems] = useState(null);
+  useEffect(() => {
+    contentService.getMediaFiles('image')
+      .then((d) => setItems((d.results || d || []).map(normalizeMediaAsset).filter((m) => m && m.fileType === 'image')))
+      .catch(() => setItems([]));
+  }, []);
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div role="dialog" aria-modal="true" className="relative w-full max-w-2xl max-h-[85vh] rounded-2xl bg-surface-container-lowest shadow-2xl flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-outline-variant/30">
+          <h3 className="text-base font-bold text-on-surface flex items-center gap-2"><span className="material-symbols-outlined text-primary text-[20px]">photo_library</span>Pick an image from your library</h3>
+          <button type="button" onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-lg hover:bg-surface-container flex items-center justify-center cursor-pointer"><span className="material-symbols-outlined text-[20px]">close</span></button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4">
+          {items === null ? (
+            <p className="text-sm text-on-surface-variant text-center p-6">Loading…</p>
+          ) : items.length === 0 ? (
+            <p className="text-sm text-on-surface-variant text-center p-6">No images in your Content Library yet.</p>
+          ) : (
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {items.map((m) => (
+                <button key={m.id} type="button" onClick={() => onPick(m)} title={m.filename}
+                  className="aspect-square rounded-lg overflow-hidden bg-surface-container hover:ring-[3px] hover:ring-primary cursor-pointer">
+                  <img src={m.thumbnailUrl || m.fileUrl} alt="" className="w-full h-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FileAttach({ file, onChange }) {
   const { showToast } = useToast();
   const [busy, setBusy] = useState(0);
   const [drag, setDrag] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
   const inputRef = React.useRef(null);
   const upload = async (f) => {
     if (!f) return;
@@ -171,49 +304,88 @@ function FileAttach({ file, onChange }) {
     try {
       const info = await automationService.uploadDmFile(f, (e) => e.total && setBusy(Math.max(1, Math.round((e.loaded / e.total) * 100))));
       onChange(info);
-      showToast('File attached', 'success');
+      showToast(info?.kind === 'image' ? 'Image added — it will be sent in the DM' : 'File attached', 'success');
     } catch (e) {
       showToast(formatAutomationError(e, 'Could not upload this file'), 'error');
     } finally {
       setBusy(0);
     }
   };
+  const pickFromLibrary = async (m) => {
+    setLibOpen(false);
+    setBusy(1);
+    try {
+      const blob = await fetch(m.fileUrl).then((r) => { if (!r.ok) throw new Error('download'); return r.blob(); });
+      const name = m.filename && /\.(jpe?g|png|webp)$/i.test(m.filename) ? m.filename : `image.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`;
+      await upload(new File([blob], name, { type: blob.type || 'image/jpeg' }));
+    } catch {
+      setBusy(0);
+      showToast('Could not use that image. Try uploading it instead.', 'error');
+    }
+  };
+  const input = <input ref={inputRef} type="file" hidden accept={DM_ACCEPT} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />;
+  const picker = libOpen && <LibraryPicker onPick={pickFromLibrary} onClose={() => setLibOpen(false)} />;
+
   if (file?.path) {
+    const url = dmFileUrl(file);
     return (
       <div className="flex items-center gap-3 p-2.5 rounded-xl border border-outline-variant/50 bg-surface-container-low">
-        <span className="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-          <span className="material-symbols-outlined text-[22px]">{KIND_ICON[file.kind] || 'attach_file'}</span>
-        </span>
+        {file.kind === 'image' ? (
+          <a href={url} target="_blank" rel="noreferrer" className="w-20 h-20 rounded-lg overflow-hidden bg-surface-container flex-shrink-0">
+            <img src={url} alt="" className="w-full h-full object-cover" />
+          </a>
+        ) : file.kind === 'video' ? (
+          <video src={url} muted className="w-20 h-20 rounded-lg object-cover bg-black flex-shrink-0" />
+        ) : (
+          <span className="w-12 h-12 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
+            <span className="material-symbols-outlined text-[24px]">{KIND_ICON[file.kind] || 'attach_file'}</span>
+          </span>
+        )}
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-on-surface truncate">{file.name}</span>
           <span className="block text-[11.5px] text-on-surface-variant capitalize">{file.kind === 'file' ? 'PDF' : file.kind} · {fmtSize(file.size)}</span>
+          <span className="block text-[11.5px] text-emerald-700 mt-0.5">✓ This {file.kind === 'file' ? 'PDF' : file.kind} is sent in the DM</span>
         </span>
-        <button type="button" onClick={() => inputRef.current?.click()} className="text-xs font-semibold text-primary hover:underline cursor-pointer">Replace</button>
+        <span className="flex flex-col items-end gap-1">
+          <button type="button" onClick={() => inputRef.current?.click()} className="text-xs font-semibold text-primary hover:underline cursor-pointer">Replace</button>
+          <button type="button" onClick={() => setLibOpen(true)} className="text-xs font-semibold text-primary hover:underline cursor-pointer">From library</button>
+        </span>
         <button type="button" aria-label="Remove file" onClick={() => onChange(null)} className="w-8 h-8 rounded-lg text-on-surface-variant hover:text-rose-600 hover:bg-rose-500/8 flex items-center justify-center cursor-pointer">
           <span className="material-symbols-outlined text-[18px]">delete</span>
         </button>
-        <input ref={inputRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.mp3,.m4a,.aac,.wav" onChange={(e) => upload(e.target.files?.[0])} />
+        {input}{picker}
       </div>
     );
   }
   return (
-    <div
-      onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-      onDragLeave={() => setDrag(false)}
-      onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files?.[0]); }}
-      onClick={() => !busy && inputRef.current?.click()}
-      className={`flex items-center gap-3 p-3 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${drag ? 'border-primary bg-primary/6' : 'border-outline-variant/50 hover:border-primary/60'}`}>
-      <span className="material-symbols-outlined text-[24px] text-primary">{busy ? 'progress_activity' : 'upload_file'}</span>
-      <span className="text-sm">
-        <span className="block font-semibold text-on-surface">{busy ? `Uploading… ${busy}%` : 'Attach a file (optional)'}</span>
-        <span className="block text-[11.5px] text-on-surface-variant">Drop or click · PDF, JPG/PNG (8 MB), MP4 video or audio (25 MB)</span>
-      </span>
-      <input ref={inputRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.mp3,.m4a,.aac,.wav" onChange={(e) => upload(e.target.files?.[0])} />
+    <div className="grid sm:grid-cols-[1fr_auto] gap-2">
+      <div
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files?.[0]); }}
+        onClick={() => !busy && inputRef.current?.click()}
+        className={`flex items-center gap-3 p-3 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${drag ? 'border-primary bg-primary/6' : 'border-outline-variant/50 hover:border-primary/60'}`}>
+        <span className="material-symbols-outlined text-[24px] text-primary">{busy ? 'progress_activity' : 'add_photo_alternate'}</span>
+        <span className="text-sm">
+          <span className="block font-semibold text-on-surface">{busy ? `Uploading… ${busy}%` : 'Upload an image or file'}</span>
+          <span className="block text-[11.5px] text-on-surface-variant">Drop or click · JPG/PNG photo (8 MB), PDF, MP4 video or audio (25 MB)</span>
+        </span>
+      </div>
+      <button type="button" disabled={!!busy} onClick={() => setLibOpen(true)}
+        className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-outline-variant/50 text-sm font-semibold text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50">
+        <span className="material-symbols-outlined text-[20px] text-primary">photo_library</span>From library
+      </button>
+      {input}{picker}
     </div>
   );
 }
 
 function DmFile({ file }) {
+  if (file.kind === 'image') {
+    return (
+      <img src={dmFileUrl(file)} alt="" className="max-w-[70%] max-h-56 rounded-[18px] object-cover border border-white/10" />
+    );
+  }
   return (
     <div className="flex items-center gap-2 rounded-[18px] bg-[#262626] px-3 py-2.5 max-w-[78%]">
       <span className="material-symbols-outlined text-[22px] text-white/80">{KIND_ICON[file.kind] || 'attach_file'}</span>
@@ -341,7 +513,8 @@ export default function AutoDmBuilder() {
   const [keywords, setKeywords] = useState(['link']);
   const [kwInput, setKwInput] = useState('');
   const [postIds, setPostIds] = useState([]);
-  const [postScope, setPostScope] = useState('any');
+  const [postScope, setPostScope] = useState('specific');
+  const [savedPosts, setSavedPosts] = useState([]);
   const [flow, setFlow] = useState(DEFAULT_FLOW);
   const [isActive, setIsActive] = useState(true);
   const [posts, setPosts] = useState([]);
@@ -368,7 +541,9 @@ export default function AutoDmBuilder() {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
-    if (isNew && !accountId && channelAccounts.length) setAccountId(channelAccounts.length > 1 ? 'all' : channelAccounts[0].id);
+    if (isNew && !accountId && channelAccounts.length) {
+      setAccountId((channelAccounts.find((a) => a.platform === 'instagram') || channelAccounts[0]).id);
+    }
   }, [isNew, accountId, channelAccounts]);
 
   useEffect(() => {
@@ -380,6 +555,7 @@ export default function AutoDmBuilder() {
         setAccountId(d.account?.id || 'all');
         setKeywords(d.keywords || []);
         setPostIds(d.post_ids || []);
+        setSavedPosts(d.posts || []);
         setPostScope(d.post_ids?.length ? 'specific' : 'any');
         setFlow(mergeFlow(DEFAULT_FLOW, d.flow));
         setIsActive(d.is_active);
@@ -402,6 +578,12 @@ export default function AutoDmBuilder() {
       .finally(() => setPostsLoading(false));
   }, [accountId, postScope]);
 
+  // latest posts + the saved ones that are older than the latest 24
+  const pickerPosts = useMemo(() => {
+    const ids = new Set(posts.map((p) => p.id));
+    return [...savedPosts.filter((p) => p.id && !ids.has(p.id) && p.image), ...posts];
+  }, [posts, savedPosts]);
+
   const setStep = (key, patch) => setFlow((f) => ({ ...f, [key]: { ...f[key], ...patch } }));
 
   const applyTemplate = (t) => {
@@ -422,7 +604,7 @@ export default function AutoDmBuilder() {
     const list = [];
     if (!accountId) list.push('Choose an account');
     if (!keywords.length) list.push('Add a keyword');
-    if (postScope === 'specific' && accountId !== 'all' && !postIds.length) list.push('Pick at least one post');
+    if (postScope === 'specific' && accountId !== 'all' && !postIds.length) list.push('Pick the post this flow is for (step 2)');
     const hasFile = Boolean(flow.link_dm.file?.path);
     if (flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url)) list.push('The link must start with https://');
     else if (!flow.link_dm.url && !hasFile) list.push('Add a link or attach a file');
@@ -440,6 +622,10 @@ export default function AutoDmBuilder() {
       account_id: accountId,
       keywords,
       post_ids: postScope === 'specific' && !allAccounts ? postIds : [],
+      post_previews: postScope === 'specific' && !allAccounts
+        ? postIds.map((pid) => pickerPosts.find((p) => p.id === pid)).filter(Boolean)
+          .map(({ id: pid, image, caption, permalink, type, timestamp }) => ({ id: pid, image, caption, permalink, type, timestamp }))
+        : [],
       flow,
       is_active: isActive,
     };
@@ -538,7 +724,7 @@ export default function AutoDmBuilder() {
               {channelAccounts.map((a) => {
                 const sel = a.id === accountId;
                 return (
-                  <button key={a.id} type="button" onClick={() => { setAccountId(a.id); setPostIds([]); }}
+                  <button key={a.id} type="button" onClick={() => { if (allAccounts) setPostScope('specific'); setAccountId(a.id); setPostIds([]); setSavedPosts([]); }}
                     className={`flex items-center gap-2 pl-1 pr-3 py-1 rounded-full border text-sm cursor-pointer ${sel ? 'border-primary bg-primary/8 font-semibold text-on-surface' : 'border-outline-variant/45 text-on-surface-variant hover:border-outline-variant'}`}>
                     <span className="relative">
                       <img src={a.profile_picture_url || initialsAvatar(a.display_name || a.username)} alt="" referrerPolicy="no-referrer" className="w-7 h-7 rounded-full object-cover" />
@@ -554,7 +740,77 @@ export default function AutoDmBuilder() {
             </div>
           </Q>
 
-          <Q n={2} title="Which word should people comment?" hint="Type a word and press Enter. Capital letters don't matter: Link, LINK and link pls all work.">
+          <Q n={2} title="Which post?" hint="Pick the post people will comment on. The flow works only on the posts you choose.">
+            {allAccounts ? (
+              <p className="text-[12.5px] text-on-surface-variant p-3 rounded-xl bg-surface-container-low">
+                With <b>All accounts</b> the flow works on every post. Choose one account above to pick a specific post.
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {[['specific', 'grid_view', 'Specific post', 'Only the posts you pick'], ['any', 'public', 'Any post or Reel', 'Every post, including future ones']].map(([v, ic, t, d]) => (
+                    <button key={v} type="button" onClick={() => setPostScope(v)}
+                      className={`flex items-center gap-2.5 p-3 rounded-xl border text-left cursor-pointer ${postScope === v ? 'border-primary bg-primary/6 ring-2 ring-primary/15' : 'border-outline-variant/40 hover:border-outline-variant'}`}>
+                      <span className="material-symbols-outlined text-[20px] text-primary">{ic}</span>
+                      <span><span className="block text-sm font-semibold text-on-surface">{t}</span><span className="block text-[11px] text-on-surface-variant">{d}</span></span>
+                    </button>
+                  ))}
+                </div>
+                {postScope === 'specific' && (
+                  <div className="space-y-2">
+                    {postIds.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {postIds.map((pid) => {
+                          const p = pickerPosts.find((x) => x.id === pid) || { id: pid };
+                          return (
+                            <div key={pid} className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-xl border border-primary/40 bg-primary/5 max-w-full">
+                              <span className="w-10 h-10 rounded-lg overflow-hidden bg-surface-container flex-shrink-0">
+                                {p.image ? <img src={resolveMediaUrl(p.image)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" /> : <span className="w-full h-full flex items-center justify-center material-symbols-outlined text-[18px] text-on-surface-variant">image</span>}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block text-[12.5px] font-semibold text-on-surface truncate max-w-[220px]">{p.caption || 'Selected post'}</span>
+                                <span className="block text-[11px] text-on-surface-variant">{p.timestamp ? new Date(p.timestamp).toLocaleDateString() : 'Flow works on this post'}</span>
+                              </span>
+                              <button type="button" aria-label="Remove post" onClick={() => setPostIds((prev) => prev.filter((x) => x !== pid))}
+                                className="w-6 h-6 rounded-md hover:bg-primary/15 flex items-center justify-center cursor-pointer">
+                                <span className="material-symbols-outlined text-[15px] text-on-surface-variant">close</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {postsLoading ? (
+                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="aspect-square rounded-lg bg-surface-container animate-pulse" />)}</div>
+                    ) : pickerPosts.length === 0 ? (
+                      <p className="text-xs text-on-surface-variant p-3 rounded-lg bg-surface-container-low">No posts found for this account yet.</p>
+                    ) : (
+                      <>
+                        <p className="text-[11.5px] text-on-surface-variant">{postIds.length ? 'Tap another post to add it, or tap a selected one to remove it.' : 'Tap the post to use:'}</p>
+                        <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-64 overflow-y-auto pr-1">
+                          {pickerPosts.map((p) => {
+                            const sel = postIds.includes(p.id);
+                            return (
+                              <button key={p.id} type="button" title={p.caption}
+                                onClick={() => setPostIds((prev) => (sel ? prev.filter((x) => x !== p.id) : [...prev, p.id]))}
+                                className={`relative aspect-square rounded-lg overflow-hidden bg-surface-container cursor-pointer ${sel ? 'ring-[3px] ring-primary' : 'hover:opacity-90'}`}>
+                                {p.image ? <img src={resolveMediaUrl(p.image)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                  : <span className="w-full h-full flex items-center justify-center p-1 text-[9px] text-on-surface-variant leading-tight">{p.caption || 'Post'}</span>}
+                                {(p.type === 'video' || p.type === 'reel') && <span className="absolute top-1 right-1 material-symbols-outlined text-white text-[16px] drop-shadow">movie</span>}
+                                {sel && <span className="absolute top-1 left-1 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center"><span className="material-symbols-outlined text-[14px]">check</span></span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </Q>
+
+          <Q n={3} title="Which word should people comment?" hint="Type a word and press Enter. Capital letters don't matter: Link, LINK and link pls all work.">
             <div className="flex flex-wrap items-center gap-1.5 min-h-11 px-2 py-1.5 rounded-xl border border-outline-variant/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
               {keywords.map((k) => (
                 <span key={k} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-primary/10 text-primary text-sm font-semibold">
@@ -572,7 +828,7 @@ export default function AutoDmBuilder() {
             </div>
           </Q>
 
-          <Q n={3} title="What should they get?" hint="A link, a file, or both.">
+          <Q n={4} title="What should they get?" hint="A link, an image (or PDF/video), or both. Add just an image to send only the picture.">
             <div className={`flex items-center rounded-xl border focus-within:ring-2 focus-within:ring-primary/15 ${flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url) ? 'border-rose-400' : 'border-outline-variant/50 focus-within:border-primary'}`}>
               <span className="material-symbols-outlined text-[18px] text-on-surface-variant pl-3">link</span>
               <input value={flow.link_dm.url} onChange={(e) => setStep('link_dm', { url: e.target.value.trim() })} placeholder="Paste your link, e.g. https://your-site.com/offer"
@@ -581,7 +837,21 @@ export default function AutoDmBuilder() {
             <FileAttach file={flow.link_dm.file} onChange={(f) => setStep('link_dm', { file: f })} />
           </Q>
 
-          <Q n={4} title="How should the DM arrive?" hint="Both reach everyone — new people find it in Instagram → Messages → Requests.">
+
+          {/* ---------------- Advanced (optional) */}
+          <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest">
+            <button type="button" onClick={() => setShowAdvanced((v) => !v)} className="w-full flex items-center gap-2 px-4 py-3 text-left cursor-pointer">
+              <span className="material-symbols-outlined text-[20px] text-on-surface-variant">tune</span>
+              <span className="flex-1">
+                <span className="block text-sm font-semibold text-on-surface">Customize messages (optional)</span>
+                <span className="block text-[11.5px] text-on-surface-variant">How the DM arrives, public reply, DM text, button names…</span>
+              </span>
+              <span className="material-symbols-outlined text-on-surface-variant">{showAdvanced ? 'expand_less' : 'expand_more'}</span>
+            </button>
+            {showAdvanced && (
+              <div className="px-4 pb-4 space-y-5 border-t border-outline-variant/25 pt-4">
+                <section className="space-y-2">
+                  <p className="text-sm font-semibold text-on-surface">How should the DM arrive?</p>
             <div className="grid sm:grid-cols-2 gap-2.5">
               {[
                 [false, 'bolt', 'Instantly', 'Recommended', 'The link is in the very first DM — even people who never messaged you get it without tapping anything.'],
@@ -607,20 +877,7 @@ export default function AutoDmBuilder() {
                 Meta isn't sending button taps to SocialSync yet — choose “Instantly” for now.
               </p>
             )}
-          </Q>
-
-          {/* ---------------- Advanced (optional) */}
-          <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest">
-            <button type="button" onClick={() => setShowAdvanced((v) => !v)} className="w-full flex items-center gap-2 px-4 py-3 text-left cursor-pointer">
-              <span className="material-symbols-outlined text-[20px] text-on-surface-variant">tune</span>
-              <span className="flex-1">
-                <span className="block text-sm font-semibold text-on-surface">Customize messages (optional)</span>
-                <span className="block text-[11.5px] text-on-surface-variant">Public reply, DM text, button names, which posts…</span>
-              </span>
-              <span className="material-symbols-outlined text-on-surface-variant">{showAdvanced ? 'expand_less' : 'expand_more'}</span>
-            </button>
-            {showAdvanced && (
-              <div className="px-4 pb-4 space-y-5 border-t border-outline-variant/25 pt-4">
+                </section>
                 <section className="space-y-2">
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-semibold text-on-surface">Public reply under their comment</p>
@@ -692,46 +949,6 @@ export default function AutoDmBuilder() {
                   </label>
                 </section>
 
-                {!allAccounts && (
-                  <section className="space-y-2">
-                    <p className="text-sm font-semibold text-on-surface">On which posts?</p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {[['any', 'public', 'Any post or Reel', 'Including future posts'], ['specific', 'grid_view', 'Specific posts', 'Choose from your feed']].map(([v, ic, t, d]) => (
-                        <button key={v} type="button" onClick={() => setPostScope(v)}
-                          className={`flex items-center gap-2.5 p-3 rounded-xl border text-left cursor-pointer ${postScope === v ? 'border-primary bg-primary/6' : 'border-outline-variant/40 hover:border-outline-variant'}`}>
-                          <span className="material-symbols-outlined text-[20px] text-primary">{ic}</span>
-                          <span><span className="block text-sm font-semibold text-on-surface">{t}</span><span className="block text-[11px] text-on-surface-variant">{d}</span></span>
-                        </button>
-                      ))}
-                    </div>
-              {postScope === 'specific' && (
-                      <div className="mt-2.5">
-                        {postsLoading ? (
-                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="aspect-square rounded-lg bg-surface-container animate-pulse" />)}</div>
-                        ) : posts.length === 0 ? (
-                          <p className="text-xs text-on-surface-variant p-3 rounded-lg bg-surface-container-low">No posts found for this account yet.</p>
-                        ) : (
-                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-64 overflow-y-auto pr-1">
-                            {posts.map((p) => {
-                              const sel = postIds.includes(p.id);
-                              return (
-                                <button key={p.id} type="button" title={p.caption}
-                                  onClick={() => setPostIds((prev) => (sel ? prev.filter((x) => x !== p.id) : [...prev, p.id]))}
-                                  className={`relative aspect-square rounded-lg overflow-hidden bg-surface-container cursor-pointer ${sel ? 'ring-[3px] ring-primary' : 'hover:opacity-90'}`}>
-                                  {p.image ? <img src={resolveMediaUrl(p.image)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                                    : <span className="w-full h-full flex items-center justify-center p-1 text-[9px] text-on-surface-variant leading-tight">{p.caption || 'Post'}</span>}
-                                  {(p.type === 'video' || p.type === 'reel') && <span className="absolute top-1 right-1 material-symbols-outlined text-white text-[16px] drop-shadow">movie</span>}
-                                  {sel && <span className="absolute top-1 left-1 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center"><span className="material-symbols-outlined text-[14px]">check</span></span>}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                        {postIds.length > 0 && <p className="mt-1.5 text-xs text-primary font-semibold">{postIds.length} selected</p>}
-                      </div>
-                    )}
-                  </section>
-                )}
               </div>
             )}
           </div>
@@ -739,10 +956,12 @@ export default function AutoDmBuilder() {
 
         {/* ---------------- Preview + test */}
         <div className="lg:sticky lg:top-4 self-start space-y-4">
+          {!isNew && <LiveActivity flowId={id} keyword={keywords[0]} accountName={account?.username} isActive={isActive} />}
           <PhonePreview account={account} keywords={keywords} flow={flow} tab={previewTab} setTab={setPreviewTab} />
 
           <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4 space-y-2.5">
-            <p className="text-sm font-bold text-on-surface flex items-center gap-1.5"><span className="material-symbols-outlined text-[18px] text-primary">science</span>Test this flow</p>
+            <p className="text-sm font-bold text-on-surface flex items-center gap-1.5"><span className="material-symbols-outlined text-[18px] text-primary">science</span>Try a comment</p>
+            <p className="text-[11.5px] text-on-surface-variant -mt-1">Checks if a comment matches your word. No DM is sent.</p>
             <div className="flex gap-2">
               <input value={testText} onChange={(e) => setTestText(e.target.value)} placeholder={`Try a comment, e.g. ${keywords[0] || 'link'}`}
                 onKeyDown={(e) => e.key === 'Enter' && runTest()}
@@ -759,31 +978,6 @@ export default function AutoDmBuilder() {
             )}
           </div>
 
-          {!isNew && (
-            <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4">
-              <p className="text-sm font-bold text-on-surface mb-2">Recent activity</p>
-              {runs.length === 0 ? (
-                <p className="text-xs text-on-surface-variant">Nobody has triggered this flow yet.</p>
-              ) : (
-                <ul className="space-y-2 max-h-72 overflow-y-auto">
-                  {runs.slice(0, 20).map((r) => (
-                    <li key={r.id} className="flex items-start gap-2 text-xs">
-                      <span className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${r.stage === 'failed' ? 'bg-rose-500' : ['link_sent', 'link_opened'].includes(r.stage) ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                      <span className="min-w-0 flex-1">
-                        <span className="font-semibold text-on-surface">@{r.username}</span>
-                        <span className="text-on-surface-variant"> · “{r.comment}”</span>
-                        <span className="block text-on-surface-variant">{r.stage_label}{r.is_test ? ' (test)' : ''} · {new Date(r.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
-                        {r.error && <span className="block text-rose-600">{r.error}</span>}
-                        {r.stage === 'dm_sent' && !r.error && (
-                          <span className="block text-amber-700">Delivered — waiting for their tap. People who never messaged you find it in Instagram → Messages → Requests.</span>
-                        )}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
         </div>
       </div>
 

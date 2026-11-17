@@ -369,6 +369,39 @@ class HideCommentView(views.APIView):
         return Response(CommentSerializer(comment).data, status=status.HTTP_200_OK)
 
 
+class CommentPostPreviewsView(views.APIView):
+    """
+    GET /api/comments/post-previews/?comment_ids=1,2,3
+    The post each comment was made on (picture, caption, link), keyed by post_id.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from .meta_comments_service import get_post_preview
+        org = resolve_user_organization(request.user)
+        ids = [int(x) for x in str(request.query_params.get('comment_ids') or '').split(',') if x.strip().isdigit()][:60]
+        out = {}
+        comments = (Comment.objects.filter(organization=org, pk__in=ids)
+                    .select_related('social_account', 'content_post'))
+        for c in comments:
+            pid = str(c.post_id or '')
+            if not pid or pid in out:
+                continue
+            preview = get_post_preview(c.social_account, pid) or {}
+            if not preview.get('image') and c.content_post:
+                item = c.content_post.media_items.select_related('media_file').first()
+                mf = item.media_file if item else None
+                if mf:
+                    img = (mf.thumbnail.url if mf.thumbnail else '') or (mf.file.url if mf.file else '') or mf.external_url
+                    preview = {**preview, 'image': img}
+                if not preview.get('caption'):
+                    preview['caption'] = (c.content_post.caption_text or '')[:300]
+            if not preview.get('caption') and c.post_title and c.post_title not in ('Instagram Post', 'Facebook Post'):
+                preview['caption'] = c.post_title
+            out[pid] = {'id': pid, **preview}
+        return Response({'posts': out})
+
+
 class DeleteCommentView(views.APIView):
     """DELETE /api/comments/<int:pk>/ or POST /api/comments/<int:pk>/delete/ -> deletes via Meta Graph API."""
     permission_classes = [permissions.IsAuthenticated]

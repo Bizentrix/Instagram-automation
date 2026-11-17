@@ -78,6 +78,11 @@ DEFAULT_PERMISSIONS = [
 
 # DM automation (Comment-to-DM flows) needs messaging permissions. They are only requested when
 # META_ENABLE_MESSAGING=True, because Meta rejects the whole login if the app has not added them yet.
+# Deleting Instagram posts needs instagram_manage_contents. Turn on with META_ENABLE_POST_DELETE=True
+# only after adding that permission to the Meta app (otherwise Meta rejects the login).
+if str(os.getenv("META_ENABLE_POST_DELETE", "False")).lower() in ("1", "true", "yes"):
+    LOGIN_SCOPES = LOGIN_SCOPES + ["instagram_manage_contents"]
+
 if str(os.getenv("META_ENABLE_MESSAGING", "False")).lower() in ("1", "true", "yes"):
     LOGIN_SCOPES = LOGIN_SCOPES + ["instagram_manage_messages", "pages_messaging"]
     INSTAGRAM_DIRECT_SCOPES = INSTAGRAM_DIRECT_SCOPES + ["instagram_business_manage_messages"]

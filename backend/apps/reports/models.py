@@ -2,9 +2,17 @@ from django.db import models
 from django.contrib.auth.models import User
 from apps.accounts.models import Organization
 from apps.social_accounts.models import SocialAccount
+from apps.accounts import scoping as _scoping
+
+
+
+class ReportScopedManager(_scoping.AccountScopedManager):
+    def scope_q(self, scope):
+        return _scoping.m2m_all_allowed_q(Report, 'accounts', scope, owner_field='generated_by')
 
 
 class Report(models.Model):
+    objects = ReportScopedManager()
     FORMAT_CHOICES = (
         ('pdf', 'PDF Document'),
         ('xlsx', 'Excel Spreadsheet'),

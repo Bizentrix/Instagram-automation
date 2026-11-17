@@ -6,10 +6,9 @@ import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
-const DEFAULT_AVATAR = initialsAvatar('SocialSync');
 
 export default function SettingsProfile() {
-  const { user, logout } = useAuth();
+  const { user, logout, isAdmin } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -58,8 +57,7 @@ export default function SettingsProfile() {
         setBrandVoice(org.brand_voice || '');
         setMembers(teamList);
 
-        const ownerOrFirst = teamList.find((m) => m.role === 'owner') || teamList[0];
-        const fallbackName = user?.name || ownerOrFirst?.name || '';
+        const fallbackName = user?.name || '';
         if (fallbackName) {
           setProfileName((prev) => prev || fallbackName);
         }
@@ -78,11 +76,13 @@ export default function SettingsProfile() {
     e.preventDefault();
     setIsSaving(true);
     try {
-      const { data } = await api.patch('/api/auth/team/', {
-        profile_name: profileName.trim(),
-        organization_name: organizationName.trim(),
-        brand_voice: brandVoice.trim(),
-      });
+      // Only admins can change workspace-wide settings.
+      const payload = { profile_name: profileName.trim() };
+      if (isAdmin) {
+        payload.organization_name = organizationName.trim();
+        payload.brand_voice = brandVoice.trim();
+      }
+      const { data } = await api.patch('/api/auth/team/', payload);
       if (avatarUrl) {
         await api.patch('/api/auth/profile/', { avatar_url: avatarUrl.trim() });
       }
@@ -90,7 +90,7 @@ export default function SettingsProfile() {
       if (data?.organization?.brand_voice !== undefined) {
         setBrandVoice(data.organization.brand_voice);
       }
-      setNotification('Workspace, profile, and brand voice saved!');
+      setNotification(isAdmin ? 'Workspace, profile, and brand voice saved!' : 'Profile saved!');
       showToast('Settings saved successfully!', 'success');
       setTimeout(() => setNotification(''), 3500);
       await refreshWorkspaceData();
@@ -198,8 +198,7 @@ export default function SettingsProfile() {
     }
   };
 
-  const activeOwner = members.find((m) => m.role === 'owner') || members[0];
-  const displayEmail = user?.email || activeOwner?.email || 'Not signed in';
+  const displayEmail = user?.email || (user?.username ? `@${user.username}` : '');
 
   const getRoleBadge = (role) => {
     switch (role?.toLowerCase()) {
@@ -216,7 +215,12 @@ export default function SettingsProfile() {
 
   return (
     <div className="flex flex-col w-full space-y-space-xl max-w-5xl">
-      <PageHeader title="Settings" subtitle={<>Your profile, the {organizationName} workspace, brand voice for AI and team members.</>} />
+      <PageHeader
+        title="Settings"
+        subtitle={isAdmin
+          ? <>Your profile, the {organizationName} workspace, brand voice for AI and team members.</>
+          : <>Your profile and password.</>}
+      />
 
       {notification && (
         <div className="p-3.5 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed font-label-md text-label-md flex items-center gap-2 shadow-xs">
@@ -229,19 +233,19 @@ export default function SettingsProfile() {
       <form onSubmit={handleSaveWorkspace} className="space-y-space-xl">
         <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-5">
           <h2 className="font-headline-md text-headline-md text-on-surface font-bold">
-            User Profile &amp; Workspace Identity
+            {isAdmin ? <>User Profile &amp; Workspace Identity</> : 'Your Profile'}
           </h2>
 
           <div className="flex items-center gap-4">
             <img
               alt="Avatar"
               className="w-16 h-16 rounded-full object-cover ring-2 ring-primary-container"
-              src={avatarUrl || user?.avatar || DEFAULT_AVATAR}
+              src={avatarUrl || user?.avatar || initialsAvatar(profileName || user?.name || user?.username)}
               onError={(e) => { e.currentTarget.src = initialsAvatar(profileName || user?.name); }}
             />
             <div>
               <p className="font-label-md text-label-md font-bold text-on-surface">
-                {profileName || activeOwner?.name || 'Workspace Owner'}
+                {profileName || user?.name || user?.username}
               </p>
               <p className="font-caption text-caption text-on-surface-variant">{displayEmail}</p>
             </div>
@@ -269,7 +273,9 @@ export default function SettingsProfile() {
                 type="text"
                 value={organizationName}
                 onChange={(e) => setOrganizationName(e.target.value)}
-                className="w-full p-2.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest font-body-sm text-body-sm focus:outline-none focus:border-primary"
+                disabled={!isAdmin}
+                title={isAdmin ? undefined : 'Only your admin can change this'}
+                className="w-full p-2.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest font-body-sm text-body-sm focus:outline-none focus:border-primary disabled:bg-surface-container-low disabled:text-on-surface-variant disabled:cursor-not-allowed"
               />
             </div>
 
@@ -280,7 +286,8 @@ export default function SettingsProfile() {
               <input
                 type="email"
                 disabled
-                value={displayEmail}
+                value={user?.email || ''}
+                placeholder="No email set"
                 className="w-full p-2.5 rounded-lg border border-outline-variant/20 bg-surface-container-low text-on-surface-variant font-body-sm text-body-sm cursor-not-allowed"
               />
             </div>
@@ -298,10 +305,29 @@ export default function SettingsProfile() {
               className="w-full p-2.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest font-body-sm text-body-sm focus:outline-none focus:border-primary"
             />
           </div>
+
+          {!isAdmin && (
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="px-4 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {isSaving ? 'Saving...' : 'Save Profile'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="px-3 py-2 rounded-lg text-error hover:bg-error-container/30 font-label-md text-label-md font-semibold cursor-pointer transition-colors"
+              >
+                Sign Out
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Brand Voice AI Guidelines */}
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-4">
+        {/* Brand Voice AI Guidelines (admins only) */}
+        {isAdmin && <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="font-headline-md text-headline-md text-on-surface font-bold flex items-center gap-2">
@@ -341,11 +367,11 @@ export default function SettingsProfile() {
               Sign Out
             </button>
           </div>
-        </div>
+        </div>}
       </form>
 
-      {/* Team Member Management Section */}
-      <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-5">
+      {/* Team Member Management Section (admins only) */}
+      {isAdmin && <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-5">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-headline-md text-headline-md text-on-surface font-bold flex items-center gap-2">
@@ -497,7 +523,7 @@ export default function SettingsProfile() {
             );
           })}
         </div>
-      </div>
+      </div>}
 
       {/* Security & Password Change Section */}
       <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-4">

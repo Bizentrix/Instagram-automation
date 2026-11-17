@@ -295,6 +295,49 @@ def build_schedule_confirmation(scheduled_dt: datetime, tz_name: str, primary_ac
     }
 
 
+def _clean_audio(raw) -> dict:
+    """Song chosen in the composer (Instagram Audio API): keep only known fields."""
+    if not isinstance(raw, dict) or not str(raw.get('id') or '').strip():
+        return {}
+    out = {'id': str(raw['id']).strip()[:64]}
+    for key in ('title', 'artist', 'cover'):
+        if raw.get(key):
+            out[key] = str(raw[key])[:500]
+    try:
+        out['duration_ms'] = int(raw.get('duration_ms') or 0)
+    except (TypeError, ValueError):
+        out['duration_ms'] = 0
+    return out
+
+
+def _clean_usernames(raw) -> list:
+    out = []
+    for u in raw if isinstance(raw, (list, tuple)) else []:
+        name = str(u or '').strip().lstrip('@').lower()
+        if name and len(name) <= 30 and all(c.isalnum() or c in '._' for c in name) and name not in out:
+            out.append(name)
+    return out
+
+
+def _clean_user_tags(raw) -> list:
+    """People tagged on photos: [{username, x, y, media_index}] with x/y between 0 and 1."""
+    out = []
+    for t in raw if isinstance(raw, (list, tuple)) else []:
+        if not isinstance(t, dict):
+            continue
+        names = _clean_usernames([t.get('username')])
+        if not names:
+            continue
+        try:
+            x = min(max(float(t.get('x', 0.5)), 0.0), 1.0)
+            y = min(max(float(t.get('y', 0.5)), 0.0), 1.0)
+            idx = max(int(t.get('media_index') or 0), 0)
+        except (TypeError, ValueError):
+            continue
+        out.append({'username': names[0], 'x': round(x, 4), 'y': round(y, 4), 'media_index': idx})
+    return out[:40]
+
+
 def _attach_media_to_post(post: Post, org, media_ids=None, media_id=None):
     ids = []
     if isinstance(media_ids, (list, tuple)):
@@ -362,8 +405,19 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
         format_type = 'reel' if format_type in ('video', 'reels') else 'feed'
     location = (data.get('location') or '').strip()
     first_comment = (data.get('first_comment') or '').strip()[:2200]
+    audio = _clean_audio(data.get('audio'))
+    user_tags = _clean_user_tags(data.get('user_tags'))
+    collaborators = _clean_usernames(data.get('collaborators'))[:3]
+    location_id = str(data.get('location_id') or '').strip()[:64]
+    if location_id and not location_id.isdigit():
+        location_id = ''
     media_id = data.get('media_id') or data.get('media_asset_id')
     media_ids = data.get('media_ids')
+    several_media = isinstance(media_ids, (list, tuple)) and len(media_ids) > 1
+    if audio and format_type != 'story' and not (several_media and format_type != 'reel'):
+        # Instagram only allows a song on Reels: a single photo/video with a song becomes a Reel.
+        # Several photos stay a swipeable carousel unless "Reel" was chosen (then a slideshow Reel with the song).
+        format_type = 'reel'
     explicit_media_url = (data.get('media_url') or '').strip()
     per_channel_captions = dict(data.get('per_channel_captions') or {})
 
@@ -379,6 +433,9 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
                 is_active=True,
             ).exclude(status='disconnected')
         }
+        from apps.accounts.scoping import current_scope
+        if current_scope() is not None and set(clean_ids) - current_scope().account_ids:
+            return {'error': 'You can only post to the accounts your admin assigned to you.'}, 403
         seen_acc = set()
         for aid in clean_ids:
             if aid in by_id and aid not in seen_acc:
@@ -399,6 +456,14 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
             post.location = location or post.location
             if 'first_comment' in data:
                 post.first_comment = first_comment
+            if 'audio' in data:
+                post.audio = audio
+            if 'user_tags' in data:
+                post.user_tags = user_tags
+            if 'collaborators' in data:
+                post.collaborators = collaborators
+            if 'location_id' in data:
+                post.location_id = location_id
             post.status = 'draft' if mode == 'draft' else ('publishing' if mode == 'now' else 'scheduled')
             post.save()
         else:
@@ -411,9 +476,17 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
                 status='draft' if mode == 'draft' else ('publishing' if mode == 'now' else 'scheduled'),
                 location=location,
                 first_comment=first_comment,
+                audio=audio,
+                user_tags=user_tags,
+                collaborators=collaborators,
+                location_id=location_id,
                 tags=data.get('tags') if isinstance(data.get('tags'), list) else [],
             )
 
+        if post_id and post:
+            # Reopened draft: accounts that were unticked are no longer part of it.
+            PostTarget.objects.filter(post=post, status='draft').exclude(
+                account__in=target_accounts).delete()
         attached_media_url = _attach_media_to_post(post, org, media_ids=media_ids, media_id=media_id)
         resolved_media_url = explicit_media_url or attached_media_url
         if resolved_media_url and '_media_url' not in per_channel_captions:

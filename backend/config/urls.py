@@ -9,6 +9,10 @@ from apps.content.views import MediaAssetDetailView, MediaAssetListView
 
 def spa_index(request, *args, **kwargs):
     """Serve the built React app (frontend/dist/index.html) for every client-side route."""
+    last_segment = request.path.rstrip('/').rsplit('/', 1)[-1]
+    if '.' in last_segment:
+        # A missing file (e.g. an old /assets/*.js after a rebuild) must be a 404, not the HTML page
+        raise Http404('File not found.')
     index = settings.FRONTEND_DIST_DIR / 'index.html'
     if not index.is_file():
         raise Http404('Frontend not built. Run "npm run build" in frontend/ or use the Vite dev server.')

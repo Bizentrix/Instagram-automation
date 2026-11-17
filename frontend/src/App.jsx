@@ -24,6 +24,7 @@ const AccountAnalytics = lazy(() => import('./pages/analytics/AccountAnalytics')
 const CommentsInbox = lazy(() => import('./pages/comments/CommentsInbox'));
 const Notifications = lazy(() => import('./pages/notifications/Notifications'));
 const SettingsProfile = lazy(() => import('./pages/settings/SettingsProfile'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
 
 // Protected Route Guard
 function ProtectedRoute() {
@@ -57,7 +58,7 @@ export default function App() {
           <Routes>
             {/* Public Auth Routes */}
             <Route path="/login" element={<LoginSignup />} />
-            <Route path="/signup" element={<LoginSignup />} />
+            <Route path="/signup" element={<Navigate to="/login" replace />} />
             <Route path="/reset-password" element={<ResetPassword />} />
 
             {/* Authenticated Application Shell protected by Route Guard */}
@@ -79,11 +80,13 @@ export default function App() {
               <Route path="/account-analytics" element={<AccountAnalytics />} />
               <Route path="/ai-insights" element={<Navigate to="/account-analytics?tab=ai" replace />} />
               <Route path="/comments-inbox" element={<CommentsInbox />} />
-              <Route path="/ai-comment-assistant" element={<Navigate to="/comments-inbox?tab=ai-assistant" replace />} />
-              <Route path="/automation" element={<Navigate to="/comments-inbox?tab=automation" replace />} />
+              <Route path="/ai-comment-assistant" element={<Navigate to="/comments-inbox" replace />} />
+              <Route path="/automation" element={<Navigate to="/auto-dm" replace />} />
               <Route path="/reports" element={<Navigate to="/account-analytics?tab=reports" replace />} />
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/settings-profile" element={<SettingsProfile />} />
+              <Route path="/users" element={<Navigate to="/manage-users" replace />} />
+              <Route path="/manage-users" element={<AdminUsers />} />
             </Route>
 
             {/* Fallback */}

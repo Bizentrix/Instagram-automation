@@ -9,6 +9,7 @@ class UserSerializer(serializers.ModelSerializer):
     organization_id = serializers.IntegerField(source='profile.organization_id', read_only=True)
     name = serializers.SerializerMethodField()
     organization = serializers.SerializerMethodField()
+    is_workspace_admin = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -24,7 +25,12 @@ class UserSerializer(serializers.ModelSerializer):
             'avatar',
             'organization_id',
             'organization',
+            'is_workspace_admin',
         )
+
+    def get_is_workspace_admin(self, obj):
+        from .permissions import is_workspace_admin
+        return is_workspace_admin(obj)
 
     def get_name(self, obj):
         full = f"{obj.first_name} {obj.last_name}".strip()

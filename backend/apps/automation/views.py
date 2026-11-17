@@ -1,3 +1,5 @@
+import re
+from apps.accounts.scoping import current_scope
 from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
@@ -9,6 +11,10 @@ from .serializers import AutomationLogSerializer, AutomationRuleSerializer
 
 def _validate_org_account(org, raw_account_id):
     if raw_account_id in (None, '', 'all', 'ALL'):
+        if current_scope() is not None:
+            # Members can't create "all accounts" rules: that would reach
+            # accounts they were never given.
+            raise ValueError('Choose one of your accounts for this rule.')
         return None
     try:
         acc_id = int(raw_account_id)
@@ -177,15 +183,43 @@ from .dm_flow import (
 from .models import DMFlowRun
 
 
+def _post_previews(rule):
+    """Thumbnail/caption of the posts a flow is limited to (saved when the flow was set up)."""
+    saved = (rule.flow or {}).get('post_previews') if isinstance(rule.flow, dict) else None
+    by_id = {str(p.get('id')): p for p in (saved or []) if isinstance(p, dict) and p.get('id')}
+    return [by_id.get(str(pid)) or {'id': str(pid)} for pid in (rule.post_ids or [])]
+
+
+def _clean_previews(raw, post_ids):
+    out = []
+    wanted = {str(p) for p in post_ids}
+    for p in raw or []:
+        if not isinstance(p, dict) or str(p.get('id') or '') not in wanted:
+            continue
+        image = str(p.get('image') or '')
+        out.append({
+            'id': str(p['id']),
+            'image': image if image.startswith(('http://', 'https://', '/')) else '',
+            'caption': str(p.get('caption') or '')[:140],
+            'permalink': str(p.get('permalink') or '') if str(p.get('permalink') or '').startswith('https://') else '',
+            'type': str(p.get('type') or '')[:20],
+            'timestamp': str(p.get('timestamp') or '')[:40],
+        })
+    return out
+
+
 def _flow_payload(rule):
     acc = rule.account
+    flow = merged_flow(rule)
+    flow.pop('post_previews', None)
     return {
         'id': rule.id,
         'name': rule.name,
         'is_active': bool(rule.is_active and rule.status == 'active'),
         'keywords': rule.keywords or [],
         'post_ids': rule.post_ids or [],
-        'flow': merged_flow(rule),
+        'posts': _post_previews(rule),
+        'flow': flow,
         'account': {
             'id': acc.id, 'platform': acc.platform, 'username': acc.username,
             'display_name': acc.display_name, 'profile_picture_url': acc.profile_picture_url,
@@ -217,12 +251,15 @@ def _clean_keywords(raw):
 
 def _apply_flow_data(rule, data, org):
     errors = []
+    old_previews = (rule.flow.get('post_previews') if isinstance(rule.flow, dict) else None) or []
     if 'name' in data:
         rule.name = (str(data.get('name') or '').strip() or 'Comment to DM')[:255]
     all_accounts = False
     if 'account_id' in data:
         raw = data.get('account_id')
-        if raw in (None, '', 'all'):
+        if raw in (None, '', 'all') and current_scope() is not None:
+            errors.append('Choose one of your accounts for this flow.')
+        elif raw in (None, '', 'all'):
             all_accounts = True          # runs on every connected Instagram/Facebook account
             rule.account = None
             rule.post_ids = []
@@ -254,9 +291,19 @@ def _apply_flow_data(rule, data, org):
         else:
             merged['link_dm']['file'] = None
         rule.flow = merged
+    if 'post_ids' in data or 'post_previews' in data or 'flow' in data:
+        flow_data = dict(rule.flow or {})
+        if 'post_previews' in data:
+            flow_data['post_previews'] = _clean_previews(data.get('post_previews'), rule.post_ids or [])
+        else:
+            flow_data['post_previews'] = _clean_previews(old_previews, rule.post_ids or [])
+        rule.flow = flow_data
     if not rule.keywords:
         errors.append('Add at least one keyword people will comment (for example: link).')
-    if not rule.account_id and not SocialAccount.objects.filter(
+    if not rule.account_id and current_scope() is not None:
+        if 'Choose one of your accounts for this flow.' not in errors:
+            errors.append('Choose one of your accounts for this flow.')
+    elif not rule.account_id and not SocialAccount.objects.filter(
             organization=org, is_active=True, platform__in=('instagram', 'facebook')).exists():
         errors.append('Connect an Instagram or Facebook account first.')
     errors += validate_flow(merged_flow(rule))
@@ -549,3 +596,117 @@ class DMFlowFileUploadView(views.APIView):
             'path': path, 'name': name, 'kind': kind, 'size': size,
             'url': request.build_absolute_uri(default_storage.url(path)),
         }, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------- "Why didn't I get a DM?" activity
+def _friendly_dm_error(raw):
+    low = (raw or '').lower()
+    if not raw:
+        return ''
+    if 'instagram_manage_messages' in low or 'pages_messaging' in low or 'messaging' in low and 'permission' in low:
+        return ("Meta hasn't allowed this app to send DMs yet. In your Meta app, add the "
+                "instagram_manage_messages permission (Advanced Access) and connect the account again.")
+    if 'development mode' in low or 'app role' in low or 'not a test user' in low or '(#10)' in low or 'code 10' in low:
+        return ("Your Meta app is in Development mode, so Instagram only lets it DM people who have a role in the "
+                "app (Admin, Developer or Instagram Tester). Add the account you test with as a tester, or make the app Live.")
+    if '7 days' in low or 'outside of allowed window' in low or 'allowed window' in low:
+        return 'Instagram only allows a private reply within 7 days of the comment.'
+    if 'already' in low and 'reply' in low:
+        return 'Instagram allows only one private reply per comment, and this comment already got one.'
+    if 'not available' in low or 'cannot be reached' in low or 'no matching user' in low:
+        return "Instagram couldn't deliver it to this person (their settings block messages from businesses)."
+    return raw[:300]
+
+
+def _explain_comment(rule, comment, run, keywords, flow):
+    """(state, message) - why this comment did or didn't get the DM."""
+    from datetime import timedelta
+    if run:
+        if run.stage == 'failed':
+            return 'failed', _friendly_dm_error(run.error) or 'The DM could not be sent.'
+        return 'sent', f'DM sent ✓ ({run.get_stage_display()})'
+    posts = [str(p) for p in (rule.post_ids or [])]
+    if posts and str(comment.post_id or '') not in posts:
+        return 'skipped', 'Comment is on a different post than the one this flow is for.'
+    when = comment.external_created_at or comment.created_at
+    if rule.created_at and when and when < rule.created_at - timedelta(minutes=2):
+        return 'skipped', 'This comment was made before the flow was created, so it is ignored.'
+    text = (comment.content or '').lower()
+    words = re.findall(r"[\w#@']+", text)
+    if flow.get('match') == 'exact':
+        hit = text.strip(' .!?') in keywords
+    else:
+        hit = any((kw in words) if ' ' not in kw else (kw in text) for kw in keywords)
+    if not hit:
+        return 'skipped', f'The comment doesn\'t contain the word "{keywords[0] if keywords else ""}".'
+    if comment.sentiment == 'spam':
+        return 'skipped', 'The comment looked like spam, so no DM was sent.'
+    if not (rule.is_active and rule.status == 'active'):
+        return 'skipped', 'The flow was paused when this comment came in.'
+    if flow.get('once_per_user', True):
+        return 'skipped', 'This person already got the DM for this post (one DM per person per post).'
+    return 'skipped', 'No DM was sent for this comment.'
+
+
+class DMFlowActivityView(views.APIView):
+    """
+    GET  /api/automation/dm-flows/<pk>/activity/  latest comments on the flow's post(s) and what happened.
+    POST same URL: check Instagram for new comments right now, then return the activity.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _rule(self, request, pk):
+        org = resolve_user_organization(request.user)
+        return AutomationRule.objects.filter(pk=pk, organization=org, action_type='dm_flow').select_related('account').first()
+
+    def post(self, request, pk):
+        rule = self._rule(request, pk)
+        if not rule:
+            return Response({'error': 'Flow not found.'}, status=status.HTTP_404_NOT_FOUND)
+        from .poller import poll_dm_flow_comments
+        if rule.is_active and rule.status == 'active':
+            poll_dm_flow_comments(rule_ids=[rule.id])
+        return self.get(request, pk)
+
+    def get(self, request, pk):
+        from datetime import timedelta
+        from .engine import extract_rule_keywords
+        from .poller import last_own_comment, poll_status
+        rule = self._rule(request, pk)
+        if not rule:
+            return Response({'error': 'Flow not found.'}, status=status.HTTP_404_NOT_FOUND)
+        flow = merged_flow(rule)
+        keywords = extract_rule_keywords(rule)
+        accounts = [rule.account] if rule.account_id else list(SocialAccount.objects.filter(
+            organization=rule.organization, is_active=True, platform__in=('instagram', 'facebook')))
+        acc_ids = [a.id for a in accounts if a]
+        since = (rule.created_at or _tz.now()) - timedelta(days=1)
+        comments = Comment.objects.filter(social_account_id__in=acc_ids, created_at__gte=since)
+        if rule.post_ids:
+            comments = comments.filter(post_id__in=[str(p) for p in rule.post_ids])
+        comments = list(comments.order_by('-created_at')[:20])
+        runs = {r.comment_id: r for r in DMFlowRun.objects.filter(rule=rule, comment__in=comments, is_test=False)}
+        items = []
+        for c in comments:
+            state, message = _explain_comment(rule, c, runs.get(c.id), keywords, flow)
+            items.append({'id': c.id, 'username': c.author_username or c.author_name, 'text': c.content[:200],
+                          'post_id': c.post_id, 'at': c.external_created_at or c.created_at,
+                          'state': state, 'message': message})
+        checks, own = [], None
+        for a in accounts:
+            if not a:
+                continue
+            st = poll_status(a.id)
+            if st:
+                checks.append({'account': a.username, 'at': st.get('at'), 'ok': st.get('ok', True),
+                               'error': _friendly_dm_error(st.get('error', '')) if st.get('error') else ''})
+            o = last_own_comment(a.id)
+            if o and (not rule.post_ids or o.get('post_id') in [str(p) for p in rule.post_ids]):
+                if not own or (o.get('at') or '') > (own.get('at') or ''):
+                    own = {**o, 'account': a.username}
+        return Response({
+            'items': items,
+            'checks': checks,
+            'own_comment': own,
+            'demo': all(_is_demo(a) for a in accounts if a) if accounts else False,
+        })

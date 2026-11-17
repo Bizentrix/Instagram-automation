@@ -1,264 +1,114 @@
-# SocialSync &mdash; Database Schema Specification (PostgreSQL)
+# SocialSync — Database Schema
 
-## 1. Relational Database Overview
+PostgreSQL, managed by Django migrations (`python manage.py migrate`). Every business table has an `organization` foreign key (one workspace per organization). Tables linked to a social account use a scoped manager, so a **member** only ever reads rows for the accounts assigned to them (see [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md#2-users-roles-and-account-scoping)).
 
-SocialSync operates on a dedicated **PostgreSQL 18** relational database (`socialsync_db`). The schema enforces referential integrity through foreign keys, cascade rules, composite indexes, and enum-restricted fields.
-
----
-
-## 2. Entity-Relationship Diagram (ERD)
+Table names are `<app>_<model>` in lower case (e.g. `content_post`).
 
 ```mermaid
 erDiagram
-    ORGANIZATION ||--o{ USER_PROFILE : scopes
-    ORGANIZATION ||--o{ TEAM_MEMBER : includes
-    USER ||--o| USER_PROFILE : has
-    USER ||--o{ TEAM_MEMBER : participates
-    ORGANIZATION ||--o{ SOCIAL_ACCOUNT : owns
-    SOCIAL_ACCOUNT ||--o| OAUTH_CREDENTIAL : authenticates
-    ORGANIZATION ||--o{ MEDIA_FILE : stores
-    ORGANIZATION ||--o{ POST : drafts
-    POST ||--o{ POST_MEDIA : contains
-    MEDIA_FILE ||--o{ POST_MEDIA : referenced_by
-    POST ||--o{ SCHEDULED_POST : queues
-    SOCIAL_ACCOUNT ||--o{ SCHEDULED_POST : publishes_to
-    SCHEDULED_POST ||--o{ PUBLISHING_HISTORY : logs
-    POST ||--o{ POST_ANALYTICS : measures
-    SOCIAL_ACCOUNT ||--o{ ACCOUNT_ANALYTICS : tracks
-    SOCIAL_ACCOUNT ||--o{ COMMENT : receives
-    COMMENT ||--o{ COMMENT_REPLY : answers
-    ORGANIZATION ||--o{ AUTOMATION_RULE : configures
-    AUTOMATION_RULE ||--o{ AUTOMATION_LOG : records
-    ORGANIZATION ||--o{ REPORT : generates
-    USER ||--o{ NOTIFICATION : alerts
+    Organization ||--o{ SocialAccount : has
+    Organization ||--o{ TeamMember : has
+    TeamMember }o--o{ SocialAccount : "assigned_accounts"
+    Post ||--o{ PostTarget : "one per account"
+    Post ||--o{ PostMedia : "ordered media"
+    PostMedia }o--|| MediaAsset : uses
+    PostTarget }o--|| SocialAccount : "published to"
+    PostTarget ||--o{ ScheduledJob : "scheduled by"
+    SocialAccount ||--o{ Comment : receives
+    Comment ||--o{ CommentReply : has
+    AutomationRule ||--o{ DMFlowRun : runs
+    DMFlowRun }o--|| Comment : "triggered by"
+    SocialAccount ||--o{ AudienceActivity : "7x24 heatmap"
 ```
 
 ---
 
-## 3. Table Specifications
+## accounts
 
-### 3.1 Organization & User Management (`apps/accounts`)
+| Table | Key fields |
+|---|---|
+| **Organization** | name, slug, plan, brand_voice, weekly_posting_goal, timezone |
+| **UserProfile** | user (1:1 Django `auth_user`), organization, avatar / avatar_url, role (label) |
+| **TeamMember** | organization, user, **role** (`owner` = Admin, `editor` / `analyst` = Member), **assigned_accounts** (M2M → SocialAccount: what a member may see), joined_at |
+| **BrandVoiceSettings** | organization (1:1), brand_prompt, tone, target_audience, cta_style, emoji_usage, banned_words, default_hashtags |
 
-#### Table: `accounts_organization`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Unique organization identifier |
-| `name` | `VARCHAR(255)` | NOT NULL | Agency or enterprise company name |
-| `slug` | `VARCHAR(100)` | UNIQUE, NOT NULL | URL-safe identifier slug |
-| `brand_voice` | `TEXT` | DEFAULT '' | Custom AI prompt guideline for tone |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Record creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | AUTO_UPDATE | Last update timestamp |
+Superusers and `owner` members are admins. Login uses Django's `auth_user` (username + password).
 
-#### Table: `accounts_userprofile`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Profile record identifier |
-| `user_id` | `INTEGER` | UNIQUE, FK -> `auth_user.id` | Associated standard Django user |
-| `role` | `VARCHAR(50)` | DEFAULT 'Agency Admin' | Assigned administrative role |
-| `avatar_url` | `VARCHAR(500)` | DEFAULT '' | Cloud or remote profile image link |
-| `phone_number` | `VARCHAR(50)` | DEFAULT '' | Optional contact number |
+## social_accounts
 
-#### Table: `accounts_teammember`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Membership identifier |
-| `organization_id`| `BIGINT` | FK -> `accounts_organization.id`| Associated organization |
-| `user_id` | `INTEGER` | FK -> `auth_user.id` | Member user account |
-| `role` | `VARCHAR(50)` | DEFAULT 'editor' | Access privilege tier (`owner`, `admin`, `editor`, `viewer`) |
-| `joined_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Membership grant timestamp |
+| Table | Key fields |
+|---|---|
+| **SocialAccount** | organization, platform (`instagram` / `facebook`), account_id, external_id, username, display_name, profile_picture_url, followers/follows/media counts, linked_page_id / name, connection_source (how it was connected: `meta_oauth`, `meta_unified`, `instagram_login`), publishing_mode, timezone, **access_token** (encrypted with `FERNET_KEY`), token_expires_at, status, is_active, last_synced_at |
+| **OAuthCredential** | social_account (1:1), access_token, token_type, expires_at, scopes |
+| **MetaOAuthSession** | Temporary data during the connect flow (session_id, user_access_token, answers) |
+| **ChannelScheduleSlot** | social_account, day_of_week, time_slot, is_active — the posting queue times |
 
----
+## content
 
-### 3.2 Social Account Connections (`apps/social_accounts`)
+| Table | Key fields |
+|---|---|
+| **MediaAsset** | file, thumbnail, filename, file_type (`image` / `video`), mime_type, size, width/height, duration, frames (video frames for AI), storage_backend, external_url, uploaded_by |
+| **Post** | author, title, caption_text, post_type (`feed` / `reel` / `story`), status (`draft`, `scheduled`, `published`…), location, first_comment, **audio** (chosen song: id, title, artist, duration_ms), **user_tags** (`[{username, x, y, media_index}]`), **collaborators** (≤ 3 usernames), **location_id** (Instagram place), scheduled_at, timezone |
+| **PostTarget** | post, account, custom_caption, status, external_post_id, container_id, permalink, error_message, idempotency_key, scheduled_at, published_at |
+| **PostMedia** | post, media_file, order (item 1 = carousel cover) |
+| **Caption** | post, tone, content, is_ai_generated, viral_score |
+| **Hashtag** | name, posts (M2M) |
 
-#### Table: `social_accounts_socialaccount`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Social account identifier |
-| `organization_id`| `BIGINT` | FK -> `accounts_organization.id`| Owning organization |
-| `platform` | `VARCHAR(20)` | NOT NULL, ENUM (`instagram`, `facebook`) | Connected Meta platform |
-| `platform_account_id` | `VARCHAR(255)` | NOT NULL | Meta Graph API ID |
-| `name` | `VARCHAR(255)` | NOT NULL | Display name or `@handle` |
-| `account_type` | `VARCHAR(50)` | NOT NULL | Business, Creator, or Facebook Page |
-| `profile_image_url` | `VARCHAR(500)` | DEFAULT '' | Profile avatar URL |
-| `followers_count` | `INTEGER` | DEFAULT 0 | Synchronized follower count |
-| `is_active` | `BOOLEAN` | DEFAULT TRUE | Operational connection flag |
-| `token_days_left`| `INTEGER` | DEFAULT 60 | Days until OAuth token expiration |
-| `permissions` | `JSONB` | DEFAULT '[]' | Granted Meta API permission scopes |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Registration timestamp |
-| `updated_at` | `TIMESTAMPTZ` | AUTO_UPDATE | Last status sync timestamp |
+## scheduling
 
-#### Table: `social_accounts_oauthcredential`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Credential record identifier |
-| `social_account_id`| `BIGINT` | UNIQUE, FK -> `social_accounts_socialaccount.id` | Linked account |
-| `access_token` | `TEXT` | NOT NULL | Long-lived OAuth access token |
-| `token_type` | `VARCHAR(50)` | DEFAULT 'Bearer' | Token authorization scheme |
-| `expires_at` | `TIMESTAMPTZ` | NULLABLE | Exact token expiration timestamp |
-| `scope` | `TEXT` | DEFAULT '' | Granted permission strings |
+| Table | Key fields |
+|---|---|
+| **ScheduledPost** | post, scheduled_time, timezone, status, publishing_mode, dispatch_type, per_channel_captions, retry_count, social_accounts (M2M) |
+| **ScheduledJob** | post, account, post_target, scheduled_post, scheduled_at, status, idempotency_key, attempts / max_attempts, next_retry_at, last_error, executed_at |
+| **PublishingHistory** | scheduled_post, social_account, platform_post_id, published_at, status, error_message |
 
----
+## analytics
 
-### 3.3 Content & Media Assets (`apps/content`)
+| Table | Key fields |
+|---|---|
+| **PostAnalytics** | account, post, reach, impressions, likes, comments, shares, saves, video_views, completion_rate, snapshot_at |
+| **AccountAnalytics** | social_account, followers_count, profile_views, website_clicks, reach_30d, engagement_rate |
+| **PostInsightSnapshot** | post, post_target, account, likes, comments, reach, impressions, saves, shares, video_views, engagement_rate, snapshot_date |
+| **AccountInsightSnapshot** | account, followers_count, followers_delta, profile_visits, website_clicks, reach, impressions, engagement_rate, demographics, snapshot_date |
+| **AudienceActivity** | account, weekday (0 = Monday), hour (0–23), score, source, sample_size — the Best Time heatmap |
 
-#### Table: `content_mediafile`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Media asset identifier |
-| `organization_id`| `BIGINT` | FK -> `accounts_organization.id`| Owning organization |
-| `file` | `VARCHAR(100)` | NOT NULL | Storage path in media directory |
-| `filename` | `VARCHAR(255)` | NOT NULL | User or upload filename |
-| `file_type` | `VARCHAR(20)` | DEFAULT 'image' (`image`, `video`, `carousel`) | Asset MIME classification |
-| `file_size` | `BIGINT` | DEFAULT 0 | File size in bytes |
-| `dimensions` | `VARCHAR(50)` | DEFAULT '' | Pixel dimensions (e.g. `1080x1350`) |
-| `duration` | `VARCHAR(50)` | DEFAULT '' | Video duration string |
-| `tags` | `JSONB` | DEFAULT '[]' | Asset search tags |
-| `uploaded_by_id` | `INTEGER` | FK -> `auth_user.id` | Uploader reference |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Upload timestamp |
+## ai_assistant
 
-#### Table: `content_post`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Post identifier |
-| `organization_id`| `BIGINT` | FK -> `accounts_organization.id`| Owning organization |
-| `author_id` | `INTEGER` | FK -> `auth_user.id` | Author user account |
-| `title` | `VARCHAR(255)` | NOT NULL | Internal post title |
-| `caption_text` | `TEXT` | NOT NULL | Published social caption |
-| `post_type` | `VARCHAR(20)` | DEFAULT 'feed' (`feed`, `reel`, `story`) | Content format |
-| `status` | `VARCHAR(20)` | DEFAULT 'draft' (`draft`, `scheduled`, `published`, `failed`) | Publishing lifecycle state |
-| `location` | `VARCHAR(255)` | DEFAULT '' | Optional geotag location |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | AUTO_UPDATE | Update timestamp |
+| Table | Key fields |
+|---|---|
+| **AIInsight** | account, date range, positive_momentum, bottlenecks, recommendations, content_ideas, posts_analyzed, model_used |
+| **AIRecommendation** | title, description, category, impact_level, actionable_link |
+| **AIConversation** | user, prompt, response, model_used, tokens_used |
+
+## comments
+
+| Table | Key fields |
+|---|---|
+| **Comment** | social_account, content_post, platform_comment_id (unique per comment), **post_id** (Instagram/Facebook post the comment is on), post_title, author_name / username / avatar, content, sentiment, status, external_created_at, is_read, is_hidden |
+| **CommentReply** | comment, author, reply_text, external_reply_id, is_ai_generated, is_approved, sent_at |
+| **AIReplySuggestion** | comment, account, suggested_text, edited_text, tone_used, status, reviewed_by, sent_at, error_message |
+
+## automation
+
+| Table | Key fields |
+|---|---|
+| **AutomationRule** | account (empty = all accounts), name, trigger_type, keywords, action_type (`dm_flow` for Auto DM, or reply/DM/hide rules), action_payload, rate_limit_per_hour, **flow** (Auto DM settings: match, once_per_user, public_reply, opening_dm, follow_gate, link_dm with url/file, and `post_previews`), **post_ids** (empty = any post), status, is_active, execution_count |
+| **AutomationLog** | automation_rule, account, comment, action_taken, status, details, executed_at |
+| **DMFlowRun** | rule, account, comment, commenter_id / username, recipient_id, post_id, comment_text, **stage** (`commented`, `dm_sent`, `clicked`, `follow_gate`, `link_sent`, `link_opened`, `failed`), public_reply_text, token (tracked link), error, is_test, timestamps per stage |
+
+## reports and notifications
+
+| Table | Key fields |
+|---|---|
+| **Report** | generated_by, title, report_type, date range, metrics, format (`pdf` / `xlsx`), status, file, file_size, accounts (M2M) |
+| **Notification** | user, account, title, description, notification_type, category, status, action_link, metadata, is_read |
 
 ---
 
-### 3.4 Scheduling & Dispatch Pipeline (`apps/scheduling`)
+## Data kept outside the database
 
-#### Table: `scheduling_scheduledpost`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Queue job identifier |
-| `social_account_id`| `BIGINT` | FK -> `social_accounts_socialaccount.id` | Destination Meta channel |
-| `post_id` | `BIGINT` | FK -> `content_post.id` | Content payload |
-| `scheduled_time` | `TIMESTAMPTZ` | NOT NULL | Scheduled publishing time |
-| `timezone` | `VARCHAR(50)` | DEFAULT 'UTC' | Target publisher timezone |
-| `status` | `VARCHAR(20)` | DEFAULT 'queued' (`queued`, `processing`, `published`, `failed`, `cancelled`) | Task status |
-| `celery_task_id`| `VARCHAR(255)` | DEFAULT '' | Active Celery task UUID |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Queue enqueue timestamp |
-
-#### Table: `scheduling_publishinghistory`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | History log identifier |
-| `scheduled_post_id`| `BIGINT` | FK -> `scheduling_scheduledpost.id` | Source scheduled post |
-| `platform_post_id` | `VARCHAR(255)` | DEFAULT '' | External Meta Graph post ID |
-| `status` | `VARCHAR(20)` | NOT NULL | Final dispatch status |
-| `error_message` | `TEXT` | DEFAULT '' | Error payload if failed |
-| `published_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Exact broadcast timestamp |
-
----
-
-### 3.5 Analytics & Intelligence (`apps/analytics` & `apps/ai_assistant`)
-
-#### Table: `analytics_postanalytics`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Metric row identifier |
-| `post_id` | `BIGINT` | UNIQUE, FK -> `content_post.id` | Associated post |
-| `reach` | `INTEGER` | DEFAULT 0 | Total unique audience reach |
-| `impressions` | `INTEGER` | DEFAULT 0 | Total view impressions |
-| `likes` | `INTEGER` | DEFAULT 0 | Like count |
-| `comments` | `INTEGER` | DEFAULT 0 | Comment count |
-| `shares` | `INTEGER` | DEFAULT 0 | Outbound shares |
-| `saves` | `INTEGER` | DEFAULT 0 | Bookmark saves |
-| `video_views` | `INTEGER` | DEFAULT 0 | 3s+ video views |
-| `engagement_rate`| `DECIMAL(5,2)` | DEFAULT 0.00 | Calculated engagement percentage |
-
-#### Table: `analytics_accountanalytics`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Account analytics identifier |
-| `social_account_id`| `BIGINT` | FK -> `social_accounts_socialaccount.id` | Associated channel |
-| `date` | `DATE` | NOT NULL | Measurement date |
-| `followers` | `INTEGER` | DEFAULT 0 | Total follower count |
-| `net_growth` | `INTEGER` | DEFAULT 0 | Net daily follower delta |
-| `reach` | `INTEGER` | DEFAULT 0 | Cumulative reach |
-| `profile_views` | `INTEGER` | DEFAULT 0 | Channel profile visits |
-
----
-
-### 3.6 Community & Inbox (`apps/comments`)
-
-#### Table: `comments_comment`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Inbound comment ID |
-| `social_account_id`| `BIGINT` | FK -> `social_accounts_socialaccount.id` | Source Meta account |
-| `platform_comment_id` | `VARCHAR(255)` | UNIQUE, NOT NULL | Meta Graph comment ID |
-| `post_title` | `VARCHAR(255)` | DEFAULT '' | Source post reference |
-| `author_name` | `VARCHAR(255)` | NOT NULL | Commenter username or handle |
-| `author_avatar`| `VARCHAR(500)` | DEFAULT '' | Commenter profile avatar URL |
-| `content` | `TEXT` | NOT NULL | Raw comment text |
-| `sentiment` | `VARCHAR(50)` | DEFAULT 'neutral' (`positive`, `inquiry`, `neutral`, `negative`, `spam`) | Sentiment classification |
-| `is_read` | `BOOLEAN` | DEFAULT FALSE | Status flag |
-| `is_hidden` | `BOOLEAN` | DEFAULT FALSE | Content moderation flag |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Ingest timestamp |
-
-#### Table: `comments_commentreply`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Reply identifier |
-| `comment_id` | `BIGINT` | FK -> `comments_comment.id` | Target comment |
-| `author_id` | `INTEGER` | FK -> `auth_user.id` | User author (NULL if automated) |
-| `reply_text` | `TEXT` | NOT NULL | Approved reply content |
-| `is_ai_generated` | `BOOLEAN` | DEFAULT FALSE | AI drafted flag |
-| `is_approved` | `BOOLEAN` | DEFAULT TRUE | Admin approval confirmation |
-| `sent_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Meta dispatch timestamp |
-
----
-
-### 3.7 Automation, Reports & Notifications (`apps/automation`, `apps/reports`, `apps/notifications`)
-
-#### Table: `automation_automationrule`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Rule identifier |
-| `organization_id`| `BIGINT` | FK -> `accounts_organization.id`| Owning organization |
-| `name` | `VARCHAR(255)` | NOT NULL | Descriptive rule name |
-| `category` | `VARCHAR(100)` | DEFAULT 'Growth & Leads' | Operational cluster |
-| `trigger_type` | `VARCHAR(100)` | DEFAULT 'keyword_match' | Event trigger type |
-| `trigger_keyword` | `VARCHAR(255)` | NOT NULL | Target matching keywords |
-| `action_type` | `VARCHAR(100)` | DEFAULT 'auto_reply_dm' | Execution action |
-| `action_payload`| `TEXT` | NOT NULL | Response template or payload |
-| `is_active` | `BOOLEAN` | DEFAULT TRUE | Active toggle switch |
-| `execution_count`| `INTEGER` | DEFAULT 0 | Lifetime triggered count |
-
-#### Table: `reports_report`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Report job identifier |
-| `organization_id`| `BIGINT` | FK -> `accounts_organization.id`| Owning organization |
-| `generated_by_id`| `INTEGER` | FK -> `auth_user.id` | Requesting user |
-| `title` | `VARCHAR(255)` | NOT NULL | Report title |
-| `report_type` | `VARCHAR(100)` | DEFAULT 'Executive Summary' | Report classification |
-| `date_range_start` | `DATE` | NOT NULL | Window start date |
-| `date_range_end` | `DATE` | NOT NULL | Window end date |
-| `format` | `VARCHAR(20)` | DEFAULT 'pdf' (`pdf`, `xlsx`) | Document export format |
-| `file` | `VARCHAR(100)` | NULLABLE | Path to compiled report file |
-| `file_size` | `VARCHAR(50)` | DEFAULT '' | Human-readable file size string |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Compilation timestamp |
-
-#### Table: `notifications_notification`
-| Column | Type | Constraints | Description |
-|---|---|---|---|
-| `id` | `BIGINT` | PRIMARY KEY, AUTO_INCREMENT | Notification identifier |
-| `user_id` | `INTEGER` | FK -> `auth_user.id` | Target recipient user |
-| `title` | `VARCHAR(255)` | NOT NULL | Notification headline |
-| `description` | `TEXT` | NOT NULL | Detailed message body |
-| `notification_type` | `VARCHAR(50)` | DEFAULT 'success' (`success`, `warning`, `ai`, `milestone`) | Icon & urgency tier |
-| `category` | `VARCHAR(50)` | DEFAULT 'publishing' | Filterable category |
-| `action_link` | `VARCHAR(255)` | DEFAULT '' | Navigation shortcut URL |
-| `is_read` | `BOOLEAN` | DEFAULT FALSE | Read state flag |
-| `created_at` | `TIMESTAMPTZ` | DEFAULT CURRENT_TIMESTAMP | Alert trigger timestamp |
-
+| What | Where |
+|---|---|
+| Uploaded media, DM files (`dm_files/`), generated Reels (`reels/`) | `backend/media/` (or S3 / Cloudinary) |
+| Short-lived caches: post insights (15 min), songs (30 min), post previews (6 h), Auto DM checker status and last own comment | Django cache |
+| Public tunnel address, webhook status | `backend/tunnel_url.txt`, `backend/webhook_status.txt` |

@@ -1,119 +1,95 @@
 # SocialSync — Project Structure
 
-Full-stack social media management platform for Instagram & Facebook.
-**Backend:** Django 5 + Django REST Framework + Celery · **Frontend:** React 19 + Vite + Tailwind · **DB:** PostgreSQL (or SQLite via `USE_SQLITE=True`)
-
 ```
-instagram/
-├── backend/                          # Django REST API (runs on :8000)
-│   ├── config/                       # Django project config
-│   │   ├── settings.py               # Settings — reads backend/.env
-│   │   ├── urls.py                   # Root URL routing (/api/...)
-│   │   ├── celery.py                 # Celery app (background tasks)
-│   │   ├── asgi.py / wsgi.py         # Server entry points
-│   │
-│   ├── apps/                         # Feature modules (one Django app each)
-│   │   ├── accounts/                 # Users, organizations, JWT auth, roles, brand voice
-│   │   ├── social_accounts/          # Meta OAuth, connected IG/FB accounts, publishing
-│   │   │   ├── meta_service.py       #   Meta Graph API client
-│   │   │   ├── publish_service.py    #   Post publishing to IG/FB
-│   │   │   └── crypto.py             #   Fernet encryption for OAuth tokens
-│   │   ├── content/                  # Posts, media library, hashtags
-│   │   │   └── media_processing.py   #   Image/video validation & processing
-│   │   ├── scheduling/               # Scheduled posts, publish queue, history
-│   │   │   ├── services.py           #   Scheduling logic
-│   │   │   └── tasks.py              #   Celery publish jobs
-│   │   ├── analytics/                # Post & account insights
-│   │   │   ├── analytics_service.py  #   Metrics aggregation
-│   │   │   └── best_time_service.py  #   Best-time-to-post engine
-│   │   ├── ai_assistant/             # Google Gemini features
-│   │   │   ├── gemini_service.py     #   Captions, hashtags, replies
-│   │   │   └── insights_service.py   #   AI insights
-│   │   ├── comments/                 # Comment inbox, sync, AI reply suggestions
-│   │   ├── automation/               # Rule-based workflows (auto-reply, DM triggers)
-│   │   │   └── engine.py             #   Rule execution engine
-│   │   ├── reports/                  # PDF/Excel report generation
-│   │   │   └── report_generator.py
-│   │   └── notifications/            # In-app notifications
-│   │
-│   │   # Each app follows the standard layout:
-│   │   #   models.py · serializers.py · views.py · urls.py · tests.py · migrations/
-│   │
-│   ├── manage.py                     # Django CLI
-│   ├── requirements.txt              # Python dependencies
-│   ├── seed_data.py                  # Loads demo org, admin user, sample data
-│   ├── test_workflows.py             # End-to-end workflow test suite
-│   └── .env                          # Local secrets (not committed)
+insta/
+├── README.md                    Overview, features, quick start
+├── INSTALLATION_GUIDE.md        Step-by-step install (dev + production)
+├── ENVIRONMENT_SETUP.md         All backend/.env settings, Meta app setup, background jobs
+├── PROJECT_ARCHITECTURE.md      How the pieces fit together
+├── PROJECT_STRUCTURE.md         This file
+├── API_DOCUMENTATION.md         REST endpoints
+├── DATABASE_SCHEMA.md           Tables and fields
+├── TESTING_GUIDE.md             Automated tests + manual checklist
+├── .env.example                 Template for backend/.env
+├── start_production.bat         Build + migrate + run Waitress on :8000 (Windows)
+├── venv/                        Python virtual environment (not in git)
 │
-├── frontend/                         # React SPA (runs on :5173)
-│   ├── public/                       # Static assets (logo, favicon)
-│   ├── src/
-│   │   ├── main.jsx                  # App entry
-│   │   ├── App.jsx                   # Routes
-│   │   ├── components/
-│   │   │   ├── layout/               # AppLayout, Sidebar, StreakMenuButton
-│   │   │   ├── channels/             # ConnectChannelModal
-│   │   │   ├── composer/             # CreatePostModal
-│   │   │   └── common/               # ErrorBoundary
-│   │   ├── context/                  # Auth, SocialAccounts, Toast providers
-│   │   ├── config/                   # channelsConfig
-│   │   ├── services/                 # Axios API clients (api.js + one per feature)
-│   │   └── pages/                    # One folder per screen
-│   │       ├── authentication/       #   Login / Signup
-│   │       ├── dashboard/
-│   │       ├── social-accounts/
-│   │       ├── content-library/
-│   │       ├── create-post/
-│   │       ├── ai-caption/
-│   │       ├── calendar/
-│   │       ├── scheduling/
-│   │       ├── analytics/            #   Post, Account, Best Time to Post
-│   │       ├── ai-insights/
-│   │       ├── comments/             #   Inbox, AI Comment Assistant
-│   │       ├── automation/
-│   │       ├── reports/
-│   │       ├── notifications/
-│   │       └── settings/
-│   ├── vite.config.js                # Dev server + /api proxy → :8000
-│   ├── tailwind.config.js
-│   └── package.json
+├── backend/
+│   ├── manage.py
+│   ├── requirements.txt
+│   ├── seed_data.py             Demo workspace + admin user (sarah.jenkins)
+│   ├── .env                     Your settings (not in git)
+│   ├── config/                  settings.py, urls.py (API + serves the React build), celery.py, wsgi.py
+│   ├── media/                   Uploaded files, DM files, generated Reels (not in git)
+│   ├── bin/                     cloudflared.exe, downloaded by the auto tunnel (not in git)
+│   ├── tunnel_url.txt           Current public address (written at startup, not in git)
+│   ├── webhook_status.txt       Meta webhook registration result (not in git)
+│   └── apps/
+│       ├── accounts/            Organization, UserProfile, TeamMember (roles + assigned accounts),
+│       │                        login/password reset, admin user management (admin_views.py),
+│       │                        per-user account scoping (scoping.py, authentication.py, middleware.py),
+│       │                        Django admin (admin.py)
+│       ├── social_accounts/     Meta OAuth + connect flow (meta_service.py, views.py),
+│       │                        publishing (publish_service.py: carousel, Reels + song, slideshow, tags),
+│       │                        Account Posts tab, songs, places, collaborator lookup (media_service.py),
+│       │                        Demo Mode (demo_service.py)
+│       ├── content/             MediaAsset, Post (drafts, song, tags, collaborators, location), PostTarget
+│       ├── scheduling/          ScheduledPost/Job, services.py (create post/draft), tasks,
+│       │                        local_scheduler.py (built-in jobs), auto_tunnel.py
+│       ├── analytics/           Snapshots, AudienceActivity, best_time_service.py
+│       ├── ai_assistant/        Gemini service + fallback, AI insights
+│       ├── comments/            Comment inbox, replies, AI suggestions, Meta webhook, post previews
+│       ├── automation/          Auto-reply rules (engine.py), Auto DM (dm_flow.py),
+│       │                        30-second comment checker (poller.py, tasks.py), activity explanations (views.py)
+│       ├── reports/             PDF / Excel reports
+│       └── notifications/       In-app notifications
 │
-├── socialsync_management_platform_ui/  # Design mockups (18 pages: code.html + screen.png)
-│
-├── .env.example                      # Environment variable template
-├── README.md
-├── INSTALLATION_GUIDE.md
-├── ENVIRONMENT_SETUP.md
-├── PROJECT_ARCHITECTURE.md
-├── API_DOCUMENTATION.md
-├── DATABASE_SCHEMA.md
-└── TESTING_GUIDE.md
+└── frontend/
+    ├── package.json             npm run dev | dev:https | build
+    ├── vite.config.js           Dev server + /api and /media proxy to :8000
+    ├── tailwind.config.js       Design tokens
+    └── src/
+        ├── App.jsx              Routes (lazy-loaded pages)
+        ├── context/             AuthContext (isAdmin), SocialAccountsContext, ToastContext
+        ├── services/            api.js (axios + token refresh) and one service per API area
+        ├── config/              channelsConfig (brand icons), avatar, accountLabel
+        ├── components/
+        │   ├── layout/          AppLayout, Sidebar (channels, role), StreakMenuButton
+        │   ├── channels/        ConnectChannelModal (Connect to Instagram)
+        │   ├── composer/        PostPreview (feed/carousel/Reels/Facebook), LocationPicker, EmojiPicker, CreatePostModal
+        │   └── common/          PageHeader, ErrorBoundary, AccountAvatars
+        └── pages/
+            ├── authentication/  LoginSignup (/login), ResetPassword
+            ├── dashboard/       Home
+            ├── admin/           AdminUsers (/manage-users)
+            ├── social-accounts/ SocialAccounts (Manage All Accounts), AccountDetail (/accounts/:id, Posts tab)
+            ├── create-post/     CreatePost (carousel, song, tags, collaborators, drafts)
+            ├── content-library/ ContentLibrary (media + Drafts)
+            ├── calendar/        ContentCalendar (Publish)
+            ├── scheduling/      SchedulePost
+            ├── comments/        CommentsInbox (Community)
+            ├── auto-dm/         AutoDmList, AutoDmBuilder (4 steps + Live activity)
+            ├── analytics/       PostAnalytics, AccountAnalytics (Insights), BestTimeToPost
+            ├── ai-insights/     AiInsights
+            ├── ai-caption/      AiCaptionGenerator
+            ├── reports/         Reports
+            ├── notifications/   Notifications
+            └── settings/        SettingsProfile (team section for admins only)
 ```
 
-## Feature map (backend app ↔ frontend page)
+## Main routes
 
-| Feature | Backend app | Frontend page | API prefix |
-|---|---|---|---|
-| Auth & profile | `accounts` | `authentication/`, `settings/` | `/api/auth/` |
-| Connected accounts | `social_accounts` | `social-accounts/` | `/api/social/` |
-| Posts & media | `content` | `create-post/`, `content-library/` | `/api/posts/`, `/api/content/` |
-| Scheduling | `scheduling` | `scheduling/`, `calendar/` | `/api/scheduling/` |
-| Analytics | `analytics` | `analytics/`, `dashboard/` | `/api/analytics/` |
-| AI | `ai_assistant` | `ai-caption/`, `ai-insights/` | `/api/ai/` |
-| Comments | `comments` | `comments/` | `/api/comments/` |
-| Automation | `automation` | `automation/` | `/api/automation/` |
-| Reports | `reports` | `reports/` | `/api/reports/` |
-| Notifications | `notifications` | `notifications/` | `/api/notifications/` |
-
-## How to run
-
-```powershell
-# Terminal 1 — backend
-.\backend_venv\Scripts\Activate.ps1
-python backend\manage.py runserver 8000
-
-# Terminal 2 — frontend
-cd frontend
-npm run dev
-```
-Open http://localhost:5173
+| URL | Page |
+|---|---|
+| `/login` | Sign in (username + password) |
+| `/dashboard` | Home |
+| `/social-accounts`, `/accounts/:id` | Manage All Accounts, account detail + Posts |
+| `/create-post` | Create Post |
+| `/content-library` (`?tab=drafts`) | Content Library / Drafts |
+| `/calendar`, `/schedule-post` | Publish calendar, scheduling |
+| `/comments-inbox` | Community |
+| `/auto-dm`, `/auto-dm/new`, `/auto-dm/:id` | Auto DM |
+| `/account-analytics` (`?tab=…`), `/post-analytics`, `/best-time-to-post`, `/ai-insights`, `/reports` | Insights |
+| `/manage-users` | Admin: users and account access |
+| `/settings-profile`, `/notifications` | Settings, notifications |
+| `/admin/` (port 8000) | Django admin |
