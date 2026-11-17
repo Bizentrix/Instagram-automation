@@ -25,7 +25,6 @@ _started = False
 JOBS = [
     # (name, every_seconds, dotted path)
     ('publish due posts', 60, 'apps.scheduling.tasks.process_due_scheduled_jobs_task'),
-    ('dm flow comments', 30, 'apps.automation.poller.poll_dm_flow_comments'),
     ('sync comments', 300, 'apps.comments.tasks.sync_all_comments_task'),
     ('sync insights', 3600, 'apps.analytics.tasks.sync_all_insights_task'),
     ('refresh tokens', 21600, 'apps.social_accounts.tasks.check_and_refresh_tokens_task'),
@@ -36,6 +35,25 @@ def _resolve(path):
     mod, fn = path.rsplit('.', 1)
     module = __import__(mod, fromlist=[fn])
     return getattr(module, fn)
+
+
+# Runs in its own thread so slow jobs (comment sync, insights) never delay Auto DM replies.
+FAST_JOB = ('dm flow comments', 30, 'apps.automation.poller.poll_dm_flow_comments')
+
+
+def _fast_loop():
+    name, every, path = FAST_JOB
+    time.sleep(10)
+    while True:
+        started = time.time()
+        try:
+            close_old_connections()
+            _resolve(path)()
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            logger.exception('Local scheduler job "%s" failed', name)
+        finally:
+            close_old_connections()
+        time.sleep(max(5, every - (time.time() - started)))
 
 
 def _loop():
@@ -76,4 +94,5 @@ def start():
         return
     _started = True
     threading.Thread(target=_loop, name='socialsync-local-scheduler', daemon=True).start()
+    threading.Thread(target=_fast_loop, name='socialsync-auto-dm-checker', daemon=True).start()
     logger.warning('SocialSync local scheduler started (no Celery worker needed): publishes due posts every minute.')

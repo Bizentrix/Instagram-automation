@@ -63,7 +63,7 @@ def _recent_media(account, token, base, ext):
 
 def _read_comments(account, token, base, post_id):
     import requests
-    fields = ('id,text,username,timestamp,from{id,username}' if account.platform == 'instagram'
+    fields = ('id,text,username,timestamp,from' if account.platform == 'instagram'
               else 'id,message,from,created_time')
     resp = requests.get(f'{base}/{post_id}/comments',
                         params={'fields': fields, 'limit': 30, 'access_token': token}, timeout=15)
@@ -106,14 +106,18 @@ def poll_account(account, post_ids, include_recent):
     from apps.comments.sync_service import ingest_incoming_comment
     from apps.social_accounts.meta_service import graph_base
 
-    status = {'at': timezone.now().isoformat(), 'ok': True, 'error': '', 'posts': 0, 'new': 0}
+    status = {'at': timezone.now().isoformat(), 'ok': True, 'error': '', 'posts': 0, 'new': 0,
+              'seen': 0, 'recent': []}
     if _is_demo(account):
+        status['error'] = 'demo account (not checked)'
+        _write_status_file(account, status)
         return status
     try:
         token = require_active_meta_token(account)
     except MetaCommentGraphError as exc:
         status.update(ok=False, error=exc.message)
         cache.set(POLL_KEY.format(account.pk), status, 86400)
+        _write_status_file(account, status)
         return status
     base = graph_base(account)
     ext = str(account.external_id or account.account_id or '')
@@ -131,6 +135,9 @@ def poll_account(account, post_ids, include_recent):
             ev = _event(account, pid, row)
             if not ev['platform_comment_id'] or not ev['content']:
                 continue
+            status['seen'] += 1
+            if len(status['recent']) < 15:
+                status['recent'].append({'post': pid, 'user': ev['author_username'], 'text': ev['content'][:60]})
             if ev['author_id'] and ev['author_id'] == ext or (
                     account.platform == 'instagram' and account.username
                     and ev['author_username'].lower() == account.username.lstrip('@').lower()):
@@ -145,7 +152,9 @@ def poll_account(account, post_ids, include_recent):
             if Comment.objects.filter(platform_comment_id=ev['platform_comment_id']).exists():
                 continue
             try:
-                _, created, _ = ingest_incoming_comment(account, ev)
+                _, created, logs = ingest_incoming_comment(account, ev)
+                logger.warning('Auto DM checker: new comment by @%s on %s -> %d automation action(s)',
+                               ev['author_username'], pid, len(logs))
             except IntegrityError:
                 continue  # the webhook saved it at the same moment
             except Exception:  # noqa: BLE001
@@ -153,8 +162,32 @@ def poll_account(account, post_ids, include_recent):
                 continue
             if created:
                 status['new'] += 1
+    if status['error']:
+        logger.warning('Auto DM checker for @%s: %s', account.username, status['error'])
     cache.set(POLL_KEY.format(account.pk), status, 86400)
+    _write_status_file(account, status)
     return status
+
+
+def _write_status_file(account, status):
+    """backend/dm_poll_status.txt - what the checker saw last (for troubleshooting; no tokens)."""
+    import json
+    from pathlib import Path
+    from django.conf import settings
+    path = Path(settings.BASE_DIR) / 'dm_poll_status.txt'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    except (ValueError, OSError):
+        data = {}
+    data['_last_run'] = timezone.now().isoformat()
+    if account is not None:
+        data[f'@{account.username}'] = status
+    else:
+        data['_note'] = status.get('note', '')
+    try:
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding='utf-8')
+    except OSError:
+        pass
 
 
 def poll_dm_flow_comments(rule_ids=None):
@@ -170,10 +203,60 @@ def poll_dm_flow_comments(rule_ids=None):
             else:
                 entry[2] = True
     results = {}
+    if not plan:
+        _write_status_file(None, {'at': timezone.now().isoformat(), 'note': 'no active Auto DM flows'})
     for acc_id, (acc, post_ids, include_recent) in plan.items():
         try:
             results[acc_id] = poll_account(acc, post_ids, include_recent)
         except Exception as exc:  # noqa: BLE001
             logger.exception('DM flow poll failed for account %s', acc_id)
             results[acc_id] = {'ok': False, 'error': str(exc)[:300]}
+            _write_status_file(acc, {'at': timezone.now().isoformat(), 'ok': False, 'error': f'crash: {exc}'[:300]})
+        try:
+        _write_flow_report(rule_ids)
+    except Exception:  # noqa: BLE001 - troubleshooting only
+        logger.exception('Auto DM checker: could not write flow report')
     return results
+
+
+def _write_flow_report(rule_ids=None):
+    """Add 'what happened to each comment' per flow to dm_poll_status.txt (same text as Live activity)."""
+    import json
+    from datetime import timedelta
+    from pathlib import Path
+    from django.conf import settings
+    from apps.comments.models import Comment
+    from .dm_flow import merged_flow
+    from .engine import extract_rule_keywords
+    from .models import DMFlowRun
+    from .views import _explain_comment
+    path = Path(settings.BASE_DIR) / 'dm_poll_status.txt'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    except (ValueError, OSError):
+        data = {}
+    flows = {}
+    for rule in _active_flows(rule_ids):
+        accs = [a.id for a in _accounts_for(rule) if a]
+        qs = Comment.objects.filter(social_account_id__in=accs,
+                                    created_at__gte=(rule.created_at or timezone.now()) - timedelta(days=1))
+        if rule.post_ids:
+            qs = qs.filter(post_id__in=[str(p) for p in rule.post_ids])
+        comments = list(qs.order_by('-created_at')[:10])
+        runs = {r.comment_id: r for r in DMFlowRun.objects.filter(rule=rule, comment__in=comments, is_test=False)}
+        flow, kws = merged_flow(rule), extract_rule_keywords(rule)
+        items = []
+        for c in comments:
+            state, msg = _explain_comment(rule, c, runs.get(c.id), kws, flow)
+            r = runs.get(c.id)
+            items.append({'user': c.author_username, 'text': c.content[:60], 'post': c.post_id,
+                          'commented_at': str(c.external_created_at or c.created_at), 'state': state, 'why': msg,
+                          'raw_error': (r.error[:300] if r and r.error else ''),
+                          'public_reply': bool(r and r.public_reply_text)})
+        flows[f'{rule.id}: {rule.name}'] = {'keywords': kws, 'post_ids': rule.post_ids, 'created': str(rule.created_at),
+                                             'comments': items}
+    data['flows'] = flows
+    try:
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding='utf-8')
+    except OSError:
+        pass

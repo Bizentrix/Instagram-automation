@@ -50,3 +50,9 @@ backend_venv
 
 # Files set aside for deletion
 _to_delete/
+backend/dm_poll_status.txt
+
+# Project documents (kept locally, not pushed)
+SocialSync_Product_Overview.docx
+SocialSync_Test_Cases.xlsx
+SocialSync_Test_Report.xlsx
