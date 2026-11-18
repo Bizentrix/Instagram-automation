@@ -492,7 +492,7 @@ export default function SocialAccounts() {
 
       {/* Platform filter */}
       {uniqueAccounts.length > 0 && (
-        <div className="flex items-center gap-1.5 border-b border-outline-variant/30">
+        <div className="flex items-center gap-1.5 border-b border-outline-variant/30 overflow-x-auto">
           {[
             { id: 'all', label: 'All channels', count: uniqueAccounts.length },
             { id: 'instagram', label: 'Instagram', count: instagramCount },
@@ -502,7 +502,7 @@ export default function SocialAccounts() {
               key={tab.id}
               type="button"
               onClick={() => { setPlatformFilter(tab.id); if (activeHubTab !== 'accounts') switchHubTab('accounts'); }}
-              className={`relative -mb-px inline-flex items-center gap-2 px-3 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+              className={`relative -mb-px inline-flex items-center gap-2 px-3 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
                 platformFilter === tab.id
                   ? 'border-primary text-primary'
                   : 'border-transparent text-on-surface-variant hover:text-on-surface'

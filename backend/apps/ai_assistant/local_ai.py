@@ -136,7 +136,7 @@ def local_captions(topic='', tone='Viral Hook', platform='Instagram Reel', brand
         fmt = {'topic': low, 'Topic': subject[:1].upper() + subject[1:],
                'the_topic': low if low.split(' ')[0] in ('this', 'that', 'my', 'our', 'your', 'the', 'a', 'an') else f'the {low}'}
         if not is_video:
-            body = body.replace('Watch till the end — the best part is last.', 'Swipe through — every detail is worth a closer look.')
+            body = body.replace('Watch till the end — the best part is last.', 'Take a closer look — every detail is worth it.')
             hook = hook.replace('3 seconds. That', 'One look. That')
         cap = f"{hook.format(**fmt)}\n\n{body.format(**fmt)}\n\n{(bvs.get('cta_style') and i == 0 and bvs['cta_style']) or cta.format(**fmt)}"
         if emoji_off:

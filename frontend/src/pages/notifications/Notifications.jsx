@@ -124,7 +124,7 @@ export default function Notifications() {
             )}
           </div>
           <p className="mt-1 text-sm text-on-surface-variant">
-            Updates about your posts, channels and AI insights.
+            Updates about your posts and channels.
           </p>
         </div>
 
@@ -157,7 +157,6 @@ export default function Notifications() {
           { id: 'all', label: 'All Alerts' },
           { id: 'publishing', label: 'Publishing' },
           { id: 'health', label: 'Token Health' },
-          { id: 'ai', label: 'AI Insights' },
           { id: 'viral', label: 'Milestones' },
         ].map((tab) => (
           <button

@@ -429,7 +429,20 @@ def get_post_preview(account, post_id: str) -> dict:
                 fields = 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp'
             else:
                 fields = 'id,message,full_picture,permalink_url,created_time'
-            data = _safe_meta_get_json(f'{graph_base(account)}/{pid}', {'fields': fields, 'access_token': token}) or {}
+            try:
+                data = requests.get(f'{graph_base(account)}/{pid}', params={'fields': fields, 'access_token': token},
+                                    timeout=15).json()
+            except Exception:  # noqa: BLE001
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            err = data.get('error') or {}
+            if err:
+                from apps.automation.cleanup import looks_like_missing_post, remove_deleted_post_from_flows
+                if looks_like_missing_post(err.get('message', '')):
+                    # the post was deleted: drop its comments and Auto DM flows, tell the inbox to hide it
+                    remove_deleted_post_from_flows(account, pid)
+                    return {'id': pid, 'missing': True}
             if data.get('id'):
                 preview = {
                     'id': pid,

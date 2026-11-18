@@ -131,6 +131,19 @@ export default function AutoDmList() {
 
   useEffect(() => { load(); }, [load]);
 
+  // keep the counts fresh while the page is open (quietly, every 20 s)
+  useEffect(() => {
+    const t = setInterval(async () => {
+      try {
+        const f = await automationService.getDmFlows();
+        setFlows(f.results || []);
+      } catch {
+        /* keep the last numbers */
+      }
+    }, 20000);
+    return () => clearInterval(t);
+  }, []);
+
   const toggle = async (flow) => {
     setFlows((prev) => prev.map((f) => (f.id === flow.id ? { ...f, is_active: !f.is_active } : f)));
     try {
@@ -214,7 +227,7 @@ export default function AutoDmList() {
             const acc = f.account;
             const st = f.stats || {};
             return (
-              <div key={f.id} className="rounded-2xl border border-outline-variant/35 bg-surface-container-lowest shadow-sm flex flex-col">
+              <div key={f.id} className="min-w-0 rounded-2xl border border-outline-variant/35 bg-surface-container-lowest shadow-sm flex flex-col">
                 <div className="p-4 flex items-start gap-3">
                   {acc && (
                     <span className="relative flex-shrink-0">
@@ -266,9 +279,9 @@ export default function AutoDmList() {
                 )}
                 <div className="mx-4 mb-4 grid grid-cols-5 rounded-xl bg-surface-container-low/70 divide-x divide-outline-variant/25">
                   {FUNNEL.map((s) => (
-                    <div key={s.key} className="py-2.5 text-center">
-                      <p className="text-base font-bold text-on-surface tabular-nums">{st[s.key] || 0}</p>
-                      <p className="text-[10.5px] text-on-surface-variant">{s.label}</p>
+                    <div key={s.key} className="py-2.5 px-0.5 text-center min-w-0">
+                      <p className="text-sm sm:text-base font-bold text-on-surface tabular-nums">{st[s.key] || 0}</p>
+                      <p className="text-[9.5px] sm:text-[10.5px] text-on-surface-variant leading-tight">{s.label}</p>
                     </div>
                   ))}
                 </div>

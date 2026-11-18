@@ -129,6 +129,12 @@ def poll_account(account, post_ids, include_recent):
         try:
             rows = _read_comments(account, token, base, pid)
         except Exception as exc:  # noqa: BLE001 - one bad post must not stop the rest
+            from .cleanup import looks_like_missing_post, remove_deleted_post_from_flows
+            if pid in post_ids and looks_like_missing_post(str(exc)):
+                # the post was deleted on Instagram/Facebook: remove it from its flows
+                res = remove_deleted_post_from_flows(account, pid)
+                status.setdefault('removed_posts', []).append({'post': pid, **res})
+                continue
             status.update(ok=False, error=str(exc)[:300])
             continue
         for row in rows:
@@ -212,7 +218,7 @@ def poll_dm_flow_comments(rule_ids=None):
             logger.exception('DM flow poll failed for account %s', acc_id)
             results[acc_id] = {'ok': False, 'error': str(exc)[:300]}
             _write_status_file(acc, {'at': timezone.now().isoformat(), 'ok': False, 'error': f'crash: {exc}'[:300]})
-        try:
+    try:
         _write_flow_report(rule_ids)
     except Exception:  # noqa: BLE001 - troubleshooting only
         logger.exception('Auto DM checker: could not write flow report')

@@ -36,28 +36,6 @@ export const aiService = {
     });
     return response.data;
   },
-
-  getAiInsights: async (params = {}) => {
-    const response = await api.get('/api/ai/insights/', { params });
-    return response.data;
-  },
-
-  generateAiInsights: async ({
-    account = 'all',
-    range = '30d',
-    start = undefined,
-    end = undefined,
-    refresh = false,
-  } = {}) => {
-    const response = await api.post('/api/ai/insights/', {
-      account: account && account !== 'all' ? account : 'all',
-      range,
-      start: range === 'custom' ? start : undefined,
-      end: range === 'custom' ? end : undefined,
-      refresh: Boolean(refresh),
-    });
-    return response.data;
-  },
 };
 
 export function formatAiError(err, fallbackMessage = 'Failed to generate AI caption. Please try again.') {

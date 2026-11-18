@@ -54,6 +54,20 @@ Where: Manage All Accounts → account → **Posts**
 | Drafts | Save, reopen and finish later. Everything is kept: photos, song, tags, collaborators and location. Drafts are in Content Library → Drafts. |
 | Schedule | **Share Now**, **Share Next** (front of the queue), **Add to Queue**, **Schedule** (pick a date and time) or **Best Time** (your audience's peak). |
 
+### AI Image (sidebar → AI Image)
+
+Make branded post images with your logo, ready to post. Where: **AI Image**.
+
+| Feature | What it does |
+|---|---|
+| Sources | **Tech news** (latest stories with a photo from free RSS feeds; already-used stories are marked), **Paste a link** (title, photo and summary from any article), **My own topic** (headline + points). |
+| Single or carousel | Single = cover image. Carousel = cover + 1–5 key-point slides + a "Follow us" slide, like a news page carousel. |
+| Brand kit | Logo, brand name, handle, website, 3 colours, "Follow us" words, hashtags, news feeds, default shape (4:5 or 1:1). Admins edit it; members use it. |
+| Text | Key points are written by Gemini when `GEMINI_API_KEY` is set, otherwise taken from the article. One word is highlighted in your colour. All words can be edited before posting. |
+| Pictures | Article photo for the cover. Key-point slides use free AI pictures (Pollinations, no key), a different crop of the photo, or brand colours. |
+| Post | **Post now**, **Add to queue**, **Schedule** (date and time), or **More options** to open it in Create Post. Images are also saved in Content Library. |
+| Auto-post | Every 1–24 hours, makes a news carousel or single image and posts it to the chosen accounts automatically. |
+
 ### Auto DM
 
 When someone comments a keyword, SocialSync sends them a DM and, if you want, replies publicly too. Where: **Auto DM**.
@@ -84,7 +98,6 @@ When someone comments a keyword, SocialSync sends them a DM and, if you want, re
 |---|---|
 | Summary / Post Analytics | Reach, likes, comments, saves, top posts, format comparison |
 | Best Time to Post | Best day and hour from Meta's online-follower data, the **next real date and time** to post (e.g. "Tuesday, 24 November 2026 at 10:00 AM"), the top 3 slots with dates, and a 24×7 heatmap with dates. Click to schedule. |
-| AI Insights | What works, what to fix, what to post next |
 | Reports | PDF and Excel, per account or all accounts |
 
 ### Demo Mode
@@ -124,6 +137,7 @@ Log in with the demo admin from `seed_data.py`: username **sarah.jenkins**, pass
 While the backend runs, a built-in scheduler does the background work, with no Redis or Celery needed (`CELERY_ALWAYS_EAGER=True`):
 - publishes scheduled posts every minute
 - checks Auto DM comments every 30 seconds
+- runs AI Image auto-post when it is due (checked every 5 minutes)
 - syncs comments every 5 minutes
 
 ### 3. Web app (port 5173)
@@ -205,6 +219,7 @@ backend/
     ai_assistant/    Gemini captions, replies, insights (+ local fallback)
     comments/        comment inbox, post previews, Meta webhook
     automation/      auto-reply rules, Auto DM flows (dm_flow.py), 30-second comment checker (poller.py)
+    ai_images/       AI Image: brand kit, news/link/topic sources, Pillow card renderer, auto-post
     reports/         PDF / Excel reports
     notifications/   in-app notifications
 frontend/src/

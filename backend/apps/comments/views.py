@@ -388,6 +388,9 @@ class CommentPostPreviewsView(views.APIView):
             if not pid or pid in out:
                 continue
             preview = get_post_preview(c.social_account, pid) or {}
+            if preview.get('missing'):
+                out[pid] = preview
+                continue
             if not preview.get('image') and c.content_post:
                 item = c.content_post.media_items.select_related('media_file').first()
                 mf = item.media_file if item else None

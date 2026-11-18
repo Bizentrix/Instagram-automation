@@ -37,7 +37,8 @@ insta/
 │       ├── scheduling/          ScheduledPost/Job, services.py (create post/draft), tasks,
 │       │                        local_scheduler.py (built-in jobs), auto_tunnel.py
 │       ├── analytics/           Snapshots, AudienceActivity, best_time_service.py
-│       ├── ai_assistant/        Gemini service + fallback, AI insights
+│       ├── ai_assistant/        Gemini service + fallback (captions, replies)
+│       ├── ai_images/           AI Image: brand kit, news sources, card renderer, auto-post
 │       ├── comments/            Comment inbox, replies, AI suggestions, Meta webhook, post previews
 │       ├── automation/          Auto-reply rules (engine.py), Auto DM (dm_flow.py),
 │       │                        30-second comment checker (poller.py, tasks.py), activity explanations (views.py)
@@ -70,8 +71,8 @@ insta/
             ├── comments/        CommentsInbox (Community)
             ├── auto-dm/         AutoDmList, AutoDmBuilder (4 steps + Live activity)
             ├── analytics/       PostAnalytics, AccountAnalytics (Insights), BestTimeToPost
-            ├── ai-insights/     AiInsights
             ├── ai-caption/      AiCaptionGenerator
+            ├── ai-images/       AiImageStudio (Create, My images, Brand kit, Auto-post)
             ├── reports/         Reports
             ├── notifications/   Notifications
             └── settings/        SettingsProfile (team section for admins only)
@@ -89,7 +90,7 @@ insta/
 | `/calendar`, `/schedule-post` | Publish calendar, scheduling |
 | `/comments-inbox` | Community |
 | `/auto-dm`, `/auto-dm/new`, `/auto-dm/:id` | Auto DM |
-| `/account-analytics` (`?tab=…`), `/post-analytics`, `/best-time-to-post`, `/ai-insights`, `/reports` | Insights |
+| `/account-analytics` (`?tab=…`), `/post-analytics`, `/best-time-to-post`, `/reports` (`/ai-insights` redirects to Summary) | Insights |
 | `/manage-users` | Admin: users and account access |
 | `/settings-profile`, `/notifications` | Settings, notifications |
 | `/admin/` (port 8000) | Django admin |

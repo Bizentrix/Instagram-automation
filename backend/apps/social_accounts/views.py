@@ -1504,7 +1504,8 @@ class AccountMediaView(views.APIView):
         if not acc:
             return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
         try:
-            data = list_account_media(acc, after=request.query_params.get('after') or None)
+            order = 'oldest' if request.query_params.get('order') == 'oldest' else 'newest'
+            data = list_account_media(acc, after=request.query_params.get('after') or None, order=order)
         except MediaError as exc:
             return Response({'detail': exc.message}, status=exc.status)
         data['media_count'] = acc.media_count
@@ -1523,13 +1524,13 @@ class AccountMediaDeleteView(views.APIView):
         if not acc:
             return Response({'detail': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
         try:
-            delete_account_media(acc, media_id)
+            result = delete_account_media(acc, media_id) or {}
         except MediaError as exc:
             return Response({'detail': exc.message}, status=exc.status)
         if acc.media_count:
             acc.media_count = max(0, acc.media_count - 1)
             acc.save(update_fields=['media_count'])
-        return Response({'deleted': True, 'id': media_id})
+        return Response({'deleted': True, 'id': media_id, 'flows': result.get('flows') or {'deleted': 0, 'updated': 0}})
 
     def patch(self, request, pk, media_id):
         """{comments_enabled: bool} for Instagram, {caption: str} for Facebook posts."""

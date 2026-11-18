@@ -50,3 +50,14 @@ class CommentPostPreviewTests(APITestCase):
         self.assertEqual((post['caption'], post['image'], post['permalink']),
                          ('Roses 🌹', 'https://cdn/r.jpg', 'https://www.instagram.com/p/xyz/'))
         self.assertEqual(mget.call_count, 1)
+
+    def test_deleted_post_removes_its_comments_and_flows(self):
+        from apps.automation.models import AutomationRule
+        rule = AutomationRule.objects.create(organization=self.org, account=self.acc, name='f', trigger_keyword='pic',
+                                             keywords=['pic'], action_type='dm_flow', action_payload='', post_ids=['m1'])
+        gone = FakeResp({'error': {'message': "Unsupported get request. Object with ID 'm1' does not exist", 'code': 100}})
+        with mock.patch('apps.comments.meta_comments_service.requests.get', return_value=gone):
+            res = self.client.get(f'/api/comments/post-previews/?comment_ids={self.c1.id}')
+        self.assertTrue(res.data['posts']['m1']['missing'])
+        self.assertFalse(Comment.objects.filter(post_id='m1').exists())
+        self.assertFalse(AutomationRule.objects.filter(pk=rule.pk).exists())

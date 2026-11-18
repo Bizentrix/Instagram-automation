@@ -292,10 +292,33 @@ function AccountPosts({ accountId, platform, handle, onChanged, onAboutAccount }
   }, [accountId, platform]);
   const where = platform === 'facebook' ? 'Facebook' : 'Instagram';
 
+  const [order, setOrder] = useState('newest');
   const fetchPage = useCallback(async (after) => {
-    const res = await api.get(`/api/accounts/${accountId}/media/`, { params: after ? { after } : {} });
+    const params = {};
+    if (after) params.after = after;
+    if (order === 'oldest') params.order = 'oldest';
+    const res = await api.get(`/api/accounts/${accountId}/media/`, { params, timeout: order === 'oldest' ? 180000 : undefined });
     return res.data;
-  }, [accountId]);
+  }, [accountId, order]);
+
+  const sortBar = (
+    <div className="flex items-center justify-between gap-2 flex-wrap">
+      <span className="text-[12px] text-on-surface-variant">
+        {order === 'oldest' ? 'Showing the first posts first' : 'Showing the latest posts first'}
+      </span>
+      <div className="inline-flex p-0.5 rounded-lg bg-surface-container border border-outline-variant/30" role="group" aria-label="Sort posts">
+        {[
+          { id: 'newest', label: 'Newest first', icon: 'arrow_downward' },
+          { id: 'oldest', label: 'Oldest first', icon: 'arrow_upward' },
+        ].map((o) => (
+          <button key={o.id} type="button" aria-pressed={order === o.id} onClick={() => setOrder(o.id)} disabled={loading}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${order === o.id ? 'bg-surface-container-lowest text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}`}>
+            <span className="material-symbols-outlined text-[15px]">{o.icon}</span>{o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
   useEffect(() => {
     let off = false;
@@ -304,6 +327,9 @@ function AccountPosts({ accountId, platform, handle, onChanged, onAboutAccount }
       .then((d) => {
         if (off) return;
         setItems(d.items || []); setNext(d.next || null); setCanDelete(Boolean(d.can_delete));
+        if (order === 'oldest' && d.source === 'meta' && d.total_loaded === undefined) {
+          showToast('Oldest first needs the latest backend. Stop the backend and start it again, then reload.', 'error');
+        }
         setInsightsError(d.insights_error || '');
         loadStats(d.items || []);
       })
@@ -331,9 +357,12 @@ function AccountPosts({ accountId, platform, handle, onChanged, onAboutAccount }
     setDeleteError('');
     setDeleting(true);
     try {
-      await api.delete(`/api/accounts/${accountId}/media/${encodeURIComponent(confirm.id)}/`);
+      const res = await api.delete(`/api/accounts/${accountId}/media/${encodeURIComponent(confirm.id)}/`);
       setItems((prev) => prev.filter((i) => i.id !== confirm.id));
-      showToast(`Post deleted from ${where}`, 'success');
+      const flows = res?.data?.flows || {};
+      const extra = flows.deleted ? ` · ${flows.deleted} Auto DM flow${flows.deleted > 1 ? 's' : ''} for this post removed`
+        : flows.updated ? ' · removed from its Auto DM flow' : '';
+      showToast(`Post deleted from ${where}${extra}`, 'success');
       setConfirm(null);
       setSelected(null);
       onChanged?.();
@@ -346,13 +375,22 @@ function AccountPosts({ accountId, platform, handle, onChanged, onAboutAccount }
 
   if (loading) {
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-        {Array.from({ length: 8 }).map((_, i) => <div key={i} className="aspect-square rounded-xl bg-surface-container animate-pulse" />)}
+      <div className="space-y-3">
+        {sortBar}
+        {order === 'oldest' && (
+          <p className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+            <span className="material-symbols-outlined text-[15px] animate-spin">progress_activity</span>
+            Finding your first posts… {where} lists newest first, so big accounts take a few seconds.
+          </p>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          {Array.from({ length: 8 }).map((_, i) => <div key={i} className="aspect-square rounded-xl bg-surface-container animate-pulse" />)}
+        </div>
       </div>
     );
   }
   if (error) {
-    return <Empty icon="error" title={error} />;
+    return <div className="space-y-3">{sortBar}<Empty icon="error" title={error} /></div>;
   }
   if (!items.length) {
     return <Empty icon="photo_library" title={`No posts on this ${where} account yet.`} />;
@@ -360,6 +398,7 @@ function AccountPosts({ accountId, platform, handle, onChanged, onAboutAccount }
 
   return (
     <div className="space-y-4">
+      {sortBar}
       {loadingStats && (
         <p className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
           <span className="material-symbols-outlined text-[15px] animate-spin">progress_activity</span>

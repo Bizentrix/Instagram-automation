@@ -28,6 +28,7 @@ JOBS = [
     ('sync comments', 300, 'apps.comments.tasks.sync_all_comments_task'),
     ('sync insights', 3600, 'apps.analytics.tasks.sync_all_insights_task'),
     ('refresh tokens', 21600, 'apps.social_accounts.tasks.check_and_refresh_tokens_task'),
+    ('AI Image auto-post', 300, 'apps.ai_images.tasks.run_due_autopilots'),
 ]
 
 
@@ -41,16 +42,35 @@ def _resolve(path):
 FAST_JOB = ('dm flow comments', 30, 'apps.automation.poller.poll_dm_flow_comments')
 
 
+def _heartbeat(**fields):
+    """backend/dm_poll_heartbeat.txt - shows the Auto DM checker is alive (troubleshooting only)."""
+    import json
+    from pathlib import Path
+    try:
+        path = Path(settings.BASE_DIR) / 'dm_poll_heartbeat.txt'
+        data = {'pid': os.getpid(), 'at': time.strftime('%Y-%m-%d %H:%M:%S'), **fields}
+        path.write_text(json.dumps(data, indent=2, default=str), encoding='utf-8')
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _fast_loop():
+    import traceback
     name, every, path = FAST_JOB
+    _heartbeat(state='started')
     time.sleep(10)
+    runs = 0
     while True:
         started = time.time()
+        _heartbeat(state='checking', runs=runs)
         try:
             close_old_connections()
             _resolve(path)()
-        except Exception:  # noqa: BLE001 - keep the loop alive
+            runs += 1
+            _heartbeat(state='ok', runs=runs, seconds=round(time.time() - started, 1))
+        except Exception as exc:  # noqa: BLE001 - keep the loop alive
             logger.exception('Local scheduler job "%s" failed', name)
+            _heartbeat(state='error', runs=runs, error=str(exc)[:500], traceback=traceback.format_exc()[-3000:])
         finally:
             close_old_connections()
         time.sleep(max(5, every - (time.time() - started)))

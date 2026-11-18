@@ -76,6 +76,26 @@ class AccountMediaTests(TestCase):
         c.get(f'/api/accounts/{self.ig.id}/media/?after=CUR2')
         self.assertEqual(mget.call_args_list[0][1]['params']['after'], 'CUR2')
 
+    def test_oldest_first_reads_all_pages_and_reverses(self):
+        def page(ids, nxt):
+            return FakeResp({'data': [{'id': i, 'caption': i, 'media_type': 'IMAGE', 'media_url': 'https://cdn/x.jpg',
+                                       'timestamp': '2026-11-01T10:00:00+0000'} for i in ids],
+                             'paging': {'cursors': {'after': nxt}, 'next': 'https://graph/next'} if nxt else {}})
+        newest_first = [str(n) for n in range(60, 0, -1)]   # Meta lists 60..1
+        pages = [page(newest_first[:30], 'P2'), page(newest_first[30:], None)]
+        c = self.client_for('boss', 'Admin#Garden2026')
+        with mock.patch('apps.social_accounts.media_service.requests.get', side_effect=pages) as mget:
+            res = c.get(f'/api/accounts/{self.ig.id}/media/?order=oldest')
+            self.assertEqual(mget.call_count, 2)
+            self.assertEqual(mget.call_args_list[0][1]['params']['limit'], 100)
+            self.assertEqual([i['id'] for i in res.data['items']][:3], ['1', '2', '3'])
+            self.assertEqual(len(res.data['items']), 24)
+            self.assertEqual(res.data['next'], '24')
+            res2 = c.get(f'/api/accounts/{self.ig.id}/media/?order=oldest&after=48')   # from cache
+            self.assertEqual(mget.call_count, 2)
+        self.assertEqual([i['id'] for i in res2.data['items']], [str(n) for n in range(49, 61)])
+        self.assertIsNone(res2.data['next'])
+
     @mock.patch('apps.social_accounts.media_service.requests.get', return_value=FakeResp({'data': [
         {'id': '555_9', 'message': 'Page post', 'full_picture': 'https://cdn/p.jpg', 'created_time': '2026-11-03T10:00:00+0000',
          'permalink_url': 'https://facebook.com/555_9', 'reactions': {'summary': {'total_count': 7}},
@@ -108,6 +128,42 @@ class AccountMediaTests(TestCase):
         self.assertEqual(self.target.status, 'cancelled')
         self.ig.refresh_from_db()
         self.assertEqual(self.ig.media_count, 9)
+
+    @mock.patch('apps.social_accounts.media_service.requests.delete', return_value=FakeResp({'success': True}))
+    def test_deleting_post_removes_its_auto_dm_flows(self, _):
+        from apps.automation.models import AutomationRule
+        from apps.notifications.models import Notification
+        only = AutomationRule.objects.create(organization=self.org, account=self.ig, name='Only this post',
+                                             trigger_keyword='link', keywords=['link'], action_type='dm_flow',
+                                             action_payload='', post_ids=['1801'],
+                                             flow={'post_previews': [{'id': '1801', 'caption': 'x'}]})
+        two = AutomationRule.objects.create(organization=self.org, account=self.ig, name='Two posts',
+                                            trigger_keyword='pic', keywords=['pic'], action_type='dm_flow',
+                                            action_payload='', post_ids=['1801', '1802'],
+                                            flow={'post_previews': [{'id': '1801'}, {'id': '1802'}]})
+        other = AutomationRule.objects.create(organization=self.org, account=self.ig, name='Other post',
+                                              trigger_keyword='x', keywords=['x'], action_type='dm_flow',
+                                              action_payload='', post_ids=['1900'])
+        res = self.client_for('boss', 'Admin#Garden2026').delete(f'/api/accounts/{self.ig.id}/media/1801/')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data['flows']['deleted'], res.data['flows']['updated']), (1, 1))
+        self.assertFalse(AutomationRule.objects.filter(pk=only.pk).exists())
+        two.refresh_from_db()
+        self.assertEqual(two.post_ids, ['1802'])
+        self.assertEqual([p['id'] for p in two.flow['post_previews']], ['1802'])
+        self.assertTrue(AutomationRule.objects.filter(pk=other.pk).exists())
+        self.assertTrue(Notification.objects.filter(user=self.admin, title='Auto DM flow removed').exists())
+
+    def test_post_deleted_on_instagram_removes_flow(self):
+        from apps.automation.models import AutomationRule
+        from apps.automation.poller import poll_dm_flow_comments
+        rule = AutomationRule.objects.create(organization=self.org, account=self.ig, name='Gone', trigger_keyword='link',
+                                             keywords=['link'], action_type='dm_flow', action_payload='', post_ids=['1801'])
+        gone = FakeResp({'error': {'message': "Unsupported get request. Object with ID '1801' does not exist, "
+                                              'cannot be loaded due to missing permissions', 'code': 100, 'error_subcode': 33}})
+        with mock.patch('requests.get', return_value=gone):
+            poll_dm_flow_comments()
+        self.assertFalse(AutomationRule.objects.filter(pk=rule.pk).exists())
 
     @mock.patch('apps.social_accounts.media_service.requests.delete', return_value=FakeResp({'error': {
         'message': '(#10) Application does not have permission for this action', 'code': 10}}))

@@ -18,24 +18,87 @@ import { useToast } from '../../context/ToastContext';
 import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig';
 import PostAnalytics from './PostAnalytics';
 import BestTimeToPost from './BestTimeToPost';
-import AiInsights from '../ai-insights/AiInsights';
 import Reports from '../reports/Reports';
 
 const INSIGHTS_TABS = [
   { id: 'summary', label: 'Summary', icon: 'monitoring' },
   { id: 'posts', label: 'Post Analytics', icon: 'analytics' },
   { id: 'best-time', label: 'Best Time to Post', icon: 'schedule' },
-  { id: 'ai', label: 'AI Insights', icon: 'auto_awesome' },
   { id: 'reports', label: 'Reports', icon: 'description' },
 ];
 
 const DATE_RANGES = [
-  { id: '7d', label: '7 Days' },
-  { id: '30d', label: '30 Days' },
-  { id: 'mtd', label: 'Month to Date' },
-  { id: 'last_month', label: 'Last Month' },
-  { id: 'custom', label: 'Custom' },
+  { id: '7d', label: 'Last 7 days', title: 'Last 7 days', prev: 'previous 7 days' },
+  { id: '30d', label: 'Last 30 days', title: 'Last 30 days', prev: 'previous 30 days' },
+  { id: 'mtd', label: 'This month', title: 'This month so far', prev: 'same days last month' },
+  { id: 'last_month', label: 'Last month', title: 'Last month', prev: 'month before' },
+  { id: 'custom', label: 'Pick dates', title: 'Your chosen dates', prev: 'same length of time before' },
 ];
+
+const METRIC_META = {
+  likes: { icon: 'favorite', tone: 'text-rose-500 bg-rose-500/10', label: 'Likes', hint: 'Hearts on your posts' },
+  comments: { icon: 'chat_bubble', tone: 'text-sky-600 bg-sky-500/10', label: 'Comments', hint: 'Comments people left' },
+  impressions: { icon: 'visibility', tone: 'text-violet-600 bg-violet-500/10', label: 'Views', hint: 'Times your posts were seen' },
+  engagement_rate: { icon: 'bolt', tone: 'text-amber-600 bg-amber-500/10', label: 'Engagement', hint: 'Share of viewers who reacted' },
+  followers: { icon: 'group', tone: 'text-primary bg-primary/10', label: 'Followers', hint: 'Total people following you' },
+  profile_visits: { icon: 'person_search', tone: 'text-emerald-600 bg-emerald-500/10', label: 'Profile visits', hint: 'People who opened your profile' },
+  inquiries: { icon: 'forum', tone: 'text-indigo-600 bg-indigo-500/10', label: 'Messages & contacts', hint: 'DMs, calls and emails from your profile' },
+  ctr: { icon: 'ads_click', tone: 'text-orange-600 bg-orange-500/10', label: 'Link clicks', hint: 'Visitors who tapped your profile link' },
+};
+
+function parseDelta(delta) {
+  if (delta === null || delta === undefined || delta === '') return null;
+  const n = parseFloat(String(delta).replace(/[^0-9.+-]/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+function MetricCard({ meta, value, delta, extra, dimmed }) {
+  const n = parseDelta(delta);
+  const flat = n === null || n === 0;
+  const up = !flat && n > 0;
+  return (
+    <div
+      title={meta.hint}
+      className={`rounded-2xl border p-3.5 sm:p-4 min-w-0 transition-colors ${
+        dimmed
+          ? 'bg-surface-container-lowest/70 border-outline-variant/30 opacity-85'
+          : 'bg-surface-container-lowest border-outline-variant/35 shadow-xs hover:border-primary/25'
+      }`}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <span className={`w-8 h-8 shrink-0 rounded-xl flex items-center justify-center ${meta.tone || 'text-primary bg-primary/10'}`}>
+          <span className="material-symbols-outlined text-[18px]">{meta.icon}</span>
+        </span>
+        <span className="text-xs font-bold text-on-surface truncate">{meta.label}</span>
+      </div>
+      <div className="mt-3 font-headline-md text-xl sm:text-2xl font-bold text-on-surface truncate">{value}</div>
+      <p className="mt-0.5 text-[11px] text-on-surface-variant leading-snug line-clamp-2">{extra || meta.hint}</p>
+      {delta !== null && delta !== undefined && (
+        <span
+          className={`mt-2 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+            flat
+              ? 'bg-surface-container text-on-surface-variant'
+              : up
+                ? 'bg-emerald-500/12 text-emerald-700'
+                : 'bg-rose-500/12 text-rose-700'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[14px]">
+            {flat ? 'trending_flat' : up ? 'arrow_upward' : 'arrow_downward'}
+          </span>
+          {flat ? 'No change' : `${Math.abs(n).toFixed(1)}%`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function fmtDay(iso, withYear) {
+  if (!iso) return '';
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}) });
+}
 
 const SUMMARY_TOOLTIPS = {
   likes: 'Total likes accrued within the selected date window and filter.',
@@ -193,6 +256,16 @@ export default function AccountAnalytics() {
     [dateRange]
   );
 
+  const friendlyRangeTitle = activeRangeMeta.title;
+  const previousPeriodLabel = activeRangeMeta.prev;
+  const friendlyDates = useMemo(() => {
+    const f = analyticsPayload?.filters;
+    const start = f?.start_date || (dateRange === 'custom' ? customDates.start : '');
+    const end = f?.end_date || (dateRange === 'custom' ? customDates.end : '');
+    if (!start || !end) return '';
+    return `${fmtDay(start, false)} – ${fmtDay(end, true)}`;
+  }, [analyticsPayload, dateRange, customDates]);
+
   const selectedChannelObj = useMemo(() => {
     if (selectedChannelFilter === 'all') return null;
     return uniqueAccounts.find((a) => String(a.id) === String(selectedChannelFilter)) || null;
@@ -234,11 +307,33 @@ export default function AccountAnalytics() {
     }));
   }, [analyticsPayload, isConnected, loading]);
 
+  const overviewSentence = useMemo(() => {
+    const byId = Object.fromEntries((analyticsPayload?.summary_cards || []).map((c) => [c.id, c]));
+    const likes = Number(byId.likes?.value || 0);
+    const comments = Number(byId.comments?.value || 0);
+    const views = Number(byId.impressions?.value || 0);
+    const net = Number(kpis.net_new_followers || 0);
+    if (!likes && !comments && !views && !net) {
+      return 'No activity recorded for these dates yet. Publish a post or press “Refresh data” to pull the latest numbers.';
+    }
+    const reactions = [];
+    if (likes) reactions.push(`${formatCompact(likes)} like${likes === 1 ? '' : 's'}`);
+    if (comments) reactions.push(`${formatCompact(comments)} comment${comments === 1 ? '' : 's'}`);
+    const got = reactions.length ? `got ${reactions.join(' and ')}` : '';
+    const seen = views ? `were seen ${formatCompact(views)} time${views === 1 ? '' : 's'}` : '';
+    let sentence = seen || got ? `Your posts ${[seen, got].filter(Boolean).join(' and ')}.` : '';
+    if (net > 0) sentence += ` You gained ${formatCompact(net)} new follower${net === 1 ? '' : 's'}.`;
+    else if (net < 0) sentence += ` You lost ${formatCompact(Math.abs(net))} follower${net === -1 ? '' : 's'}.`;
+    const eng = parseDelta(byId.engagement_rate?.delta);
+    if (eng && Math.abs(eng) >= 1) sentence += ` Engagement is ${eng > 0 ? 'up' : 'down'} ${Math.abs(eng).toFixed(0)}% from the ${previousPeriodLabel}.`;
+    return sentence.trim();
+  }, [analyticsPayload, kpis, previousPeriodLabel]);
+
   return (
     <div className="flex flex-col w-full space-y-5">
       <PageHeader
         title="Insights"
-        subtitle="Track performance, find your best posting times and get AI recommendations"
+        subtitle="Track performance and find your best posting times"
         tabs={INSIGHTS_TABS}
         activeTab={activeTab}
         onTabChange={switchTab}
@@ -255,8 +350,6 @@ export default function AccountAnalytics() {
         />
       ) : activeTab === 'best-time' ? (
         <BestTimeToPost />
-      ) : activeTab === 'ai' ? (
-        <AiInsights />
       ) : activeTab === 'reports' ? (
         <Reports />
       ) : (
@@ -299,7 +392,7 @@ export default function AccountAnalytics() {
                   <span className={`material-symbols-outlined text-[15px] text-primary ${syncing ? 'animate-spin' : ''}`}>
                     sync
                   </span>
-                  <span>{syncing ? 'Syncing...' : 'Sync'}</span>
+                  <span>{syncing ? 'Refreshing…' : 'Refresh data'}</span>
                 </button>
               )}
 
@@ -318,7 +411,7 @@ export default function AccountAnalytics() {
                   <span>
                     {selectedChannelObj
                       ? `@${String(selectedChannelObj.username).replace(/^@/, '')}`
-                      : 'Channels'}
+                      : 'All accounts'}
                   </span>
                   <span className="material-symbols-outlined text-[15px]">expand_more</span>
                 </button>
@@ -337,7 +430,7 @@ export default function AccountAnalytics() {
                           : 'text-on-surface hover:bg-surface-container'
                       }`}
                     >
-                      <span>All Channels ({uniqueAccounts.length})</span>
+                      <span>All accounts ({uniqueAccounts.length})</span>
                     </button>
                     {uniqueAccounts.map((acc) => {
                       const cfg = getChannelConfig(acc.platform);
@@ -400,7 +493,7 @@ export default function AccountAnalytics() {
                   }`}
                 >
                   <span className="material-symbols-outlined text-[16px]">sell</span>
-                  <span>{selectedTag ? `#${selectedTag}` : 'Tags'}</span>
+                  <span>{selectedTag ? `#${selectedTag}` : 'Campaign tag'}</span>
                   <span className="material-symbols-outlined text-[15px]">expand_more</span>
                 </button>
 
@@ -418,7 +511,7 @@ export default function AccountAnalytics() {
                           : 'text-on-surface hover:bg-surface-container'
                       }`}
                     >
-                      All Tags
+                      All posts (no tag filter)
                     </button>
                     {availableTags.length === 0 ? (
                       <p className="px-2.5 py-2 text-[11px] text-on-surface-variant">
@@ -470,7 +563,7 @@ export default function AccountAnalytics() {
                       className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[16px] text-primary">table_view</span>
-                      <span>Download Summary CSV</span>
+                      <span>Download as CSV</span>
                     </button>
                     <button
                       type="button"
@@ -489,7 +582,7 @@ export default function AccountAnalytics() {
                       className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-on-surface hover:bg-surface-container cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[16px] text-primary">description</span>
-                      <span>Open Full Reports</span>
+                      <span>Create a full report</span>
                     </button>
                   </div>
                 )}
@@ -500,7 +593,7 @@ export default function AccountAnalytics() {
           {/* Custom Date Picker Strip */}
           {dateRange === 'custom' && (
             <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant/35 text-xs">
-              <span className="font-semibold text-on-surface-variant">Custom Period:</span>
+              <span className="font-semibold text-on-surface-variant">Show from</span>
               <input
                 type="date"
                 value={customDates.start}
@@ -557,176 +650,148 @@ export default function AccountAnalytics() {
             </div>
           )}
 
-          {/* Summary 4 Metric Cards (Likes, Comments, Impressions, Engagement Rate) */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-on-surface tracking-tight">Summary</h2>
-                {analyticsPayload?.filters?.start_date && (
-                  <span className="text-[11px] text-on-surface-variant">
-                    ({analyticsPayload.filters.start_date} → {analyticsPayload.filters.end_date})
-                  </span>
-                )}
+          {/* Plain-language overview */}
+          {isConnected && (
+            <div className="rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/8 via-surface-container-lowest to-surface-container-lowest p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+              <div className="hidden sm:flex w-11 h-11 shrink-0 rounded-2xl bg-primary/12 text-primary items-center justify-center">
+                <span className="material-symbols-outlined text-[24px]">insights</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-primary">
+                  {friendlyRangeTitle} · {friendlyDates}
+                </p>
+                <p className="mt-0.5 text-sm sm:text-[15px] font-semibold text-on-surface leading-snug">
+                  {loading && !analyticsPayload ? 'Loading your numbers…' : overviewSentence}
+                </p>
+                <p className="mt-1 text-xs text-on-surface-variant">
+                  {selectedChannelObj
+                    ? `Showing @${String(selectedChannelObj.username).replace(/^@/, '')} only.`
+                    : `Showing all ${uniqueAccounts.length} connected account${uniqueAccounts.length === 1 ? '' : 's'}.`}
+                  {' '}Percentages compare with the {previousPeriodLabel}.
+                </p>
               </div>
               {loading && (
-                <span className="text-[11px] font-medium text-on-surface-variant">
-                  Refreshing metrics...
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-on-surface-variant">
+                  <span className="material-symbols-outlined text-[15px] animate-spin">progress_activity</span>
+                  Updating…
                 </span>
               )}
             </div>
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Metric cards */}
+          <div className="space-y-3">
+            <div className="flex items-end justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-on-surface tracking-tight">How your posts did</h2>
+                <p className="text-xs text-on-surface-variant">Reactions to the posts you published in this period</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               {summaryCards.map((card) => (
-                <div
+                <MetricCard
                   key={card.id}
-                  className={`rounded-2xl border p-4 transition-colors ${
-                    isConnected
-                      ? 'bg-surface-container-lowest border-outline-variant/35 shadow-xs'
-                      : 'bg-surface-container-lowest/70 border-outline-variant/30 opacity-85'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-on-surface-variant">
-                      {card.label}
-                    </span>
-                    <span
-                      title={card.tooltip}
-                      className="material-symbols-outlined text-[16px] text-outline cursor-help"
-                    >
-                      info
-                    </span>
-                  </div>
-
-                  <div className="mt-3 flex items-baseline justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`material-symbols-outlined text-[18px] ${
-                          !isConnected
-                            ? 'text-outline'
-                            : card.trendUp
-                              ? 'text-emerald-600'
-                              : 'text-rose-500'
-                        }`}
-                      >
-                        {card.trendUp ? 'trending_up' : 'trending_down'}
-                      </span>
-                      <span className="font-headline-md text-xl font-bold text-on-surface">
-                        {card.value}
-                      </span>
-                    </div>
-                    {card.delta && (
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          card.trendUp
-                            ? 'bg-emerald-500/12 text-emerald-700'
-                            : 'bg-rose-500/12 text-rose-700'
-                        }`}
-                      >
-                        {card.delta}
-                      </span>
-                    )}
-                  </div>
-                </div>
+                  meta={METRIC_META[card.id] || { icon: 'analytics', label: card.label, hint: card.tooltip }}
+                  value={card.value}
+                  delta={isConnected ? card.delta : null}
+                  dimmed={!isConnected}
+                />
               ))}
             </div>
           </div>
 
+          {isConnected && (
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-base font-bold text-on-surface tracking-tight">Your account</h2>
+                <p className="text-xs text-on-surface-variant">Followers and what people did on your profile</p>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <MetricCard
+                  meta={{
+                    ...METRIC_META.followers,
+                    label: selectedChannelObj
+                      ? `${getChannelConfig(selectedChannelObj.platform).label} followers`
+                      : METRIC_META.followers.label,
+                  }}
+                  value={formatCompact(kpis.combined_followers ?? 0)}
+                  delta={kpis.followers_change_pct || '0.0%'}
+                  extra={
+                    Number(kpis.net_new_followers)
+                      ? `${Number(kpis.net_new_followers) > 0 ? '+' : ''}${formatCompact(kpis.net_new_followers)} in this period`
+                      : null
+                  }
+                />
+                <MetricCard
+                  meta={METRIC_META.profile_visits}
+                  value={formatCompact(kpis.profile_visits ?? 0)}
+                  delta={kpis.profile_visits_growth || '0.0%'}
+                />
+                <MetricCard
+                  meta={METRIC_META.inquiries}
+                  value={formatCompact(kpis.inbound_inquiries ?? 0)}
+                  delta={kpis.inbound_growth || '0.0%'}
+                />
+                <MetricCard
+                  meta={METRIC_META.ctr}
+                  value={formatCompact(kpis.website_clicks ?? 0)}
+                  delta={kpis.blended_ctr_growth || '0.0%'}
+                  extra={
+                    Number(kpis.website_clicks)
+                      ? `${kpis.blended_ctr || '0%'} of profile visitors tapped your link`
+                      : null
+                  }
+                />
+              </div>
+            </div>
+          )}
+
           {!isConnected ? (
             <div className="space-y-3 pt-1">
-              <h2 className="text-base font-bold text-on-surface tracking-tight">Top Posts</h2>
+              <h2 className="text-base font-bold text-on-surface tracking-tight">Your best posts</h2>
               <div className="rounded-2xl border border-outline-variant/30 bg-surface-container-lowest/70 p-8 text-center space-y-2">
-                <p className="text-sm font-semibold text-on-surface">No published channel data yet</p>
+                <p className="text-sm font-semibold text-on-surface">Nothing to show yet</p>
                 <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-                  Connect an Instagram Business or Facebook Page channel to rank top-performing posts, audience growth curves, and demographic hubs.
+                  Connect your Instagram or Facebook account and your best posts, follower growth and audience details will appear here.
                 </p>
               </div>
             </div>
           ) : (
             <div className="space-y-5">
-              {/* Connected KPI Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs space-y-1">
-                  <span className="font-label-sm text-[11px] text-outline uppercase font-semibold">
-                    {selectedChannelObj
-                      ? `${getChannelConfig(selectedChannelObj.platform).label} Followers`
-                      : 'Combined Audience Followers'}
-                  </span>
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-headline-lg text-2xl font-bold text-on-surface">
-                      {formatCompact(kpis.combined_followers ?? 0)}
-                    </span>
-                    <span className="text-xs font-bold text-emerald-600">
-                      {kpis.followers_change_pct || '0.0%'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs space-y-1">
-                  <span className="font-label-sm text-[11px] text-outline uppercase font-semibold">
-                    Active Profile Visits
-                  </span>
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-headline-lg text-2xl font-bold text-on-surface">
-                      {formatCompact(kpis.profile_visits ?? 0)}
-                    </span>
-                    <span className="text-xs font-bold text-primary">
-                      {kpis.profile_visits_growth || '0.0%'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs space-y-1">
-                  <span className="font-label-sm text-[11px] text-outline uppercase font-semibold">
-                    Inbound Inquiries
-                  </span>
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-headline-lg text-2xl font-bold text-on-surface">
-                      {formatCompact(kpis.inbound_inquiries ?? 0)}
-                    </span>
-                    <span className="text-xs font-bold text-secondary">
-                      {kpis.inbound_growth || '0.0%'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs space-y-1">
-                  <span className="font-label-sm text-[11px] text-outline uppercase font-semibold">
-                    Blended CTR &amp; Clicks
-                  </span>
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-headline-lg text-2xl font-bold text-on-surface">
-                      {kpis.blended_ctr || '0.00%'}
-                    </span>
-                    <span className="text-xs font-bold text-emerald-600">
-                      {kpis.blended_ctr_growth || '0.0%'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Audience Growth & Top Posts Row */}
+              {/* Follower growth & best posts */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                {/* Audience Growth Chart (7 cols) */}
-                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-5 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="font-headline-md text-base text-on-surface font-bold">
-                        Audience Growth &amp; Velocity
-                      </h2>
+                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="font-headline-md text-base text-on-surface font-bold">Follower growth</h2>
                       <p className="text-xs text-on-surface-variant">
-                        Follower trajectory across {selectedChannelObj ? `@${String(selectedChannelObj.username).replace(/^@/, '')}` : 'connected channels'}
+                        Your follower count day by day for{' '}
+                        {selectedChannelObj ? `@${String(selectedChannelObj.username).replace(/^@/, '')}` : 'all accounts'}
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary text-[11px] font-bold">
-                      {activeRangeMeta.label}
+                    <span className="shrink-0 px-2.5 py-1 rounded-full bg-primary/10 text-primary text-[11px] font-bold">
+                      {friendlyRangeTitle}
                     </span>
                   </div>
 
                   <div className="h-[230px] w-full">
                     {growthData.length === 0 ? (
-                      <div className="h-full rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 flex flex-col items-center justify-center text-center p-4">
-                        <p className="text-xs font-semibold text-on-surface">No follower snapshots in this window yet</p>
-                        <p className="text-[11px] text-on-surface-variant mt-1">Click Sync to record daily AccountInsightSnapshot history.</p>
+                      <div className="h-full rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 flex flex-col items-center justify-center text-center p-4 gap-2">
+                        <span className="material-symbols-outlined text-[28px] text-outline">show_chart</span>
+                        <p className="text-xs font-semibold text-on-surface">No follower history for these dates yet</p>
+                        <p className="text-[11px] text-on-surface-variant max-w-xs">
+                          We save your follower count once a day. Press “Refresh data” to save today’s count now.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={syncing}
+                          onClick={handleSyncInsights}
+                          className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-bold hover:bg-primary/15 cursor-pointer disabled:opacity-50"
+                        >
+                          <span className={`material-symbols-outlined text-[15px] ${syncing ? 'animate-spin' : ''}`}>sync</span>
+                          {syncing ? 'Refreshing…' : 'Refresh data'}
+                        </button>
                       </div>
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
@@ -738,12 +803,16 @@ export default function AccountAnalytics() {
                             </linearGradient>
                           </defs>
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#C6C5D4" strokeOpacity={0.35} />
-                          <XAxis dataKey="label" stroke="#85879A" fontSize={12} tickLine={false} />
-                          <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
-                          <Tooltip />
+                          <XAxis dataKey="label" stroke="#85879A" fontSize={11} tickLine={false} minTickGap={16} />
+                          <YAxis stroke="#85879A" fontSize={11} tickLine={false} width={48} allowDecimals={false} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
+                          <Tooltip
+                            formatter={(v) => [Number(v).toLocaleString('en-US'), 'Followers']}
+                            contentStyle={{ borderRadius: 12, fontSize: 12 }}
+                          />
                           <Area
                             type="monotone"
                             dataKey="followers"
+                            name="Followers"
                             stroke="#4a3fd1"
                             strokeWidth={3}
                             fillOpacity={1}
@@ -755,70 +824,90 @@ export default function AccountAnalytics() {
                   </div>
                 </div>
 
-                {/* Top Posts (5 cols) */}
-                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-5 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="font-headline-md text-base text-on-surface font-bold">
-                        Top Posts
-                      </h2>
-                      <p className="text-xs text-on-surface-variant">
-                        Ranked posts matching active channel, date &amp; tag filters
-                      </p>
+                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="font-headline-md text-base text-on-surface font-bold">Your best posts</h2>
+                      <p className="text-xs text-on-surface-variant">Ranked by how many viewers reacted</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => switchTab('posts')}
-                      className="text-xs font-bold text-primary hover:underline cursor-pointer"
+                      className="shrink-0 text-xs font-bold text-primary hover:underline cursor-pointer"
                     >
-                      Deep Dive →
+                      See all →
                     </button>
                   </div>
 
                   {topPosts.length === 0 ? (
-                    <div className="py-8 text-center rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 text-xs text-on-surface-variant">
-                      No post insight snapshots match this filter window yet.
+                    <div className="py-8 px-4 text-center rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 space-y-1">
+                      <span className="material-symbols-outlined text-[28px] text-outline">image</span>
+                      <p className="text-xs font-semibold text-on-surface">No posts in this period</p>
+                      <p className="text-[11px] text-on-surface-variant">Try a longer date range, or publish a post from Create Post.</p>
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
-                      {topPosts.slice(0, 5).map((post) => (
-                        <div
-                          key={post.id}
-                          className="flex items-center gap-3 p-2.5 rounded-xl bg-surface-container-low/60 border border-outline-variant/25"
-                        >
-                          <ChannelBrandIcon platform={post.platform} size={28} rounded="rounded-lg" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold text-on-surface truncate">
-                              {post.title || 'Published Social Post'}
-                            </p>
-                            <p className="text-[11px] text-on-surface-variant truncate">
-                              {post.account_handle} · {formatCompact(post.reach)} reach · {formatCompact(post.likes)} likes
-                            </p>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-bold">
-                            {post.rate}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    <ol className="space-y-2">
+                      {topPosts.slice(0, 5).map((post, idx) => {
+                        const Wrapper = post.permalink ? 'a' : 'div';
+                        const wrapperProps = post.permalink
+                          ? { href: post.permalink, target: '_blank', rel: 'noreferrer', title: 'Open on Instagram/Facebook' }
+                          : {};
+                        return (
+                          <li key={post.id}>
+                            <Wrapper
+                              {...wrapperProps}
+                              className="flex items-center gap-3 p-2 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 hover:border-primary/30 transition-colors"
+                            >
+                              <span className={`w-6 shrink-0 text-center text-xs font-extrabold ${idx === 0 ? 'text-amber-500' : 'text-outline'}`}>
+                                {idx + 1}
+                              </span>
+                              <div className="relative w-11 h-11 shrink-0 rounded-lg overflow-hidden bg-surface-container">
+                                {post.thumbnail_url ? (
+                                  <img src={post.thumbnail_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center">
+                                    <ChannelBrandIcon platform={post.platform} size={24} rounded="rounded-md" />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold text-on-surface truncate">
+                                  {post.caption || post.title || 'Untitled post'}
+                                </p>
+                                <p className="text-[11px] text-on-surface-variant truncate">
+                                  ❤ {formatCompact(post.likes)} · 💬 {formatCompact(post.comments)} · 👁 {formatCompact(post.reach)}
+                                  {post.date ? ` · ${post.date}` : ''}
+                                </p>
+                              </div>
+                              <span
+                                title="Engagement rate"
+                                className="shrink-0 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-bold"
+                              >
+                                {post.rate}
+                              </span>
+                            </Wrapper>
+                          </li>
+                        );
+                      })}
+                    </ol>
                   )}
                 </div>
               </div>
-
-              {/* Demographics & Top Geographic Hubs Split */}
+              
+{/* Demographics & Where your followers live Split */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 {/* Age & Gender Demographics (7 cols) */}
-                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-5 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between">
+                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h2 className="font-headline-md text-base text-on-surface font-bold">
-                        Age &amp; Gender Demographics
+                        Who follows you
                       </h2>
                       <p className="text-xs text-on-surface-variant">
-                        Follower distribution from synced Meta audience demographics
+                        Age groups and gender of your followers (%)
                       </p>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px] font-semibold text-on-surface-variant">
+                    <div className="flex items-center gap-3 text-[11px] font-semibold text-on-surface-variant shrink-0">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-xs bg-[#635beb]" /> Female
                       </span>
@@ -831,7 +920,7 @@ export default function AccountAnalytics() {
                   <div className="h-[210px] w-full">
                     {demographicsData.length === 0 ? (
                       <div className="h-full rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 flex items-center justify-center text-center p-4 text-xs text-on-surface-variant">
-                        No demographic age/gender breakdown synced yet (requires Meta follower_demographics permission).
+                        Instagram shares age and gender only for accounts with 100+ followers. Press “Refresh data” after you reach that.
                       </div>
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
@@ -848,20 +937,20 @@ export default function AccountAnalytics() {
                   </div>
                 </div>
 
-                {/* Top Geographic Hubs (5 cols) */}
-                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-5 shadow-xs space-y-4">
+                {/* Where your followers live (5 cols) */}
+                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
                   <div>
                     <h2 className="font-headline-md text-base text-on-surface font-bold">
-                      Top Geographic Hubs
+                      Where your followers live
                     </h2>
                     <p className="text-xs text-on-surface-variant">
-                      Cities with highest follower presence from synced Meta snapshots
+                      Top cities by number of followers
                     </p>
                   </div>
 
                   {topCities.length === 0 ? (
                     <div className="py-12 rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 text-center px-4 text-xs text-on-surface-variant">
-                      No geographic city breakdown synced yet.
+                      No city details yet. Instagram shares this once you have 100+ followers.
                     </div>
                   ) : (
                     <div className="space-y-3">

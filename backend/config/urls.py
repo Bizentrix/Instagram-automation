@@ -36,6 +36,7 @@ urlpatterns = [
     path('api/automation/', include('apps.automation.urls')),
     path('api/reports/', include('apps.reports.urls')),
     path('api/notifications/', include('apps.notifications.urls')),
+    path('api/ai-images/', include('apps.ai_images.urls')),
 ]
 
 # Uploaded media (local storage). Meta downloads published images/videos from here.

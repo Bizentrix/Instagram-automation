@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     'apps.automation.apps.AutomationConfig',
     'apps.reports.apps.ReportsConfig',
     'apps.notifications.apps.NotificationsConfig',
+    'apps.ai_images.apps.AiImagesConfig',
 ]
 
 MIDDLEWARE = [
@@ -317,6 +318,10 @@ CELERY_BEAT_SCHEDULE = {
     'sync-audience-activity': {
         'task': 'apps.analytics.tasks.sync_audience_activity_task',
         'schedule': 21600.0,
+    },
+    'ai-image-autopost': {
+        'task': 'apps.ai_images.tasks.run_due_autopilots_task',
+        'schedule': 300.0,
     },
     'token-refresh-check': {
         'task': 'apps.social_accounts.tasks.check_and_refresh_tokens_task',

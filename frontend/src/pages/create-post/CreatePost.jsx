@@ -623,6 +623,18 @@ export default function CreatePost() {
   };
 
   const [songChip, setSongChip] = useState('foryou');
+
+  // Esc closes the Tag people / Song pop-ups
+  useEffect(() => {
+    if (!tagModalOpen && !songModalOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (tagModalOpen) { setTagModalOpen(false); setPendingTag(null); }
+      else { stopSongPreview(); setSongModalOpen(false); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tagModalOpen, songModalOpen]);
   const SONG_CHIPS = [
     { id: 'foryou', label: 'For you' },
     { id: 'trending', label: 'Trending', q: '' },
@@ -795,10 +807,45 @@ export default function CreatePost() {
     });
   }, [selectedChannelAccounts, customizePerNetwork, perChannelCaptions, caption, mediaUrl]);
 
+  const readyChecks = [
+    { id: 'acc', ok: selectedPlatforms.length > 0, label: selectedPlatforms.length ? `${selectedPlatforms.length} account${selectedPlatforms.length === 1 ? '' : 's'} picked` : 'Pick an account' },
+    {
+      id: 'media',
+      ok: !!mediaUrl && !isUploadingMedia,
+      optional: !hasInstagramSelected,
+      label: isUploadingMedia ? 'Uploading…' : mediaUrl ? `${allMedia.length} photo/video added` : hasInstagramSelected ? 'Add a photo or video (needed for Instagram)' : 'Photo or video (optional)',
+    },
+    { id: 'cap', ok: !!caption.trim() || Object.values(perChannelCaptions).some((c) => String(c || '').trim()), optional: true, label: caption.trim() ? 'Caption written' : 'Caption (optional)' },
+    ...networkValidations.filter((v) => v.overLimit).map((v) => ({ id: `len-${v.account.id}`, ok: false, label: `Caption too long for ${v.config.name}` })),
+  ].map((c) => ({ ...c, ok: c.ok || false }));
+
   const handleDispatch = async (dispatchType) => {
     if (selectedPlatforms.length === 0) {
-      showToast('Please select at least one social media publishing target.', 'error');
+      showToast('Pick at least one account in step 1 (Where to post).', 'error');
       return;
+    }
+    if (isUploadingMedia) {
+      showToast('Please wait — your file is still uploading.', 'info');
+      return;
+    }
+    if (hasInstagramSelected && !mediaUrl) {
+      showToast('Instagram needs a photo or video. Add one in step 2.', 'error');
+      return;
+    }
+    if (!mediaUrl && !caption.trim() && !Object.values(perChannelCaptions).some((c) => String(c || '').trim())) {
+      showToast('Add a photo, a video or a caption before posting.', 'error');
+      return;
+    }
+    if (dispatchType === 'custom') {
+      const when = new Date(`${customDate}T${customTime || '18:00'}:00`);
+      if (Number.isNaN(when.getTime())) {
+        showToast('Please pick a valid date and time.', 'error');
+        return;
+      }
+      if (when.getTime() < Date.now() + 60 * 1000) {
+        showToast('That time has already passed. Pick a time in the future, or use Share Now.', 'error');
+        return;
+      }
     }
 
     const invalidNetwork = networkValidations.find((v) => v.overLimit);
@@ -826,7 +873,7 @@ export default function CreatePost() {
     const postMode = dispatchType === 'now' ? 'now' : 'schedule';
     if (dispatchType === 'now') {
       setStatusTone('info');
-      setStatusMessage('Dispatching post across selected channels...');
+      setStatusMessage('Posting now… this can take up to a minute for videos.');
     }
 
     try {
@@ -944,7 +991,7 @@ export default function CreatePost() {
               }`}
           >
             <span className="material-symbols-outlined text-[16px] text-primary">edit_note</span>
-            <span>Edit Content</span>
+            <span>Edit</span>
           </button>
           <button
             onClick={() => setMobileTab('preview')}
@@ -952,31 +999,10 @@ export default function CreatePost() {
               }`}
           >
             <span className="material-symbols-outlined text-[16px] text-primary">smartphone</span>
-            <span>Live Device Preview</span>
+            <span>Preview</span>
           </button>
         </div>
       </div>
-
-      {statusMessage && (
-        <div
-          role={statusTone === 'error' ? 'alert' : 'status'}
-          className={`p-3 rounded-xl font-label-md text-label-md flex items-start gap-2 shadow-xs break-words ${
-            statusTone === 'error'
-              ? 'bg-error-container text-on-error-container'
-              : statusTone === 'info'
-                ? 'bg-surface-container text-on-surface'
-                : 'bg-tertiary-fixed text-on-tertiary-fixed'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[18px] shrink-0">
-            {statusTone === 'error' ? 'error' : statusTone === 'info' ? 'progress_activity' : 'check_circle'}
-          </span>
-          <span className="min-w-0 flex-1">{statusMessage}</span>
-          <button type="button" onClick={() => setStatusMessage('')} className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer" aria-label="Dismiss">
-            <span className="material-symbols-outlined text-[18px]">close</span>
-          </button>
-        </div>
-      )}
 
       {/* Page Header (Full Width above workspace) */}
       <PageHeader
@@ -1000,9 +1026,13 @@ export default function CreatePost() {
 
           {/* Publishing Targets Card */}
           <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
-                Publishing Targets
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-primary text-on-primary text-[12px] font-bold flex items-center justify-center shrink-0">1</span>
+                <span className="leading-tight">
+                  <span className="block text-sm font-bold text-on-surface">Where to post</span>
+                  <span className="block text-[11px] text-on-surface-variant font-normal">Tick the accounts this post should go to</span>
+                </span>
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -1014,7 +1044,7 @@ export default function CreatePost() {
                 </button>
                 <span className="font-caption text-caption text-tertiary font-semibold flex items-center gap-1">
                   <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                  {selectedPlatforms.length} Channels Selected
+                  {selectedPlatforms.length} selected
                 </span>
               </div>
             </div>
@@ -1101,7 +1131,7 @@ export default function CreatePost() {
             {hasInstagramSelected && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-outline-variant/25">
                 <div className="text-xs text-on-surface-variant">
-                  <span className="font-semibold text-on-surface">Instagram format:</span>{' '}
+                  <span className="font-semibold text-on-surface">Instagram post type:</span>{' '}
                   {igFormat === 'auto'
                     ? `Auto — ${mediaType === 'video' ? 'video detected, posts as a Reel' : 'image detected, posts to the Feed'}`
                     : effectiveIgFormat === 'reel' ? 'Reel (vertical video, shown in Reels tab)' : 'Feed post (shown on your profile grid)'}
@@ -1131,9 +1161,13 @@ export default function CreatePost() {
           <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
-                  Media Creative
+<span className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-primary text-on-primary text-[12px] font-bold flex items-center justify-center shrink-0">2</span>
+                <span className="leading-tight">
+                  <span className="block text-sm font-bold text-on-surface">Photos or video</span>
+                  <span className="block text-[11px] text-on-surface-variant font-normal">Add up to 10 to make a swipe post</span>
                 </span>
+              </span>
                 {isUploadingMedia && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold">
                     <span className="material-symbols-outlined text-[13px] animate-spin">progress_activity</span>
@@ -1141,7 +1175,8 @@ export default function CreatePost() {
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" title="Preview shape: 1:1 square, 4:5 portrait, 9:16 full screen (Reels)">
+                <span className="text-[11px] text-on-surface-variant mr-0.5">Shape</span>
                 {['1:1', '4:5', '9:16'].map((ratio) => (
                   <button
                     key={ratio}
@@ -1227,7 +1262,7 @@ export default function CreatePost() {
                       onClick={() => fileInputRef.current?.click()}
                       className="px-3 py-1.5 rounded-lg bg-white/95 text-on-surface font-label-md text-label-md font-semibold cursor-pointer hover:bg-white shadow-sm transition-colors"
                     >
-                      Replace Media
+                      Replace
                     </button>
                     <button
                       type="button"
@@ -1255,10 +1290,10 @@ export default function CreatePost() {
                   </div>
                   <div className="space-y-1">
                     <p className="font-label-md text-sm font-bold text-on-surface">
-                      {isDragging ? 'Drop media to upload & auto-caption' : 'Drag & drop an image or video (Reel / Feed)'}
+                      {isDragging ? 'Drop here to upload' : 'Drag photos or a video here'}
                     </p>
                     <p className="text-xs text-on-surface-variant">
-                      Supports JPG, PNG, WEBP (up to 15 MB) &amp; MP4, MOV, WEBM (up to 100 MB). AI auto-fills a caption on drop.
+                      JPG, PNG or WEBP up to 15 MB · MP4, MOV or WEBM up to 100 MB. We’ll suggest a caption automatically.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1268,7 +1303,7 @@ export default function CreatePost() {
                       onClick={() => fileInputRef.current?.click()}
                       className="px-3.5 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-xs font-semibold hover:bg-primary transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      Browse File
+                      Upload from computer
                     </button>
                     <button
                       type="button"
@@ -1524,7 +1559,7 @@ export default function CreatePost() {
             {libraryPickerOpen && (
               <div className="p-3 rounded-xl bg-surface-container-low/70 border border-outline-variant/40 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-on-surface">{pickerMode === 'add' && mediaUrl ? 'Add a photo or video to this post' : 'Select from Media Vault'}</span>
+                  <span className="text-xs font-bold text-on-surface">{pickerMode === 'add' && mediaUrl ? 'Add a photo or video to this post' : 'Pick from your Content Library'}</span>
                   <div className="flex items-center gap-3">
                     <NavLink to="/content-library" className="text-[11px] font-semibold text-primary hover:underline">
                       Open Full Library
@@ -1541,7 +1576,7 @@ export default function CreatePost() {
                 {loadingLibrary ? (
                   <p className="text-xs text-on-surface-variant">Loading media assets...</p>
                 ) : libraryAssets.length === 0 ? (
-                  <p className="text-xs text-on-surface-variant">No uploaded media files in your organization yet.</p>
+                  <p className="text-xs text-on-surface-variant">Your library is empty. Upload a file from your computer instead.</p>
                 ) : (
                   <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                     {libraryAssets.map((item) => {
@@ -1589,8 +1624,12 @@ export default function CreatePost() {
           {/* Caption Editor Card + Buffer "Customize for each network" */}
           <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/30 shadow-sm space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
-                Caption &amp; Copy
+<span className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-primary text-on-primary text-[12px] font-bold flex items-center justify-center shrink-0">3</span>
+                <span className="leading-tight">
+                  <span className="block text-sm font-bold text-on-surface">Caption</span>
+                  <span className="block text-[11px] text-on-surface-variant font-normal">Write it yourself or let AI write it from your photo</span>
+                </span>
               </span>
               <div className="flex items-center gap-3 flex-wrap">
                 {selectedChannelAccounts.length > 0 && (
@@ -1613,7 +1652,7 @@ export default function CreatePost() {
                       }}
                       className="rounded text-primary"
                     />
-                    <span>Customize for each network</span>
+                    <span>Different caption per account</span>
                   </label>
                 )}
               </div>
@@ -1881,18 +1920,29 @@ export default function CreatePost() {
 
           {/* Post-publish status & link banner */}
           {publishedResult && (
-            <div className="p-4 rounded-xl bg-tertiary-fixed/30 border border-tertiary/40 flex items-center justify-between gap-3 shadow-xs animate-in fade-in duration-200">
+            <div className="p-4 rounded-xl bg-tertiary-fixed/30 border border-tertiary/40 flex flex-wrap items-center justify-between gap-3 shadow-xs animate-in fade-in duration-200">
               <div className="flex items-center gap-3">
                 <span className="material-symbols-outlined text-tertiary text-[24px]">verified</span>
                 <div>
                   <p className="font-label-md text-label-md font-bold text-on-surface">
-                    Dispatched to {publishedResult.targets}
+                    Posted to {publishedResult.targets}
                   </p>
                   <p className="font-caption text-caption text-on-surface-variant">
-                    {publishedResult.summary || `${publishedResult.postCount} channel(s) processed`}
+                    {publishedResult.summary && !/channel\(s\) processed/i.test(publishedResult.summary)
+                      ? publishedResult.summary
+                      : `Your post is live on ${publishedResult.postCount} account${publishedResult.postCount === 1 ? '' : 's'}.`}
                   </p>
                 </div>
               </div>
+              <div className="flex flex-wrap items-center gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => window.location.assign('/create-post')}
+                className="px-3 py-1.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]">add</span>
+                <span>New post</span>
+              </button>
               {publishedResult.permalink && (
                 <a
                   href={publishedResult.permalink}
@@ -1904,13 +1954,28 @@ export default function CreatePost() {
                   <span className="material-symbols-outlined text-[16px]">open_in_new</span>
                 </a>
               )}
+              </div>
             </div>
           )}
 
           {statusMessage && !publishedResult && (
-            <div className="p-3 rounded-xl bg-surface-container text-body-sm text-on-surface flex items-center gap-2">
-              <span className="material-symbols-outlined text-primary text-[18px]">info</span>
-              <span>{statusMessage}</span>
+            <div
+              role={statusTone === 'error' ? 'alert' : 'status'}
+              className={`p-3 rounded-xl font-label-md text-label-md flex items-start gap-2 shadow-xs break-words ${
+                statusTone === 'error'
+                  ? 'bg-error-container text-on-error-container'
+                  : statusTone === 'info'
+                    ? 'bg-surface-container text-on-surface'
+                    : 'bg-tertiary-fixed text-on-tertiary-fixed'
+              }`}
+            >
+              <span className={`material-symbols-outlined text-[18px] shrink-0 ${statusTone === 'info' ? 'animate-spin' : ''}`}>
+                {statusTone === 'error' ? 'error' : statusTone === 'info' ? 'progress_activity' : 'check_circle'}
+              </span>
+              <span className="min-w-0 flex-1">{statusMessage}</span>
+              <button type="button" onClick={() => setStatusMessage('')} className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer" aria-label="Dismiss">
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
             </div>
           )}
 
@@ -1918,7 +1983,7 @@ export default function CreatePost() {
           {showCustomSchedule && (
             <div ref={schedulePickerRef} className="p-4 rounded-xl bg-surface-container-lowest border border-primary/35 shadow-sm space-y-3 scroll-mb-28">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-on-surface">Choose Custom Date &amp; Time</span>
+                <span className="text-xs font-bold text-on-surface">Pick a date and time ({userTz})</span>
                 <button
                   type="button"
                   onClick={() => setShowCustomSchedule(false)}
@@ -1961,14 +2026,35 @@ export default function CreatePost() {
                   onClick={() => handleDispatch('custom')}
                   className="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:opacity-95 cursor-pointer disabled:opacity-50"
                 >
-                  Confirm Schedule
+                  Schedule for this time
                 </button>
               </div>
             </div>
           )}
 
-          {/* Buffer 4-Action Dispatch Bar */}
-          <div className="p-3.5 rounded-xl bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
+          {/* Step 4: ready check + actions */}
+          <div className="bg-surface-container-lowest p-space-lg rounded-xl border border-outline-variant/40 shadow-sm space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-primary text-on-primary text-[12px] font-bold flex items-center justify-center shrink-0">4</span>
+                <span className="leading-tight">
+                  <span className="block text-sm font-bold text-on-surface">When to post</span>
+                  <span className="block text-[11px] text-on-surface-variant font-normal">Post now, add to your queue, or pick a time</span>
+                </span>
+              </span>
+              <span className={`text-[11px] font-semibold ${readyChecks.every((c) => c.ok || c.optional) ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {readyChecks.every((c) => c.ok || c.optional) ? 'Ready to post ✓' : `${readyChecks.filter((c) => !c.ok && !c.optional).length} thing${readyChecks.filter((c) => !c.ok && !c.optional).length === 1 ? '' : 's'} left`}
+              </span>
+            </div>
+            <ul className="flex flex-wrap gap-1.5" aria-label="Ready to post checklist">
+              {readyChecks.map((c) => (
+                <li key={c.id} className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold ${c.ok ? 'bg-emerald-500/10 text-emerald-700' : c.optional ? 'bg-surface-container text-on-surface-variant' : 'bg-amber-500/12 text-amber-800'}`}>
+                  <span className="material-symbols-outlined text-[14px]">{c.ok ? 'check_circle' : c.optional ? 'radio_button_unchecked' : 'error'}</span>
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+          <div className="pt-3 border-t border-outline-variant/25 flex flex-wrap items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={handleSaveDraft}
@@ -2034,6 +2120,7 @@ export default function CreatePost() {
                 <span className="material-symbols-outlined text-[17px]">send</span>
               </button>
             </div>
+          </div>
           </div>
 
           {scheduleConfirmation && (

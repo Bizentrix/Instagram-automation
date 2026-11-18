@@ -17,6 +17,7 @@ const AutoDmList = lazy(() => import('./pages/auto-dm/AutoDmList'));
 const AutoDmBuilder = lazy(() => import('./pages/auto-dm/AutoDmBuilder'));
 const ContentLibrary = lazy(() => import('./pages/content-library/ContentLibrary'));
 const CreatePost = lazy(() => import('./pages/create-post/CreatePost'));
+const AiImageStudio = lazy(() => import('./pages/ai-images/AiImageStudio'));
 const AiCaptionGenerator = lazy(() => import('./pages/ai-caption/AiCaptionGenerator'));
 const ContentCalendar = lazy(() => import('./pages/calendar/ContentCalendar'));
 const SchedulePost = lazy(() => import('./pages/scheduling/SchedulePost'));
@@ -67,6 +68,7 @@ export default function App() {
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/social-accounts" element={<SocialAccounts />} />
               <Route path="/accounts/:id" element={<AccountDetail />} />
+              <Route path="/ai-images" element={<AiImageStudio />} />
               <Route path="/auto-dm" element={<AutoDmList />} />
               <Route path="/auto-dm/new" element={<AutoDmBuilder />} />
               <Route path="/auto-dm/:id" element={<AutoDmBuilder />} />
@@ -78,7 +80,7 @@ export default function App() {
               <Route path="/best-time-to-post" element={<Navigate to="/account-analytics?tab=best-time" replace />} />
               <Route path="/post-analytics" element={<Navigate to="/account-analytics?tab=posts" replace />} />
               <Route path="/account-analytics" element={<AccountAnalytics />} />
-              <Route path="/ai-insights" element={<Navigate to="/account-analytics?tab=ai" replace />} />
+              <Route path="/ai-insights" element={<Navigate to="/account-analytics" replace />} />
               <Route path="/comments-inbox" element={<CommentsInbox />} />
               <Route path="/ai-comment-assistant" element={<Navigate to="/comments-inbox" replace />} />
               <Route path="/automation" element={<Navigate to="/auto-dm" replace />} />

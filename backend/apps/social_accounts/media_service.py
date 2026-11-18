@@ -265,12 +265,12 @@ def _fb_item(p, app_ids):
     }
 
 
-def _app_posts(account, after):
+def _app_posts(account, after, order='newest'):
     """Accounts without a live Meta connection (demo): list what SocialSync published."""
     from apps.content.models import PostTarget
     offset = int(after or 0)
     qs = (PostTarget._base_manager.filter(account=account, status='published')
-          .select_related('post').order_by('-published_at', '-id'))
+          .select_related('post').order_by(*(('published_at', 'id') if order == 'oldest' else ('-published_at', '-id'))))
     rows = list(qs[offset:offset + PAGE_SIZE + 1])
     items = []
     for t in rows[:PAGE_SIZE]:
@@ -294,9 +294,56 @@ def _app_posts(account, after):
     return {'items': items, 'next': nxt, 'source': 'app'}
 
 
-def list_account_media(account, after=None):
+OLDEST_CACHE_SECONDS = 600
+OLDEST_MAX_ITEMS = 5000
+
+
+def _oldest_cache_key(account):
+    return f'acct_media_all:{account.pk}'
+
+
+def forget_all_media(account):
+    from django.core.cache import cache
+    cache.delete(_oldest_cache_key(account))
+
+
+def _list_oldest_first(account, after=None):
+    """
+    Meta only lists posts newest-first, so for "oldest first" we read every page once
+    (cached 10 minutes), reverse it and hand out pages of PAGE_SIZE.
+    """
+    from django.core.cache import cache
+    key = _oldest_cache_key(account)
+    offset = int(after) if str(after or '').isdigit() else 0
+    everything = cache.get(key) if offset else None
+    if everything is None:
+        everything, cursor, pages = [], None, 0
+        while True:
+            page = list_account_media(account, after=cursor, page_size=100)
+            everything.extend(page.get('items') or [])
+            cursor = page.get('next')
+            pages += 1
+            if not cursor or len(everything) >= OLDEST_MAX_ITEMS or pages > 60:
+                break
+        everything.reverse()
+        cache.set(key, everything, OLDEST_CACHE_SECONDS)
+    chunk = everything[offset:offset + PAGE_SIZE]
+    if chunk:
+        cached = _cached_insights([m['id'] for m in chunk])
+        for m in chunk:
+            names = {'views': 'views', 'reach': 'reach', 'shares': 'shares', 'saved': 'saves', 'total_interactions': 'interactions'}
+            for k, v in (cached.get(m['id']) or {}).items():
+                if k in names and m.get(names[k]) is None:
+                    m[names[k]] = v
+    nxt = str(offset + PAGE_SIZE) if offset + PAGE_SIZE < len(everything) else None
+    return {'items': chunk, 'next': nxt, 'source': 'meta', 'insights_error': '', 'total_loaded': len(everything)}
+
+
+def list_account_media(account, after=None, order='newest', page_size=None):
     if account.platform not in ('instagram', 'facebook') or _is_demo(account):
-        return _app_posts(account, after)
+        return _app_posts(account, after, order)
+    if order == 'oldest':
+        return _list_oldest_first(account, after)
     token = account.get_access_token()
     if not token:
         raise MediaError('This account has no Meta connection. Ask your admin to reconnect it.', 401)
@@ -304,7 +351,7 @@ def list_account_media(account, after=None):
 
     if account.platform == 'instagram':
         owner = 'me' if account.connection_source == 'instagram_login' else account.account_id
-        params = {'fields': IG_FIELDS, 'limit': PAGE_SIZE, 'access_token': token}
+        params = {'fields': IG_FIELDS, 'limit': page_size or PAGE_SIZE, 'access_token': token}
         if after:
             params['after'] = after
         data = _get(f'{graph_base(account)}/{owner}/media', params)
@@ -321,7 +368,7 @@ def list_account_media(account, after=None):
         insights_error = ''
         items = [_ig_item(m, app_ids) for m in raw]
     else:
-        params = {'fields': f'{FB_FIELDS},{FB_INSIGHTS}', 'limit': PAGE_SIZE, 'access_token': token}
+        params = {'fields': f'{FB_FIELDS},{FB_INSIGHTS}', 'limit': page_size or PAGE_SIZE, 'access_token': token}
         if after:
             params['after'] = after
         data = None
@@ -355,13 +402,14 @@ def _mark_deleted_locally(account, media_id):
 
 
 def delete_account_media(account, media_id):
+    forget_all_media(account)
     media_id = str(media_id or '').strip()
     if not media_id or '/' in media_id or '?' in media_id:
         raise MediaError('Invalid post id.', 400)
     if account.platform not in ('instagram', 'facebook') or _is_demo(account):
         if not _mark_deleted_locally(account, media_id):
             raise MediaError('Post not found.', 404)
-        return {'deleted': True}
+        return {'deleted': True, 'flows': _cleanup_flows(account, media_id)}
 
     token = account.get_access_token()
     if not token:
@@ -383,7 +431,16 @@ def delete_account_media(account, media_id):
     if not (data is True or (isinstance(data, dict) and data.get('success'))):
         raise MediaError('Meta did not confirm the delete. Refresh and check the post.', 502)
     _mark_deleted_locally(account, media_id)
-    return {'deleted': True}
+    return {'deleted': True, 'flows': _cleanup_flows(account, media_id)}
+
+
+def _cleanup_flows(account, media_id):
+    """Auto DM flows that used this post: remove the post (delete the flow if it was its only post)."""
+    try:
+        from apps.automation.cleanup import remove_deleted_post_from_flows
+        return remove_deleted_post_from_flows(account, media_id)
+    except Exception:  # noqa: BLE001 - the post is already deleted; never fail the request here
+        return {'deleted': 0, 'updated': 0}
 
 
 def update_account_media(account, media_id, comments_enabled=None, caption=None):

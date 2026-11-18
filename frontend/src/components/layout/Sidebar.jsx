@@ -14,11 +14,12 @@ const PRIMARY_NAV_ITEMS = [
   { path: '/dashboard', label: 'Home', icon: 'home', matchPaths: ['/dashboard'] },
   { path: '/social-accounts', label: 'Manage All Accounts', icon: 'manage_accounts', showAccountBadge: true },
   { path: '/create-post', label: 'Create Post', icon: 'edit_square', matchPaths: ['/create-post'] },
+  { path: '/ai-images', label: 'AI Image', icon: 'auto_awesome', matchPaths: ['/ai-images'] },
   { path: '/content-library', label: 'Content Library', icon: 'photo_library', matchPaths: ['/content-library', '/ai-caption-generator'] },
   { path: '/calendar', label: 'Publish', icon: 'calendar_month', showQueueBadge: true, matchPaths: ['/calendar', '/schedule-post'] },
   { path: '/comments-inbox', label: 'Community', icon: 'forum', matchPaths: ['/comments-inbox', '/ai-comment-assistant'] },
   { path: '/auto-dm', label: 'Auto DM', icon: 'quickreply', matchPrefix: '/auto-dm' },
-  { path: '/account-analytics', label: 'Insights', icon: 'bar_chart', matchPaths: ['/account-analytics', '/post-analytics', '/best-time-to-post', '/ai-insights', '/reports'] },
+  { path: '/account-analytics', label: 'Insights', icon: 'bar_chart', matchPaths: ['/account-analytics', '/post-analytics', '/best-time-to-post', '/reports'] },
 ];
 
 const ADMIN_NAV_ITEM = { path: '/manage-users', label: 'Admin', icon: 'admin_panel_settings', matchPaths: ['/manage-users'] };
@@ -347,6 +348,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                       <span className="material-symbols-outlined text-[20px]">{item.icon}</span>
                       <span className="truncate">{item.label}</span>
                     </span>
+                    {item.isNew && countBadge === null && (
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-gradient-to-r from-fuchsia-500 to-orange-400 text-white">NEW</span>
+                    )}
                     {countBadge !== null && (
                       <span
                         className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${isActive

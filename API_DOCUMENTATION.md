@@ -44,6 +44,18 @@
 
 Other `/api/social/` endpoints: `connect/start/`, `connect/available/`, `connect/confirm/`, `home-summary/`, `publish/`, `lookup-instagram/`, `oauth/url/`, `oauth/callback/`, `<id>/refresh/`.
 
+## AI Image — `/api/ai-images/`
+
+| Method | Path | Description |
+|---|---|---|
+| GET, PUT | `brand/` | Brand kit. PUT **(admin)** is multipart: `brand_name, handle, website, accent_color, color2, color3, follow_title, follow_sub_1, follow_sub_2, hashtags, feeds, default_size, logo` (file) or `remove_logo=true` |
+| GET | `news/?q=` | Latest stories with a photo from the brand kit feeds; `used: true` if already turned into a post |
+| POST | `generate/` | `{mode: "single"\|"carousel", source: "news"\|"link"\|"topic", size: "4:5"\|"1:1", takeaways: 1-5, include_outro, takeaway_background: "ai"\|"photo"\|"brand", news_item?, link?, topic?: {headline, points[], tag, background}}` → set with `slides`, `media_ids`, `caption` |
+| GET | `sets/` | Recent generated sets |
+| GET, PATCH, DELETE | `sets/<id>/` | PATCH `{slides: [{index, text, tag, highlight}], caption, size}` redraws the images (leave a slide out to remove it) |
+| POST | `sets/<id>/posted/` | `{post_id}` — remember which post used the set |
+| PUT, POST | `autopilot/` **(admin)** | PUT `{enabled, every_hours, mode, account_ids, start_now}`; POST runs one auto-post now |
+
 ## Content and posts
 
 | Method | Path | Description |

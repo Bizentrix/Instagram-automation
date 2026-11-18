@@ -1,5 +1,6 @@
 import React, { Suspense, useState, useEffect, useRef } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import logo from '../../assets/logo.png';
 import ErrorBoundary from '../common/ErrorBoundary';
 import Sidebar from './Sidebar';
 
@@ -8,23 +9,34 @@ export default function AppLayout() {
   const mainScrollRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
+      // Phones / tablets: the menu is a drawer and always starts closed
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) return false;
       const saved = localStorage.getItem('socialsync_sidebar_open');
       if (saved !== null) return saved === 'true';
-      return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
+      return true;
     } catch {
       return true;
     }
   });
 
+  const isSmall = () => typeof window !== 'undefined' && window.innerWidth < 1024;
+
   const handleToggleSidebar = () => {
     setSidebarOpen((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem('socialsync_sidebar_open', String(next));
-      } catch {}
+      if (!isSmall()) {
+        try {
+          localStorage.setItem('socialsync_sidebar_open', String(next));
+        } catch {}
+      }
       return next;
     });
   };
+
+  // On phones/tablets close the drawer after choosing a page
+  useEffect(() => {
+    if (isSmall()) setSidebarOpen(false);
+  }, [location.pathname, location.search]);
 
   // Keyboard shortcut: Ctrl+B or Cmd+B to toggle sidebar
   useEffect(() => {
@@ -62,18 +74,6 @@ export default function AppLayout() {
       {/* Sidebar Navigation */}
       <Sidebar isOpen={sidebarOpen} onToggle={handleToggleSidebar} />
 
-      {/* Mobile Reopen Button (Only shown on small screens when drawer is closed) */}
-      {!sidebarOpen && (
-        <button
-          type="button"
-          onClick={handleToggleSidebar}
-          title="Open Sidebar (Ctrl+B)"
-          aria-label="Open Sidebar"
-          className="fixed bottom-4 left-4 z-50 lg:hidden w-9 h-9 rounded-xl bg-surface-container-lowest border border-outline-variant/45 shadow-md text-on-surface-variant hover:text-primary hover:border-primary/40 flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[19px]">dock_to_left</span>
-        </button>
-      )}
 
       {/* Main Content Area (Detached offset matching 300px/76px floating sidebar + 12px gutter) */}
       <div
@@ -81,6 +81,28 @@ export default function AppLayout() {
           sidebarOpen ? 'pl-0 lg:pl-[312px]' : 'pl-0 lg:pl-[88px]'
         }`}
       >
+        {/* Mobile / tablet top bar with the menu button */}
+        <header className="lg:hidden flex-shrink-0 h-14 px-3 flex items-center justify-between gap-2 bg-surface-container-lowest/95 backdrop-blur border-b border-outline-variant/30 z-30">
+          <button
+            type="button"
+            onClick={handleToggleSidebar}
+            aria-label="Open menu"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-on-surface hover:bg-surface-container cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[24px]">menu</span>
+          </button>
+          <NavLink to="/dashboard" className="flex items-center gap-2 min-w-0">
+            <img src={logo} alt="" className="h-7 w-7 object-contain rounded-md" />
+            <span className="text-base font-bold tracking-tight text-on-surface truncate">SocialSync</span>
+          </NavLink>
+          <NavLink
+            to="/notifications"
+            aria-label="Notifications"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container"
+          >
+            <span className="material-symbols-outlined text-[22px]">notifications</span>
+          </NavLink>
+        </header>
         <main
           ref={mainScrollRef}
           id="main-scroll-container"

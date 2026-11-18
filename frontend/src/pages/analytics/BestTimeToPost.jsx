@@ -153,13 +153,13 @@ export default function BestTimeToPost() {
         actions={
           <>
     
-            <div className="flex flex-wrap items-center gap-space-sm flex-shrink-0">
+            <div className="flex flex-wrap items-center gap-space-sm min-w-0 w-full sm:w-auto">
               {uniqueAccounts.length > 0 && (
                 <select
                   value={selectedAccountId}
                   onChange={(e) => setSelectedAccountId(e.target.value)}
                   aria-label="Select social account"
-                  className="px-3 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-xs font-semibold focus:outline-none focus:border-primary"
+                  className="w-full sm:w-auto max-w-full px-3 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-xs font-semibold focus:outline-none focus:border-primary"
                 >
                   {uniqueAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
