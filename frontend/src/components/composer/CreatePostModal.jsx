@@ -604,7 +604,7 @@ function CreatePostModalContent({ modalState, onClose }) {
               <button
                 type="submit"
                 disabled={aiLoading}
-                className="px-3.5 py-1.5 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 {aiLoading ? 'Generating...' : 'Generate Ideas'}
               </button>
@@ -1137,7 +1137,7 @@ function CreatePostModalContent({ modalState, onClose }) {
             <button
               type="button"
               onClick={handleSubmitPost}
-              className="px-5 py-2.5 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-sm transition-colors cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-sm transition-colors cursor-pointer"
             >
               Connect a Channel to Post
             </button>
@@ -1165,7 +1165,7 @@ function CreatePostModalContent({ modalState, onClose }) {
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleSubmitPost}
-                  className="px-4 py-2.5 rounded-l-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-l-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {isSubmitting ? 'Saving...' : dispatchLabelMap[dispatchType]}
                 </button>
@@ -1173,7 +1173,7 @@ function CreatePostModalContent({ modalState, onClose }) {
                   type="button"
                   onClick={() => setDispatchMenuOpen((p) => !p)}
                   aria-label="Choose schedule timing mode"
-                  className="px-2 py-2.5 rounded-r-xl bg-primary-container hover:bg-primary text-on-primary border-l border-white/20 flex items-center cursor-pointer"
+                  className="px-2 py-2.5 rounded-r-xl bg-primary-container hover:bg-primary text-on-primary-container border-l border-white/20 flex items-center cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[16px]">expand_more</span>
                 </button>

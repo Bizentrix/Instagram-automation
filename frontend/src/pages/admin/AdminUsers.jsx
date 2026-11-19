@@ -61,6 +61,18 @@ function UserModal({ open, user, accounts, onClose, onSaved }) {
       ...f,
       account_ids: f.account_ids.includes(id) ? f.account_ids.filter((x) => x !== id) : [...f.account_ids, id],
     }));
+  // quick check before saving: the server refuses short, all-number and very common passwords
+  const pwHint = (() => {
+    const pw = form.password || '';
+    if (!pw) return '';
+    if (pw.length < 8) return 'Too short: use at least 8 characters.';
+    if (/^\d+$/.test(pw)) return 'Use letters too, not only numbers.';
+    const common = ['password', 'admin', 'qwerty', '123456', 'welcome', 'letmein', 'abc123', 'iloveyou', 'monkey', 'dragon'];
+    const low = pw.toLowerCase();
+    if (common.some((c) => low.includes(c)) && pw.length < 12) return 'Too easy to guess (like “admin123”). Press Generate or mix words, numbers and symbols.';
+    if (form.username && low.includes(form.username.toLowerCase())) return 'Don’t use the username in the password.';
+    return '';
+  })();
   const allSelected = accounts.length > 0 && form.account_ids.length === accounts.length;
 
   const submit = async (e) => {
@@ -89,7 +101,15 @@ function UserModal({ open, user, accounts, onClose, onSaved }) {
       );
       onSaved(res.data);
     } catch (err) {
-      setError(errorText(err, 'Could not save this user.'));
+      const msg = errorText(err, 'Could not save this user.');
+      setError(msg);
+      showToast(msg, 'error');
+      // the form scrolls; bring the message (or the password box) into view so it isn't missed
+      setTimeout(() => {
+        const target = /password/i.test(msg) ? document.getElementById('admin-user-password') : document.getElementById('admin-user-error');
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (/password/i.test(msg)) target?.focus();
+      }, 50);
     } finally {
       setBusy(false);
     }
@@ -135,6 +155,7 @@ function UserModal({ open, user, accounts, onClose, onSaved }) {
                 <div className="relative flex-1">
                   <input
                     className={`${inputClass} pr-10`}
+                    id="admin-user-password"
                     type={showPw ? 'text' : 'password'}
                     value={form.password}
                     onChange={(e) => set('password', e.target.value)}
@@ -158,7 +179,15 @@ function UserModal({ open, user, accounts, onClose, onSaved }) {
                   Generate
                 </button>
               </div>
-              {form.password && showPw && (
+              {form.password && pwHint && (
+                <p className="mt-1 text-[11px] text-amber-700 flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[14px]">warning</span>{pwHint}
+                </p>
+              )}
+              {error && /password/i.test(error) && (
+                <p className="mt-1 text-[11.5px] text-error font-medium">{error}</p>
+              )}
+              {form.password && showPw && !pwHint && (
                 <p className="mt-1 text-[11px] text-on-surface-variant">Share this password with the user privately.</p>
               )}
             </div>
@@ -221,7 +250,7 @@ function UserModal({ open, user, accounts, onClose, onSaved }) {
                           checked ? 'border-primary bg-primary/8' : 'border-outline-variant/40 hover:bg-surface-container'
                         }`}
                       >
-                        <input type="checkbox" className="w-4 h-4 accent-[var(--color-primary,#4f46e5)]" checked={checked} onChange={() => toggleAccount(a.id)} />
+                        <input type="checkbox" className="w-4 h-4 accent-[var(--color-primary,#0B7A4B)]" checked={checked} onChange={() => toggleAccount(a.id)} />
                         <span className="relative shrink-0">
                           {a.profile_picture_url ? (
                             <img src={a.profile_picture_url} alt="" referrerPolicy="no-referrer" className="w-8 h-8 rounded-full object-cover" />
@@ -249,7 +278,7 @@ function UserModal({ open, user, accounts, onClose, onSaved }) {
           )}
 
           {error && (
-            <p className="p-2.5 rounded-lg bg-error-container/40 text-error text-xs font-medium">{error}</p>
+            <p id="admin-user-error" className="p-2.5 rounded-lg bg-error-container/40 text-error text-xs font-medium">{error}</p>
           )}
         </div>
 

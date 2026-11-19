@@ -115,6 +115,25 @@ function formatCompact(num) {
   return String(n);
 }
 
+function AccountAvatar({ acc, size = 24 }) {
+  const [broken, setBroken] = useState(false);
+  const pic = acc.avatar || acc.profile_picture_url || '';
+  const initial = String(acc.username || acc.name || '?').replace(/^@+/, '')[0]?.toUpperCase() || '?';
+  return (
+    <span className="relative shrink-0" style={{ width: size, height: size }}>
+      {pic && !broken ? (
+        <img src={pic} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)}
+          className="rounded-full object-cover border border-outline-variant/30" style={{ width: size, height: size }} />
+      ) : (
+        <span className="rounded-full bg-primary/10 text-primary flex items-center justify-center text-[11px] font-bold" style={{ width: size, height: size }}>{initial}</span>
+      )}
+      <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white bg-white">
+        <ChannelBrandIcon platform={acc.platform} size={11} rounded="rounded-full" />
+      </span>
+    </span>
+  );
+}
+
 export default function AccountAnalytics() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
@@ -127,8 +146,10 @@ export default function AccountAnalytics() {
   const tabParam = searchParams.get('tab');
   const activeTab = INSIGHTS_TABS.some((t) => t.id === tabParam) ? tabParam : 'summary';
 
+  const accountParam = searchParams.get('account');
   const switchTab = (tabId) => {
-    setSearchParams({ tab: tabId }, { replace: true });
+    // keep the chosen account when moving between tabs
+    setSearchParams(accountParam ? { tab: tabId, account: accountParam } : { tab: tabId }, { replace: true });
   };
 
   // Deduplicated connected channels
@@ -150,7 +171,7 @@ export default function AccountAnalytics() {
       end: end.toISOString().split('T')[0],
     };
   });
-  const [selectedChannelFilter, setSelectedChannelFilter] = useState('all');
+  const [selectedChannelFilter, setSelectedChannelFilter] = useState(() => searchParams.get('account') || 'all');
   const [selectedTag, setSelectedTag] = useState('');
   const [openDropdown, setOpenDropdown] = useState(null);
   const toolbarRef = useRef(null);
@@ -407,7 +428,7 @@ export default function AccountAnalytics() {
                       : 'border-outline-variant/40 bg-surface-container-lowest text-on-surface hover:bg-surface-container'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[16px]">grid_view</span>
+                  {selectedChannelObj ? <AccountAvatar acc={selectedChannelObj} size={20} /> : <span className="material-symbols-outlined text-[16px]">grid_view</span>}
                   <span>
                     {selectedChannelObj
                       ? `@${String(selectedChannelObj.username).replace(/^@/, '')}`
@@ -451,7 +472,7 @@ export default function AccountAnalytics() {
                           }`}
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            <ChannelBrandIcon platform={acc.platform} size={20} rounded="rounded-md" />
+                            <AccountAvatar acc={acc} size={26} />
                             <span className="truncate">
                               @{String(acc.username || cfg.label).replace(/^@/, '')}
                             </span>
@@ -625,7 +646,7 @@ export default function AccountAnalytics() {
               className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-surface-container-lowest via-primary/5 to-surface-container-low px-6 py-16 text-center shadow-xs"
               style={{
                 backgroundImage:
-                  'linear-gradient(to right, rgba(74, 63, 209, 0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(74, 63, 209, 0.055) 1px, transparent 1px)',
+                  'linear-gradient(to right, rgba(11, 122, 75, 0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(11, 122, 75, 0.055) 1px, transparent 1px)',
                 backgroundSize: '44px 44px',
               }}
             >
@@ -640,7 +661,7 @@ export default function AccountAnalytics() {
                   <button
                     type="button"
                     onClick={() => openConnectChannelModal(null)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-sm transition-colors cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[17px]">add</span>
                     <span>Connect a Channel</span>
@@ -712,7 +733,7 @@ export default function AccountAnalytics() {
                   meta={{
                     ...METRIC_META.followers,
                     label: selectedChannelObj
-                      ? `${getChannelConfig(selectedChannelObj.platform).label} followers`
+                      ? `${getChannelConfig(selectedChannelObj.platform)?.name || 'Account'} followers`
                       : METRIC_META.followers.label,
                   }}
                   value={formatCompact(kpis.combined_followers ?? 0)}
@@ -761,7 +782,7 @@ export default function AccountAnalytics() {
             <div className="space-y-5">
               {/* Follower growth & best posts */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs flex flex-col gap-4 min-w-0">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2 className="font-headline-md text-base text-on-surface font-bold">Follower growth</h2>
@@ -775,7 +796,7 @@ export default function AccountAnalytics() {
                     </span>
                   </div>
 
-                  <div className="h-[230px] w-full">
+                  <div className="flex-1 min-h-[230px] w-full">
                     {growthData.length === 0 ? (
                       <div className="h-full rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 flex flex-col items-center justify-center text-center p-4 gap-2">
                         <span className="material-symbols-outlined text-[28px] text-outline">show_chart</span>
@@ -798,8 +819,8 @@ export default function AccountAnalytics() {
                         <AreaChart data={growthData} margin={{ top: 10, right: 10, left: -12, bottom: 0 }}>
                           <defs>
                             <linearGradient id="growthGrad" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#4a3fd1" stopOpacity={0.35} />
-                              <stop offset="95%" stopColor="#4a3fd1" stopOpacity={0} />
+                              <stop offset="5%" stopColor="#0B7A4B" stopOpacity={0.35} />
+                              <stop offset="95%" stopColor="#0B7A4B" stopOpacity={0} />
                             </linearGradient>
                           </defs>
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#C6C5D4" strokeOpacity={0.35} />
@@ -813,7 +834,7 @@ export default function AccountAnalytics() {
                             type="monotone"
                             dataKey="followers"
                             name="Followers"
-                            stroke="#4a3fd1"
+                            stroke="#0B7A4B"
                             strokeWidth={3}
                             fillOpacity={1}
                             fill="url(#growthGrad)"
@@ -824,7 +845,7 @@ export default function AccountAnalytics() {
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs flex flex-col gap-4 min-w-0">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2 className="font-headline-md text-base text-on-surface font-bold">Your best posts</h2>
@@ -897,7 +918,7 @@ export default function AccountAnalytics() {
 {/* Demographics & Where your followers live Split */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 {/* Age & Gender Demographics (7 cols) */}
-                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs flex flex-col gap-4 min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h2 className="font-headline-md text-base text-on-surface font-bold">
@@ -909,7 +930,7 @@ export default function AccountAnalytics() {
                     </div>
                     <div className="flex items-center gap-3 text-[11px] font-semibold text-on-surface-variant shrink-0">
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-[#635beb]" /> Female
+                        <span className="w-2.5 h-2.5 rounded-xs bg-[#12C97A]" /> Female
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-xs bg-[#8B7CF6]" /> Male
@@ -917,7 +938,7 @@ export default function AccountAnalytics() {
                     </div>
                   </div>
 
-                  <div className="h-[210px] w-full">
+                  <div className="flex-1 min-h-[210px] w-full">
                     {demographicsData.length === 0 ? (
                       <div className="h-full rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 flex items-center justify-center text-center p-4 text-xs text-on-surface-variant">
                         Instagram shares age and gender only for accounts with 100+ followers. Press “Refresh data” after you reach that.
@@ -929,7 +950,7 @@ export default function AccountAnalytics() {
                           <XAxis dataKey="age" stroke="#85879A" fontSize={12} tickLine={false} />
                           <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
                           <Tooltip />
-                          <Bar dataKey="female" fill="#635beb" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="female" fill="#12C97A" radius={[4, 4, 0, 0]} />
                           <Bar dataKey="male" fill="#8B7CF6" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
@@ -938,7 +959,7 @@ export default function AccountAnalytics() {
                 </div>
 
                 {/* Where your followers live (5 cols) */}
-                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs space-y-4 min-w-0">
+                <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-4 sm:p-5 shadow-xs flex flex-col gap-4 min-w-0">
                   <div>
                     <h2 className="font-headline-md text-base text-on-surface font-bold">
                       Where your followers live
@@ -949,7 +970,7 @@ export default function AccountAnalytics() {
                   </div>
 
                   {topCities.length === 0 ? (
-                    <div className="py-12 rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 text-center px-4 text-xs text-on-surface-variant">
+                    <div className="flex-1 min-h-[160px] flex items-center justify-center rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/40 text-center px-4 text-xs text-on-surface-variant">
                       No city details yet. Instagram shares this once you have 100+ followers.
                     </div>
                   ) : (

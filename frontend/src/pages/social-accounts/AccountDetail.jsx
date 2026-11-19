@@ -932,10 +932,10 @@ export default function AccountDetail() {
               <div className="p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/35 space-y-1">
                 <h3 className="font-bold text-on-surface mb-2">Go deeper</h3>
                 {[
-                  ['bar_chart', 'Full insights', '/account-analytics'],
-                  ['schedule', 'Best time to post', '/account-analytics?tab=best-time'],
-                  ['forum', 'Reply in Community', '/comments-inbox'],
-                  ['calendar_month', 'Open calendar', '/calendar'],
+                  ['bar_chart', 'Full insights', `/account-analytics?account=${id}`],
+                  ['schedule', 'Best time to post', `/account-analytics?tab=best-time&account=${id}`],
+                  ['forum', 'Reply in Community', `/comments-inbox?account=${id}`],
+                  ['calendar_month', 'Open calendar', `/calendar?account=${id}`],
                 ].map(([ic, l, to]) => (
                   <NavLink key={l} to={to} state={{ accountId: Number(id) }} className="flex items-center justify-between px-2 py-2 rounded-lg text-sm text-on-surface hover:bg-surface-container-low">
                     <span className="flex items-center gap-2"><span className="material-symbols-outlined text-[18px] text-primary">{ic}</span>{l}</span>

@@ -63,7 +63,7 @@ export default function ResetPassword() {
               <label htmlFor="confirm-password" className="block font-label-md text-label-md text-on-surface mb-1 font-medium">Repeat password</label>
               <input id="confirm-password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputClass} />
             </div>
-            <button type="submit" disabled={busy} className="w-full py-3 rounded-lg bg-primary-container text-on-primary font-semibold hover:bg-primary disabled:opacity-60">
+            <button type="submit" disabled={busy} className="w-full py-3 rounded-lg bg-primary-container text-on-primary-container font-semibold hover:bg-primary disabled:opacity-60">
               {busy ? 'Saving…' : 'Save password'}
             </button>
             <p className="text-center text-body-sm text-on-surface-variant">

@@ -11,18 +11,18 @@ import StreakMenuButton from './StreakMenuButton';
 
 
 const PRIMARY_NAV_ITEMS = [
-  { path: '/dashboard', label: 'Home', icon: 'home', matchPaths: ['/dashboard'] },
-  { path: '/social-accounts', label: 'Manage All Accounts', icon: 'manage_accounts', showAccountBadge: true },
-  { path: '/create-post', label: 'Create Post', icon: 'edit_square', matchPaths: ['/create-post'] },
-  { path: '/ai-images', label: 'AI Image', icon: 'auto_awesome', matchPaths: ['/ai-images'] },
-  { path: '/content-library', label: 'Content Library', icon: 'photo_library', matchPaths: ['/content-library', '/ai-caption-generator'] },
-  { path: '/calendar', label: 'Publish', icon: 'calendar_month', showQueueBadge: true, matchPaths: ['/calendar', '/schedule-post'] },
-  { path: '/comments-inbox', label: 'Community', icon: 'forum', matchPaths: ['/comments-inbox', '/ai-comment-assistant'] },
-  { path: '/auto-dm', label: 'Auto DM', icon: 'quickreply', matchPrefix: '/auto-dm' },
-  { path: '/account-analytics', label: 'Insights', icon: 'bar_chart', matchPaths: ['/account-analytics', '/post-analytics', '/best-time-to-post', '/reports'] },
+  { path: '/dashboard', label: 'Home', icon: 'space_dashboard', tile: '16 185 129', matchPaths: ['/dashboard'] },
+  { path: '/social-accounts', label: 'Manage All Accounts', icon: 'group', tile: '59 130 246', showAccountBadge: true },
+  { path: '/create-post', label: 'Create Post', icon: 'add_photo_alternate', tile: '236 72 153', matchPaths: ['/create-post'] },
+  { path: '/ai-images', label: 'AI Image', icon: 'auto_awesome', tile: '168 85 247', matchPaths: ['/ai-images'] },
+  { path: '/content-library', label: 'Content Library', icon: 'photo_library', tile: '245 158 11', matchPaths: ['/content-library', '/ai-caption-generator'] },
+  { path: '/calendar', label: 'Publish', icon: 'event_upcoming', tile: '14 165 233', showQueueBadge: true, matchPaths: ['/calendar', '/schedule-post'] },
+  { path: '/comments-inbox', label: 'Community', icon: 'forum', tile: '99 102 241', matchPaths: ['/comments-inbox', '/ai-comment-assistant'] },
+  { path: '/auto-dm', label: 'Auto DM', icon: 'bolt', tile: '234 88 12', matchPrefix: '/auto-dm' },
+  { path: '/account-analytics', label: 'Insights', icon: 'monitoring', tile: '20 184 166', matchPaths: ['/account-analytics', '/post-analytics', '/best-time-to-post', '/reports'] },
 ];
 
-const ADMIN_NAV_ITEM = { path: '/manage-users', label: 'Admin', icon: 'admin_panel_settings', matchPaths: ['/manage-users'] };
+const ADMIN_NAV_ITEM = { path: '/manage-users', label: 'Admin', icon: 'shield_person', tile: '100 116 139', matchPaths: ['/manage-users'] };
 
 export default function Sidebar({ isOpen, onToggle }) {
   const location = useLocation();
@@ -206,7 +206,7 @@ export default function Sidebar({ isOpen, onToggle }) {
               onClick={() => setNewMenuOpen((prev) => !prev)}
               aria-expanded={newMenuOpen}
               aria-haspopup="menu"
-              className="w-full py-2.5 px-4 rounded-full bg-primary-container hover:bg-primary text-on-primary font-label-md text-sm font-bold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-full bg-primary-container hover:bg-primary text-on-primary-container font-label-md text-sm font-bold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
               <span className="material-symbols-outlined text-[19px]">add</span>
               <span>New</span>
@@ -219,7 +219,7 @@ export default function Sidebar({ isOpen, onToggle }) {
               aria-haspopup="menu"
               title="New Post or Channel"
               aria-label="New"
-              className="w-10 h-10 rounded-xl bg-primary-container hover:bg-primary text-on-primary flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+              className="w-10 h-10 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container flex items-center justify-center shadow-sm transition-colors cursor-pointer"
             >
               <span className="material-symbols-outlined text-[21px]">add</span>
             </button>
@@ -339,13 +339,15 @@ export default function Sidebar({ isOpen, onToggle }) {
                   <NavLink
                     key={item.path}
                     to={item.path}
-                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl transition-colors text-[14px] ${isActive
-                        ? 'bg-primary/12 text-primary font-bold'
+                    className={`flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl transition-colors text-[14px] ${isActive
+                        ? 'bg-primary/10 text-on-surface font-bold'
                         : 'text-on-surface-variant hover:bg-surface-container-high/70 hover:text-on-surface font-medium'
                       }`}
                   >
                     <span className="flex items-center gap-3 min-w-0">
-                      <span className="material-symbols-outlined text-[20px]">{item.icon}</span>
+                      <span className={`icon-tile ${isActive ? 'is-active' : ''}`} style={{ '--tile': item.tile || '100 116 139' }}>
+                        <span className="material-symbols-outlined">{item.icon}</span>
+                      </span>
                       <span className="truncate">{item.label}</span>
                     </span>
                     {item.isNew && countBadge === null && (

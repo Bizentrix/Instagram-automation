@@ -110,7 +110,7 @@ function Media({ url, type, poster, ratio, fill }) {
     );
   }
   return (
-    <div className={`${cls} max-h-[330px] bg-neutral-950 overflow-hidden flex items-center justify-center`} style={style}>
+    <div className={`${cls} bg-neutral-950 overflow-hidden flex items-center justify-center`} style={style}>
       {type === 'video' ? (
         <video src={url} poster={poster || undefined} muted loop autoPlay playsInline onLoadedMetadata={onVid} className="w-full h-full object-cover" />
       ) : (
@@ -188,7 +188,7 @@ function SongTag({ song, dark }) {
 
 function StatusBar({ dark }) {
   return (
-    <div className={`flex items-center justify-between px-6 pt-2.5 pb-1 text-[11px] font-semibold ${dark ? 'text-white' : 'text-neutral-900'}`}>
+    <div className={`flex items-center justify-between px-7 pt-[13px] pb-1.5 text-[12px] font-semibold ${dark ? 'text-white' : 'text-neutral-900'}`}>
       <span>9:41</span>
       <span className="flex items-center gap-1">
         <Icon name="signal_cellular_alt" className="text-[14px]" />
@@ -253,7 +253,7 @@ function InstagramFeed({ handle, avatar, fallback, location, caption, firstComme
 
 function InstagramReel({ handle, avatar, fallback, location, caption, firstComment, media, song, collaborators = [] }) {
   return (
-    <div className="relative h-[600px] bg-neutral-950">
+    <div className="relative h-[min(580px,calc(100vh-6rem))] min-h-[460px] max-h-[600px] bg-neutral-950">
       <div className="absolute inset-0">
         <Media {...media} fill />
       </div>
@@ -362,6 +362,39 @@ function FacebookPost({ handle, avatar, fallback, location, caption, firstCommen
   );
 }
 
+/** End of feed under your post (like Instagram's "You're all caught up"), fills the rest of the screen. */
+function FeedEnd() {
+  return (
+    <div className="shrink-0 flex flex-col items-center justify-center text-center gap-1.5 px-6 py-5 border-t border-neutral-100" aria-hidden>
+      <span className="shrink-0 w-12 h-12 rounded-full p-[2.5px]" style={{ background: 'conic-gradient(from 210deg, #feda75, #fa7e1e, #d62976, #962fbf, #4f5bd5, #feda75)' }}>
+        <span className="w-full h-full rounded-full bg-white flex items-center justify-center">
+          <span className="material-symbols-outlined text-[24px] text-neutral-900">check</span>
+        </span>
+      </span>
+      <p className="text-[13px] font-semibold text-neutral-900">You&apos;re all caught up</p>
+      <p className="text-[11px] text-neutral-500 leading-snug">This is how your post looks in the feed.</p>
+    </div>
+  );
+}
+
+/** App bottom bar (Instagram or Facebook) pinned to the bottom of the phone. */
+function AppTabBar({ platform, avatar }) {
+  const icons = platform === 'facebook'
+    ? ['home', 'ondemand_video', 'group', 'storefront', 'notifications', 'menu']
+    : ['home', 'search', 'add_box', 'movie', null];
+  return (
+    <div className="shrink-0 h-12 pb-2 border-t border-neutral-200 bg-white flex items-center justify-around text-neutral-900" aria-hidden>
+      {icons.map((ic, i) => (ic ? (
+        <span key={i} className="material-symbols-outlined text-[23px]" style={i === 0 ? { fontVariationSettings: "'FILL' 1" } : undefined}>{ic}</span>
+      ) : (
+        <span key={i} className="w-6 h-6 rounded-full overflow-hidden bg-neutral-200 ring-1 ring-neutral-300">
+          {avatar ? <img src={avatar} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : null}
+        </span>
+      )))}
+    </div>
+  );
+}
+
 export default function PostPreview({
   account,
   caption,
@@ -395,18 +428,40 @@ export default function PostPreview({
 
   return (
     <div className="w-full flex flex-col items-center">
-      <div className="relative w-full max-w-[300px] rounded-[46px] bg-neutral-900 p-[10px] shadow-[0_30px_60px_-20px_rgba(40,30,90,0.45)] ring-1 ring-black/10">
-        <div className="absolute top-[18px] left-1/2 -translate-x-1/2 w-[86px] h-[22px] rounded-full bg-black z-20" />
-        <div className="relative rounded-[36px] overflow-hidden bg-white">
+      {/* premium phone: titanium edge, side buttons, dynamic island, glass glare */}
+      <div className="phone-shell relative w-full max-w-[300px] rounded-[52px] p-[3px]"
+        style={{
+          background: 'linear-gradient(145deg, #9aa0a6 0%, #3b3f45 18%, #1b1d20 45%, #4a4e54 72%, #9aa0a6 100%)',
+          boxShadow: '0 40px 70px -25px rgba(0,0,0,.55), 0 18px 30px -18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.12)',
+        }}>
+        {/* side buttons */}
+        <span className="absolute -left-[3px] top-[96px] w-[3px] h-7 rounded-l bg-gradient-to-b from-[#6b7076] to-[#2a2d31]" aria-hidden />
+        <span className="absolute -left-[3px] top-[140px] w-[3px] h-12 rounded-l bg-gradient-to-b from-[#6b7076] to-[#2a2d31]" aria-hidden />
+        <span className="absolute -left-[3px] top-[196px] w-[3px] h-12 rounded-l bg-gradient-to-b from-[#6b7076] to-[#2a2d31]" aria-hidden />
+        <span className="absolute -right-[3px] top-[160px] w-[3px] h-16 rounded-r bg-gradient-to-b from-[#6b7076] to-[#2a2d31]" aria-hidden />
+        <div className="relative rounded-[49px] bg-black p-[9px]">
+        {/* dynamic island with camera */}
+        <div className="absolute top-[18px] left-1/2 -translate-x-1/2 w-[92px] h-[26px] rounded-full bg-black z-30 flex items-center justify-end pr-2.5" aria-hidden>
+          <span className="w-2.5 h-2.5 rounded-full bg-[#0d1220] ring-1 ring-[#1e2a44]" />
+        </div>
+        <div className="relative rounded-[40px] overflow-hidden bg-white">
           {isReel ? (
             <InstagramReel {...shared} />
           ) : (
-            <div className="max-h-[600px] overflow-y-auto overscroll-contain [scrollbar-width:none]">
-              <StatusBar />
-              {platform === 'facebook' ? <FacebookPost {...shared} /> : <InstagramFeed {...shared} />}
+            <div className="h-[min(580px,calc(100vh-6rem))] min-h-[460px] max-h-[600px] flex flex-col bg-white">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] flex flex-col">
+                <StatusBar />
+                {platform === 'facebook' ? <FacebookPost {...shared} /> : <InstagramFeed {...shared} />}
+                <div className="flex-1" /><FeedEnd />
+              </div>
+              <AppTabBar platform={platform} avatar={avatar} />
             </div>
           )}
           <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-24 h-1 rounded-full bg-neutral-900/80 z-20" />
+          {/* glass glare */}
+          <div className="pointer-events-none absolute inset-0 z-20 rounded-[40px]"
+            style={{ background: 'linear-gradient(115deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 32%)' }} aria-hidden />
+        </div>
         </div>
       </div>
 

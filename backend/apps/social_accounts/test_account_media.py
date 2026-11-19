@@ -161,7 +161,12 @@ class AccountMediaTests(TestCase):
                                              keywords=['link'], action_type='dm_flow', action_payload='', post_ids=['1801'])
         gone = FakeResp({'error': {'message': "Unsupported get request. Object with ID '1801' does not exist, "
                                               'cannot be loaded due to missing permissions', 'code': 100, 'error_subcode': 33}})
-        with mock.patch('requests.get', return_value=gone):
+        own = str(self.ig.external_id or self.ig.account_id)
+
+        def fake_get(url, *a, **kw):  # the post is gone, but the account's own login still works
+            return FakeResp({'id': own}) if url.rstrip('/').endswith(('/' + own, '/me')) else gone
+
+        with mock.patch('requests.get', side_effect=fake_get):
             poll_dm_flow_comments()
         self.assertFalse(AutomationRule.objects.filter(pk=rule.pk).exists())
 

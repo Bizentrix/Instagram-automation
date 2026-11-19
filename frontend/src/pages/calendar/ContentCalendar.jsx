@@ -644,7 +644,7 @@ export default function ContentCalendar() {
             </span>
             <span
               className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-              style={{ backgroundColor: props.color || '#4A3FD1' }}
+              style={{ backgroundColor: props.color || '#0B7A4B' }}
             />
           </div>
           <p className={`text-[10px] truncate ${st === 'failed' ? 'text-rose-700 font-semibold' : 'text-on-surface-variant'}`}>
@@ -686,7 +686,7 @@ export default function ContentCalendar() {
               onClick={() => switchViewMode('list')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-primary-container text-on-primary shadow-xs'
+                  ? 'bg-primary-container text-on-primary-container shadow-xs'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
@@ -700,7 +700,7 @@ export default function ContentCalendar() {
               onClick={() => switchViewMode('calendar')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 viewMode === 'calendar'
-                  ? 'bg-primary-container text-on-primary shadow-xs'
+                  ? 'bg-primary-container text-on-primary-container shadow-xs'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
@@ -714,7 +714,7 @@ export default function ContentCalendar() {
               onClick={() => switchViewMode('slots')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 viewMode === 'slots'
-                  ? 'bg-primary-container text-on-primary shadow-xs'
+                  ? 'bg-primary-container text-on-primary-container shadow-xs'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
@@ -726,7 +726,7 @@ export default function ContentCalendar() {
           <button
             type="button"
             onClick={() => openCreatePostModal()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
             <span className="material-symbols-outlined text-[17px]">add</span>
             <span>New Post</span>

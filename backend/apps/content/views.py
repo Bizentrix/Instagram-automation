@@ -163,6 +163,181 @@ class MediaAssetDetailView(views.APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class MediaAssetCropView(views.APIView):
+    """
+    POST /api/media/<id>/crop/ {x, y, w, h, edits?}
+    x/y/w/h = the visible part (0-1 of the image) from the photo editor; edits = {filter, brightness,
+    contrast, saturation, fade, temperature, vignette}. Makes a new edited copy in the Content Library
+    and returns it; the original is kept.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    MAX_SIDE = 2160
+
+    def post(self, request, pk):
+        import io
+        from PIL import Image, ImageOps
+        org = resolve_user_organization(request.user)
+        item = MediaAsset.objects.filter(id=pk, organization=org).first()
+        if not item:
+            return Response({'error': 'Media asset not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if item.file_type != 'image' or not item.file:
+            return Response({'error': 'Only photos can be cropped.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            x, y, w, h = (float(request.data.get(k, d)) for k, d in (('x', 0), ('y', 0), ('w', 1), ('h', 1)))
+        except (TypeError, ValueError):
+            return Response({'error': 'Send x, y, w and h between 0 and 1.'}, status=status.HTTP_400_BAD_REQUEST)
+        edits = request.data.get('edits') if isinstance(request.data.get('edits'), dict) else {}
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1.0001 and 0 < h <= 1.0001):
+            return Response({'error': 'The crop area is outside the photo.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            with item.file.open('rb') as fh:
+                img = Image.open(io.BytesIO(fh.read()))
+                img = ImageOps.exif_transpose(img).convert('RGB')
+        except Exception:  # noqa: BLE001
+            return Response({'error': 'Could not open this photo.'}, status=status.HTTP_400_BAD_REQUEST)
+        W, H = img.size
+        left, top = round(x * W), round(y * H)
+        right, bottom = min(W, round((x + w) * W)), min(H, round((y + h) * H))
+        if right - left < 50 or bottom - top < 50:
+            return Response({'error': 'The crop area is too small.'}, status=status.HTTP_400_BAD_REQUEST)
+        out = img.crop((left, top, right, bottom))
+        if max(out.size) > self.MAX_SIDE:
+            out.thumbnail((self.MAX_SIDE, self.MAX_SIDE), Image.LANCZOS)
+        if edits:
+            from .photo_edit import apply_edits, draw_overlays, draw_texts
+            out = apply_edits(out, edits)
+
+            def _load(media_id):
+                asset = MediaAsset.objects.filter(id=media_id, organization=org, file_type='image').first() if str(media_id).isdigit() else None
+                if not asset or not asset.file:
+                    return None
+                try:
+                    with asset.file.open('rb') as f:
+                        return Image.open(io.BytesIO(f.read()))
+                except Exception:  # noqa: BLE001
+                    return None
+            out = draw_overlays(out, edits.get('overlays') or [], _load)
+            out = draw_texts(out, edits.get('texts') or [])
+        buf = io.BytesIO()
+        out.save(buf, 'JPEG', quality=95, subsampling=0, optimize=True)
+        data = buf.getvalue()
+        width, height, thumb = process_image_file(data)
+        key = uuid.uuid4().hex
+        base = os.path.splitext(item.filename or 'photo')[0][:80]
+        suffix = 'edit' if edits else 'crop'
+        crop = MediaAsset(
+            organization=org, uploaded_by=request.user, filename=f'{base}-{suffix}.jpg', file_type='image',
+            mime_type='image/jpeg', file_size=len(data), dimensions=f'{width}x{height}', width=width, height=height,
+            storage_backend=getattr(settings, 'MEDIA_STORAGE_BACKEND', 'local'),
+            tags=list(dict.fromkeys([*(item.tags or []), '#Edited' if edits else '#Cropped'])),
+        )
+        crop.file.save(f'{key}.jpg', ContentFile(data), save=False)
+        if thumb:
+            crop.thumbnail.save(f'{key}_thumb.jpg', ContentFile(thumb), save=False)
+        crop.save()
+        return Response(MediaAssetSerializer(crop).data, status=status.HTTP_201_CREATED)
+
+
+AUDIO_EXT = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg'}
+
+
+def audio_duration_ms(path: str) -> int:
+    """Length of an audio file using ffmpeg (0 if unknown)."""
+    import re
+    import subprocess
+    from .media_processing import resolve_ffmpeg_binary
+    ffmpeg = resolve_ffmpeg_binary()
+    if not ffmpeg:
+        return 0
+    try:
+        proc = subprocess.run([ffmpeg, '-hide_banner', '-i', path], capture_output=True, text=True, timeout=30)
+        m = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', proc.stderr or '')
+        if m:
+            h, mi, se = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            return int((h * 3600 + mi * 60 + se) * 1000)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+class AudioUploadView(views.APIView):
+    """POST /api/media/audio/ (file) - your own music or voice-over for a Reel (trimmed when posting)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from django.core.files.storage import default_storage
+        f = request.FILES.get('file')
+        if not f:
+            return Response({'error': 'Choose an audio file.'}, status=status.HTTP_400_BAD_REQUEST)
+        ext = os.path.splitext(f.name or '')[1].lower()
+        if ext not in AUDIO_EXT:
+            return Response({'error': 'Use an MP3, M4A, AAC, WAV or OGG file.'}, status=status.HTTP_400_BAD_REQUEST)
+        if f.size > 25 * 1024 * 1024:
+            return Response({'error': 'Audio files must be smaller than 25 MB.'}, status=status.HTTP_400_BAD_REQUEST)
+        key = uuid.uuid4().hex
+        name = default_storage.save(f'audio/{key}{ext}', f)
+        try:
+            dur = audio_duration_ms(default_storage.path(name))
+        except NotImplementedError:   # remote storage: no local path
+            dur = 0
+        title = os.path.splitext(os.path.basename(f.name))[0][:120] or 'My audio'
+        return Response({
+            'id': f'own_{key}', 'kind': 'own', 'title': title, 'artist': 'Your audio',
+            'file': name, 'preview_url': default_storage.url(name), 'duration_ms': dur, 'cover': '',
+        }, status=status.HTTP_201_CREATED)
+
+
+INSTAGRAM_AUDIO_HOSTS = ('.fbcdn.net', '.cdninstagram.com', '.facebook.com', '.fbsbx.com', '.instagram.com')
+
+
+class InstagramSongPartView(views.APIView):
+    """POST /api/media/audio/instagram/ {url, title, artist, cover, audio_id}
+    Keep a copy of an Instagram song so its exact part (from - to) can be chosen and mixed into the Reel
+    (Meta's API can't set where a song starts)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        import requests
+        from urllib.parse import urlparse
+        from django.core.files.storage import default_storage
+        url = str(request.data.get('url') or '').strip()
+        host = (urlparse(url).hostname or '').lower()
+        if urlparse(url).scheme != 'https' or not any(host == h.lstrip('.') or host.endswith(h) for h in INSTAGRAM_AUDIO_HOSTS):
+            return Response({'error': 'This song has no audio Instagram lets us play.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            resp = requests.get(url, stream=True, timeout=30, allow_redirects=False)
+            if resp.status_code != 200:
+                return Response({'error': 'Instagram did not send the song. Try again or use another song.'},
+                                status=status.HTTP_502_BAD_GATEWAY)
+            data, limit = bytearray(), 25 * 1024 * 1024
+            for chunk in resp.iter_content(64 * 1024):
+                data.extend(chunk)
+                if len(data) > limit:
+                    return Response({'error': 'This song file is too big.'}, status=status.HTTP_400_BAD_REQUEST)
+        except requests.RequestException:
+            return Response({'error': 'Could not download the song from Instagram. Check the internet and try again.'},
+                            status=status.HTTP_502_BAD_GATEWAY)
+        ctype = (resp.headers.get('Content-Type') or '').lower()
+        ext = '.mp3' if 'mpeg' in ctype or url.lower().split('?')[0].endswith('.mp3') else '.m4a'
+        key = uuid.uuid4().hex
+        name = default_storage.save(f'audio/{key}{ext}', ContentFile(bytes(data)))
+        try:
+            dur = audio_duration_ms(default_storage.path(name))
+        except NotImplementedError:
+            dur = 0
+        if not dur:
+            default_storage.delete(name)
+            return Response({'error': 'Instagram sent something that is not a playable song.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'id': f'own_{key}', 'kind': 'own', 'source': 'instagram',
+            'ig_audio_id': str(request.data.get('audio_id') or '')[:64],
+            'title': str(request.data.get('title') or 'Song')[:120], 'artist': str(request.data.get('artist') or '')[:120],
+            'cover': str(request.data.get('cover') or '')[:500],
+            'file': name, 'preview_url': default_storage.url(name), 'duration_ms': dur,
+        }, status=status.HTTP_201_CREATED)
+
+
 class PostListView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 

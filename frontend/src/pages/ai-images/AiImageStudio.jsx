@@ -161,7 +161,7 @@ export default function AiImageStudio() {
   return (
     <div className="flex flex-col w-full space-y-5">
       <PageHeader
-        title={<span className="inline-flex items-center gap-2">AI Image <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-gradient-to-r from-fuchsia-500 to-orange-400 text-white align-middle">NEW</span></span>}
+        title="AI Image"
         subtitle="Turn news, links or your ideas into branded posts with your logo — single image or swipe carousel."
         tabs={TABS}
         activeTab={tab}
@@ -193,7 +193,7 @@ export default function AiImageStudio() {
                       </span>
                     )}
                     {s.post_id && <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold">Posted</span>}
-                    {s.auto && <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md bg-primary text-white text-[10px] font-bold">Auto</span>}
+                    {s.auto && <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md bg-primary text-on-primary text-[10px] font-bold">Auto</span>}
                   </button>
                   <div className="p-2.5 flex-1 flex flex-col gap-1">
                     <p className="text-xs font-semibold text-on-surface line-clamp-2">{s.title}</p>
@@ -288,7 +288,7 @@ export default function AiImageStudio() {
                   </div>
                   <button type="button" onClick={() => setPicked(null)}
                     className={`w-full p-2.5 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${!picked ? 'border-primary bg-primary/5' : 'border-outline-variant/40 hover:bg-surface-container-low'}`}>
-                    <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-fuchsia-500 to-orange-400 text-white flex items-center justify-center"><span className="material-symbols-outlined text-[19px]">bolt</span></span>
+                    <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-primary-container to-primary text-on-primary-container flex items-center justify-center"><span className="material-symbols-outlined text-[19px]">bolt</span></span>
                     <span className="flex-1 min-w-0">
                       <span className="block text-[13px] font-bold text-on-surface">Pick the newest story for me</span>
                       <span className="block text-[11px] text-on-surface-variant">Skips stories you already used</span>
@@ -392,7 +392,7 @@ export default function AiImageStudio() {
                   </div>
                   <label className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-on-surface cursor-pointer">
                     <span>Add “{brand?.follow_title || 'Follow us'}” slide at the end</span>
-                    <input type="checkbox" checked={outro} onChange={(e) => setOutro(e.target.checked)} className="w-4 h-4 accent-[var(--color-primary,#4a3fd1)]" />
+                    <input type="checkbox" checked={outro} onChange={(e) => setOutro(e.target.checked)} className="w-4 h-4 accent-[var(--color-primary,#0B7A4B)]" />
                   </label>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[12.5px] font-semibold text-on-surface">Key point backgrounds</span>
@@ -429,7 +429,7 @@ export default function AiImageStudio() {
                 </span>
               </div>
               <button type="button" onClick={handleGenerate} disabled={generating || !canGenerate}
-                className="w-full h-11 rounded-xl bg-gradient-to-r from-primary to-fuchsia-600 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md hover:opacity-95 cursor-pointer disabled:opacity-60">
+                className="w-full h-11 rounded-xl bg-gradient-to-r from-primary to-primary-container text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md hover:opacity-95 cursor-pointer disabled:opacity-60">
                 <span className={`material-symbols-outlined text-[19px] ${generating ? 'animate-spin' : ''}`}>{generating ? 'progress_activity' : 'auto_awesome'}</span>
                 {generating ? 'Making your images…' : `Create ${mode === 'single' ? 'image' : 'carousel'}`}
               </button>

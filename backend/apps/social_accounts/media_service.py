@@ -533,6 +533,97 @@ def cached_audio_search(account, query='', audio_type='music'):
     return songs
 
 
+def spelling_variants(query: str) -> list[str]:
+    """
+    Other ways people spell the same song name, so 'vennilavey' also finds 'Vennilave'.
+    Covers Tamil/Hindi transliteration habits (ee/i, oo/u, zh/l, th/t, double letters, extra y/e/a at the end).
+    """
+    import re as _re
+    q = _re.sub(r'[^\w\s]', ' ', (query or '').lower()).strip()
+    q = _re.sub(r'\s+', ' ', q)
+    if not q:
+        return []
+    out = []
+    filler = {'song', 'songs', 'music', 'audio', 'video', 'lyrics', 'lyric', 'bgm', 'full', 'movie', 'film',
+              'the', 'this', 'that', 'a', 'an', 'of', 'from', 'by', 'and', 'new', 'hd', 'official', 'remix'}
+
+    def add(v):
+        v = _re.sub(r'\s+', ' ', v).strip()
+        if v and len(v) >= 3 and v != q and v not in out and v not in filler:
+            out.append(v)
+
+    core = ' '.join(w for w in q.split() if w not in filler)
+    if core and core != q:          # "vennilavey song" -> "vennilavey"
+        add(core)
+        q = core
+
+    add(_re.sub(r'(\w{3,})[ye]\b', r'\1', q))          # vennilavey -> vennilav / vennilave
+    add(_re.sub(r'(\w{3,})y\b', r'\1', q))             # vennilavey -> vennilave
+    add(_re.sub(r'(.)\1+', r'\1', q))                   # vennilave -> venilave
+    for a, b in (('ee', 'i'), ('oo', 'u'), ('zh', 'l'), ('th', 't'), ('aa', 'a'), ('w', 'v'), ('v', 'w'), ('ph', 'f')):
+        if a in q:
+            add(q.replace(a, b))
+    words = [w for w in q.split() if len(w) >= 3 and w not in filler]
+    if len(words) > 1:
+        add(' '.join(words[:2]))
+        for w in sorted(words, key=len, reverse=True)[:2]:
+            add(w)
+    if len(q.replace(' ', '')) >= 7:
+        add(q[: max(5, int(len(q) * 0.75))])           # first part of a long single word
+    return out[:6]
+
+
+def smart_audio_search(account, query: str, audio_type: str = 'music') -> dict:
+    """
+    Search Instagram's song library like the app does: exact name first, then spelling variants,
+    plus matching 'original audio' clips (songs people uploaded), best matches at the top.
+    Returns {'songs': [...], 'searched_as': [...], 'note': str}.
+    """
+    import difflib
+    from concurrent.futures import ThreadPoolExecutor
+    q = (query or '').strip()
+    first = cached_audio_search(account, q, audio_type)
+    found = {s['id']: dict(s, kind='original' if audio_type == 'original_sound' else 'song') for s in first}
+    searched = [q]
+    if len(found) < 12 and q:
+        tries = [(v, audio_type) for v in spelling_variants(q)]
+        if audio_type == 'music':
+            tries.append((q, 'original_sound'))
+
+        def run(t):
+            try:
+                return t, cached_audio_search(account, t[0], t[1])
+            except MediaError:
+                return t, []
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for (term, kind), songs in pool.map(run, tries):
+                if songs and term not in searched:
+                    searched.append(term)
+                for song in songs:
+                    found.setdefault(song['id'], dict(song, kind='original' if kind == 'original_sound' else 'song'))
+
+    terms = [t.lower() for t in dict.fromkeys([q, *spelling_variants(q)]) if t]
+
+    def score(song):
+        title = (song.get('title') or '').lower()
+        artist = (song.get('artist') or '').lower()
+        best = 0.0
+        for t in terms:
+            best = max(best,
+                       difflib.SequenceMatcher(None, t, title).ratio(),
+                       difflib.SequenceMatcher(None, t, artist).ratio() * 0.9,
+                       1.0 if t in title else 0.0,
+                       0.85 if t in artist else 0.0)
+        # licensed songs first: they work on every Reel, original audio may not be allowed everywhere
+        return best + (0.3 if song.get('kind') == 'song' else 0)
+
+    songs = sorted(found.values(), key=score, reverse=True) if q else list(found.values())
+    note = ''
+    if q and not first and songs:
+        note = f'No exact match for "{q}". Showing the closest songs.'
+    return {'songs': songs, 'searched_as': searched, 'note': note}
+
+
 def browse_instagram_audio(account):
     """
     Meta's Audio API has no "list every song" call - only trending + search by name. To show a big library

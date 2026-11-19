@@ -177,11 +177,34 @@ def _owner_required(request, org):
 
 
 def _frontend_url(request):
+    """Base URL for links in emails.
+
+    Never trust the request's Origin header on its own: an attacker could send a reset
+    request with ``Origin: https://evil.example`` and receive the victim's reset token.
+    Only origins this deployment already trusts are used.
+    """
     base = (getattr(settings, 'FRONTEND_URL', '') or '').rstrip('/')
     if base:
         return base
-    origin = request.headers.get('Origin') or ''
-    return origin.rstrip('/') or 'http://localhost:5173'
+    origin = (request.headers.get('Origin') or '').rstrip('/')
+    trusted = set(getattr(settings, 'CSRF_TRUSTED_ORIGINS', []) or []) | set(getattr(settings, 'CORS_ALLOWED_ORIGINS', []) or [])
+    if origin and origin in {o.rstrip('/') for o in trusted}:
+        return origin
+    # request.get_host() is validated against ALLOWED_HOSTS.
+    try:
+        return f"{request.scheme}://{request.get_host()}".rstrip('/')
+    except Exception:  # noqa: BLE001 - DisallowedHost etc.
+        return 'http://localhost:5173'
+
+
+def _revoke_refresh_tokens(user):
+    """Blacklist every refresh token issued to ``user`` (logout everywhere)."""
+    try:
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+    except Exception:  # noqa: BLE001 - blacklist app not installed
+        return
+    for tok in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=tok)
 
 
 def send_set_password_email(request, user, invited_by=None, org=None):
@@ -242,7 +265,9 @@ class PasswordResetConfirmView(views.APIView):
             user = User.objects.get(pk=force_str(urlsafe_base64_decode(request.data.get('uid') or '')))
         except Exception:  # noqa: BLE001
             user = None
-        if not user or not default_token_generator.check_token(user, request.data.get('token') or ''):
+        # A deactivated user must not be able to switch themselves back on with an old link.
+        if (not user or not user.is_active
+                or not default_token_generator.check_token(user, request.data.get('token') or '')):
             return Response({'detail': 'This link is invalid or has expired. Request a new one.'},
                             status=status.HTTP_400_BAD_REQUEST)
         new_password = request.data.get('new_password') or ''
@@ -251,8 +276,8 @@ class PasswordResetConfirmView(views.APIView):
         except ValidationError as exc:
             return Response({'detail': ' '.join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         user.set_password(new_password)
-        user.is_active = True
-        user.save(update_fields=['password', 'is_active'])
+        user.save(update_fields=['password'])
+        _revoke_refresh_tokens(user)
         return Response({'detail': 'Password updated. You can sign in now.', 'email': user.email})
 
 

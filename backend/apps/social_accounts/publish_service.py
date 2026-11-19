@@ -216,7 +216,7 @@ def _host_on_facebook_cdn(account: SocialAccount, path: str, is_video: bool, mim
 # ---------------------------------------------------------------- several photos / song (carousel, Reel slideshow)
 
 IG_CAROUSEL_MAX = 10
-SLIDESHOW_SINGLE_SECONDS = 10   # one photo + song -> 10 s Reel
+SLIDESHOW_SINGLE_SECONDS = 15   # one photo + song -> 15 s Reel (like the Instagram app)
 SLIDESHOW_SECONDS_PER_PHOTO = 3  # several photos + song -> 3 s each
 
 
@@ -318,10 +318,27 @@ def _publish_instagram_carousel(account, token, caption, assets, post_target, po
     return pub['id'], _instagram_permalink(account, pub['id'], token)
 
 
-def build_photo_slideshow(image_paths, out_path, seconds_each=None) -> str:
+def slideshow_frame_size(image_path) -> tuple:
+    """Video size that keeps the photo's own shape (so the Reel looks like the photo, no blurred bars).
+    Width 1080; the shape is kept between 9:16 (tall) and 1.91:1 (wide)."""
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(image_path) as im:
+            w, h = ImageOps.exif_transpose(im).size
+        ratio = w / h if h else 9 / 16
+    except Exception:  # noqa: BLE001
+        ratio = 9 / 16
+    ratio = min(1.91, max(9 / 16, ratio))
+    height = int(round(1080 / ratio / 2)) * 2
+    return 1080, height
+
+
+def build_photo_slideshow(image_paths, out_path, seconds_each=None, audio_path=None, audio_start=0.0,
+                          silent_track=True) -> str:
     """
-    Turn photos into a vertical 1080x1920 MP4 (each photo centred on a blurred copy of itself) with a
-    silent audio track, so Instagram can publish it as a Reel and add the chosen song.
+    Turn photos into an MP4 with the first photo's own shape (other photos are centred on a blurred
+    copy of themselves if their shape differs) with a silent audio track, so Instagram can publish it
+    as a Reel and add the chosen song. A single photo fills the whole frame, unchanged.
     """
     from apps.content.media_processing import resolve_ffmpeg_binary
     ffmpeg = resolve_ffmpeg_binary()
@@ -332,19 +349,25 @@ def build_photo_slideshow(image_paths, out_path, seconds_each=None) -> str:
     cmd = [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error']
     for p in image_paths:
         cmd += ['-loop', '1', '-t', str(each), '-i', p]
-    cmd += ['-f', 'lavfi', '-t', str(each * n), '-i', 'anullsrc=r=44100:cl=stereo']
+    if audio_path:   # your own audio: the chosen part plays under the photos
+        cmd += ['-ss', f'{max(0.0, audio_start):.2f}', '-t', str(each * n), '-i', audio_path]
+    elif silent_track:
+        cmd += ['-f', 'lavfi', '-t', str(each * n), '-i', 'anullsrc=r=44100:cl=stereo']
+    fw, fh = slideshow_frame_size(image_paths[0])
     parts = []
     for i in range(n):
         parts.append(
             f"[{i}:v]split[a{i}][b{i}];"
-            f"[a{i}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:5[bg{i}];"
-            f"[b{i}]scale=1080:1920:force_original_aspect_ratio=decrease[fg{i}];"
+            f"[a{i}]scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},boxblur=30:5[bg{i}];"
+            f"[b{i}]scale={fw}:{fh}:force_original_aspect_ratio=decrease:flags=lanczos[fg{i}];"
             f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v{i}]"
         )
     graph = ';'.join(parts) + ';' + ''.join(f'[v{i}]' for i in range(n)) + f'concat=n={n}:v=1:a=0[out]'
-    cmd += ['-filter_complex', graph, '-map', '[out]', '-map', f'{n}:a',
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-b:a', '64k',
-            '-shortest', '-movflags', '+faststart', out_path]
+    has_audio = bool(audio_path) or silent_track
+    cmd += ['-filter_complex', graph, '-map', '[out]'] + (['-map', f'{n}:a'] if has_audio else [])
+    cmd += ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-tune', 'stillimage']
+    cmd += (['-c:a', 'aac', '-b:a', '128k' if audio_path else '64k', '-shortest'] if has_audio else ['-an'])
+    cmd += ['-movflags', '+faststart', out_path]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     if proc.returncode != 0 or not os.path.exists(out_path):
         raise MetaPublishError(f"Could not make the Reel from the photos: {(proc.stderr or '').strip()[-300:]}",
@@ -352,19 +375,60 @@ def build_photo_slideshow(image_paths, out_path, seconds_each=None) -> str:
     return out_path
 
 
+def own_audio_of(post) -> dict | None:
+    """The post's own audio file (uploaded by the user, with the chosen part), or None."""
+    audio = getattr(post, 'audio', None) or {}
+    if audio.get('kind') != 'own' or not audio.get('file'):
+        return None
+    try:
+        from django.core.files.storage import default_storage
+        path = default_storage.path(audio['file'])
+    except Exception:  # noqa: BLE001
+        return None
+    return {**audio, 'path': path} if os.path.exists(path) else None
+
+
+def _video_with_own_audio(video_path, own, out_path) -> str:
+    """Replace a video's sound with the chosen part of the user's audio file."""
+    from apps.content.media_processing import resolve_ffmpeg_binary
+    ffmpeg = resolve_ffmpeg_binary()
+    if not ffmpeg:
+        raise MetaPublishError("Adding your audio needs ffmpeg (pip install imageio-ffmpeg).", retryable=False)
+    start = (own.get('start_ms') or 0) / 1000
+    clip = (own.get('clip_ms') or 15000) / 1000
+    cmd = [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error', '-i', video_path,
+           '-ss', f'{start:.2f}', '-t', f'{clip:.2f}', '-i', own['path'],
+           '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+           '-shortest', '-movflags', '+faststart', out_path]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    if proc.returncode != 0 or not os.path.exists(out_path):
+        raise MetaPublishError(f"Could not add your audio to the video: {(proc.stderr or '').strip()[-300:]}", retryable=False)
+    return out_path
+
+
 def _reel_video_for_post(post, assets) -> str:
-    """Local MP4 for a post with a song: its video, or a slideshow made from its photos."""
+    """Local MP4 for a post with a song: its video, or a slideshow made from its photos.
+    With the user's own audio file, the chosen part of it becomes the Reel's sound."""
+    own = own_audio_of(post)
+    out_dir = os.path.join(settings.MEDIA_ROOT, 'reels')
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, f"post_{post.pk}_{uuid.uuid4().hex[:8]}.mp4")
     videos = [a for a in assets if a.file_type == 'video' and _asset_local_path(a)]
     if videos:
-        return _asset_local_path(videos[0])
+        return _video_with_own_audio(_asset_local_path(videos[0]), own, out) if own else _asset_local_path(videos[0])
     photos = [_asset_local_path(a) for a in assets if a.file_type != 'video']
     photos = [p for p in photos if p][:IG_CAROUSEL_MAX]
     if not photos:
         raise MetaPublishError("Add a photo or video to post with a song.", retryable=False)
-    out_dir = os.path.join(settings.MEDIA_ROOT, 'reels')
-    os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, f"post_{post.pk}_{uuid.uuid4().hex[:8]}.mp4")
-    return build_photo_slideshow(photos, out)
+    if own:
+        clip = (own.get('clip_ms') or 15000) / 1000
+        return build_photo_slideshow(photos, out, seconds_each=max(1.5, clip / len(photos)),
+                                     audio_path=own['path'], audio_start=(own.get('start_ms') or 0) / 1000)
+    # Instagram song: the video has no sound of its own, so Instagram's song is the only sound
+    song_len = ((getattr(post, 'audio', None) or {}).get('clip_ms') or 0) / 1000
+    if song_len:   # chosen length: the Reel lasts that long
+        return build_photo_slideshow(photos, out, seconds_each=max(1.5, song_len / len(photos)), silent_track=False)
+    return build_photo_slideshow(photos, out, silent_track=False)
 
 
 def instagram_extras(post, kind: str, media_index: int = 0) -> dict:
@@ -398,6 +462,8 @@ def instagram_extras(post, kind: str, media_index: int = 0) -> dict:
 
 def _audio_configuration(post) -> dict:
     audio = getattr(post, 'audio', None) or {}
+    if audio.get('kind') == 'own':
+        return {'own': True}   # our own file is mixed into the video; nothing to send to Meta
     if not audio.get('id'):
         return {}
     return {'audio_id': str(audio['id']), 'audio_volume': 100, 'video_volume': 30}
@@ -756,11 +822,7 @@ def _publish_target_impl(
     account = post_target.account
     post = post_target.post
     caption = (post_target.custom_caption or (post.caption_text if post else '') or '').strip()
-    loc = (getattr(post, 'location', '') or '').strip() if post else ''
-    has_real_location = bool(getattr(post, 'location_id', '')) and account.platform == 'instagram'
-    if loc and loc.lower() not in caption.lower() and not has_real_location:
-        # Instagram/Facebook APIs need a Facebook place ID to tag a location; show it in the caption instead
-        caption = f"{caption}\n\n\U0001F4CD {loc}".strip()
+    # Location is tagged only through its place ID (location_id); it is never added to the caption.
     format_type = post.post_type if post else 'feed'
 
     # Idempotency check: same target or sibling sharing idempotency_key already published
@@ -875,6 +937,8 @@ def _publish_target_impl(
     photo_assets = [a for a in assets if a.file_type != 'video']
     if audio_cfg and len(assets) > 1 and format_type != 'reel':
         audio_cfg = {}  # several photos as a carousel: Meta's API can't attach a song to a carousel
+    if audio_cfg and format_type == 'feed' and assets and not any(a.file_type == 'video' for a in assets):
+        audio_cfg = {}  # "Photo only" chosen: post the photo itself (Meta can't put a song on a photo post)
     special = (not is_demo_account(account)) and (
         (account.platform == 'instagram' and audio_cfg and format_type != 'story')
         or (account.platform == 'instagram' and len(assets) > 1 and format_type not in ('story', 'reel'))
@@ -907,12 +971,26 @@ def _publish_target_impl(
     elif account.platform == 'instagram' and audio_cfg and format_type != 'story':
         # Song chosen: publish a Reel (the video, or a slideshow of the photos) with the song attached
         reel_path = _reel_video_for_post(post, assets)
-        post_id, permalink = _publish_instagram(
-            account, raw_token, caption, '', 'reel', post_target,
-            poll_delays=poll_delays, retry_delays=retry_delays,
-            local_file=(reel_path, True, 'video/mp4'), audio=audio_cfg,
-            extras=instagram_extras(post, 'reel'),
-        )
+        song_cfg = None if audio_cfg.get('own') else audio_cfg
+        reel_url = _public_url_for_file(reel_path) if song_cfg else ''
+        try:
+            # Meta documents the song (audio_configuration) with video_url, so send a web address when we have one
+            post_id, permalink = _publish_instagram(
+                account, raw_token, caption, reel_url, 'reel', post_target,
+                poll_delays=poll_delays, retry_delays=retry_delays,
+                local_file=None if reel_url else (reel_path, True, 'video/mp4'), audio=song_cfg,
+                extras=instagram_extras(post, 'reel'),
+            )
+        except MetaPublishError as exc:
+            if not reel_url or 'download' not in str(exc).lower() and 'fetch' not in str(exc).lower():
+                raise
+            post_id, permalink = _publish_instagram(   # address not reachable: send the file itself
+                account, raw_token, caption, '', 'reel', post_target,
+                poll_delays=poll_delays, retry_delays=retry_delays,
+                local_file=(reel_path, True, 'video/mp4'), audio=song_cfg,
+                extras=instagram_extras(post, 'reel'),
+            )
+        _check_song_attached(account, raw_token, post_id, post_target, audio_cfg, reel_url)
     elif account.platform == 'instagram' and len(assets) > 1 and format_type not in ('story', 'reel'):
         post_id, permalink = _publish_instagram_carousel(
             account, raw_token, caption, assets, post_target, poll_delays=poll_delays, retry_delays=retry_delays)
@@ -1011,6 +1089,58 @@ def _post_first_comment(account: SocialAccount, token: str, post, platform_post_
                 notification_type='warning', category='publishing', action_link='/schedule-post',
                 metadata={'post_id': post.id},
             )
+        return ''
+
+
+def _public_url_for_file(path) -> str:
+    """Web address of a file under MEDIA_ROOT when a public address (tunnel) is set, else ''."""
+    base = _public_base()
+    if not base or not path:
+        return ''
+    try:
+        rel = os.path.relpath(path, settings.MEDIA_ROOT).replace(os.sep, '/')
+    except ValueError:
+        return ''
+    if rel.startswith('..'):
+        return ''
+    return f"{base.rstrip('/')}/{settings.MEDIA_URL.strip('/')}/{rel}"
+
+
+def _check_song_attached(account, token, media_id, post_target, audio_cfg, reel_url) -> None:
+    """After publishing a Reel with a song, ask Instagram which audio it used and note it in
+    backend/publish_debug.log (MUSIC = the song is on the Reel, ORIGINAL_SOUND = it was not added)."""
+    try:
+        info = {}
+        if media_id and account.connection_source != 'instagram_login':
+            info = requests.get(f"{graph_base(account)}/{media_id}",
+                                params={'fields': 'media_audio_type,media_product_type', 'access_token': token},
+                                timeout=15).json()
+        from pathlib import Path
+        sent = 'own audio file' if audio_cfg.get('own') else f"song audio_id={audio_cfg.get('audio_id')}"
+        line = (f"{timezone.now():%Y-%m-%d %H:%M:%S} | SONG CHECK @{account.username} | post "
+                f"{getattr(post_target, 'post_id', '')} | sent {sent} via {'video_url' if reel_url else 'file upload'} | "
+                f"instagram says audio={info.get('media_audio_type') or info.get('error', {}).get('message', '?') if isinstance(info, dict) else '?'}\n")
+        with open(Path(settings.BASE_DIR) / 'publish_debug.log', 'a', encoding='utf-8') as fh:
+            fh.write(line)
+        result = info.get('media_audio_type') if isinstance(info, dict) else None
+        post = getattr(post_target, 'post', None)
+        if result and post is not None and not audio_cfg.get('own'):
+            # remembered so Create Post can warn when Instagram does not add songs for this account
+            post.audio = {**(post.audio or {}), 'ig_audio_result': str(result)[:40]}
+            post.save(update_fields=['audio'])
+    except Exception:  # noqa: BLE001 - checking must never break publishing
+        pass
+
+
+def last_song_result(account) -> str:
+    """What Instagram did with the last Instagram song we sent for this account:
+    'MUSIC' (song added), 'ORIGINAL_SOUND' (song not added) or '' (not tried yet)."""
+    try:
+        from apps.content.models import PostTarget
+        pt = (PostTarget.objects.filter(account=account, post__audio__has_key='ig_audio_result')
+              .select_related('post').order_by('-id').first())
+        return (pt.post.audio or {}).get('ig_audio_result', '') if pt else ''
+    except Exception:  # noqa: BLE001
         return ''
 
 

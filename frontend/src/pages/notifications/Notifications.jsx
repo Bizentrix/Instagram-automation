@@ -118,7 +118,7 @@ export default function Notifications() {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-on-surface">Notifications</h1>
             {unreadCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary font-label-sm text-label-sm font-bold">
+              <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label-sm text-label-sm font-bold">
                 {unreadCount} new
               </span>
             )}
@@ -208,7 +208,7 @@ export default function Notifications() {
           {filter !== 'all' && (
             <button
               onClick={() => setFilter('all')}
-              className="px-4 py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-colors cursor-pointer"
+              className="px-4 py-1.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary transition-colors cursor-pointer"
             >
               View All Alerts
             </button>

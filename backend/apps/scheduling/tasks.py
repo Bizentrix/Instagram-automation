@@ -2,7 +2,7 @@ from datetime import timedelta
 import uuid
 
 from celery import shared_task
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.accounts.models import TeamMember
@@ -10,6 +10,9 @@ from apps.content.models import PostTarget
 from apps.notifications.models import Notification
 from apps.social_accounts.publish_service import MetaPublishError, publish_target_to_meta
 from .models import PublishingHistory, ScheduledJob, ScheduledPost
+
+# A publish (Reel upload + container polling) can legitimately take several minutes.
+RUNNING_JOB_STALE_AFTER = timedelta(minutes=30)
 
 
 def _resolve_notification_recipient(organization, post=None):
@@ -171,9 +174,26 @@ def execute_scheduled_job(
         job.post_target = target
         job.save(update_fields=['post_target'])
 
-    job.status = 'running'
-    job.attempts += 1
-    job.save(update_fields=['status', 'attempts', 'updated_at'])
+    # Atomically claim the job. The scheduler thread, a "Post now" request, Celery ETA tasks
+    # and Beat can all reach the same job at the same moment; only the one whose UPDATE
+    # matches gets to publish. A job left 'running' by a crashed process is reclaimed later.
+    stale_before = timezone.now() - RUNNING_JOB_STALE_AFTER
+    claimed = (
+        ScheduledJob._base_manager.filter(pk=job.pk)
+        .filter(Q(status__in=('queued', 'failed')) | Q(status='running', updated_at__lt=stale_before))
+        .update(status='running', attempts=F('attempts') + 1, updated_at=timezone.now())
+    )
+    if not claimed:
+        current = ScheduledJob._base_manager.filter(pk=job.pk).values_list('status', flat=True).first()
+        return {
+            'success': current in ('completed', 'reminder_sent'),
+            'skipped': True,
+            'idempotent': True,
+            'job_id': job.id,
+            'status': current,
+            'account_id': job.account_id,
+        }
+    job.refresh_from_db(fields=['status', 'attempts', 'updated_at'])
 
     resolved_media_url = media_url or per_channel.get('_media_url', '')
     if not resolved_media_url and post and post.media_items.exists():

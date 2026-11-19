@@ -45,7 +45,7 @@ async function searchPlaces(q, signal) {
 
 /**
  * Location box. With igAccountId it also searches Instagram places (real location tag via onLocationId);
- * other results are plain text that goes into the caption.
+ * other results are saved with the post only (never added to the caption).
  */
 export default function LocationPicker({ value, onChange, igAccountId = null, locationId = '', onLocationId = null }) {
   const [query, setQuery] = useState(value || '');
@@ -199,7 +199,7 @@ export default function LocationPicker({ value, onChange, igAccountId = null, lo
       </div>
       {(locationId || (igNote && open && query.trim().length >= 2)) && (
         <span className="absolute left-7 -bottom-4 text-[10.5px] text-on-surface-variant truncate max-w-[85%]" title={igNote}>
-          {locationId ? '✓ Tagged as an Instagram location' : 'Instagram place search needs Meta approval; this location goes in the caption.'}
+          {locationId ? '✓ Tagged as an Instagram location' : 'Not tagged: pick a place marked “Instagram”. Instagram only tags its own places (needs Meta’s place-search approval). It is not added to the caption.'}
         </span>
       )}
       <button

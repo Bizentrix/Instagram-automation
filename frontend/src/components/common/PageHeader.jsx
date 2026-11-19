@@ -24,7 +24,7 @@ export default function PageHeader({
   return (
     <div className="w-full space-y-4">
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {compact ? (
             <h2 className="text-lg font-bold tracking-tight text-on-surface">{title}</h2>
           ) : (
@@ -37,7 +37,7 @@ export default function PageHeader({
             </div>
           )}
         </div>
-        {actions && <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">{actions}</div>}
+        {actions && <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full xl:shrink-0 xl:justify-end">{actions}</div>}
       </div>
 
       {Array.isArray(tabs) && tabs.length > 0 && (

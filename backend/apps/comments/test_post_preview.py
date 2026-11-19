@@ -56,8 +56,24 @@ class CommentPostPreviewTests(APITestCase):
         rule = AutomationRule.objects.create(organization=self.org, account=self.acc, name='f', trigger_keyword='pic',
                                              keywords=['pic'], action_type='dm_flow', action_payload='', post_ids=['m1'])
         gone = FakeResp({'error': {'message': "Unsupported get request. Object with ID 'm1' does not exist", 'code': 100}})
-        with mock.patch('apps.comments.meta_comments_service.requests.get', return_value=gone):
+
+        def fake_get(url, *a, **kw):  # the post is gone, but the account's own login still works
+            return FakeResp({'id': '1784'}) if url.rstrip('/').endswith('/1784') else gone
+
+        with mock.patch('apps.comments.meta_comments_service.requests.get', side_effect=fake_get):
             res = self.client.get(f'/api/comments/post-previews/?comment_ids={self.c1.id}')
         self.assertTrue(res.data['posts']['m1']['missing'])
         self.assertFalse(Comment.objects.filter(post_id='m1').exists())
         self.assertFalse(AutomationRule.objects.filter(pk=rule.pk).exists())
+
+    def test_permission_error_keeps_comments_and_flows(self):
+        """Meta uses the same "does not exist" text for missing permissions: never delete then."""
+        from apps.automation.models import AutomationRule
+        rule = AutomationRule.objects.create(organization=self.org, account=self.acc, name='f', trigger_keyword='pic',
+                                             keywords=['pic'], action_type='dm_flow', action_payload='', post_ids=['m1'])
+        err = FakeResp({'error': {'message': "Object with ID 'x' does not exist, cannot be loaded due to missing "
+                                             "permissions", 'code': 100}})
+        with mock.patch('apps.comments.meta_comments_service.requests.get', return_value=err):
+            self.client.get(f'/api/comments/post-previews/?comment_ids={self.c1.id}')
+        self.assertTrue(Comment.objects.filter(post_id='m1').exists())
+        self.assertTrue(AutomationRule.objects.filter(pk=rule.pk).exists())

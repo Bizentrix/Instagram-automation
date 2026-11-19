@@ -249,7 +249,7 @@ export function QuickSlotScheduleModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {submitting ? 'Scheduling...' : 'Schedule Post'}
               </button>
@@ -451,7 +451,7 @@ export function CalendarEventInspectorModal({
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={() => runAction('share', () => onShareNow(event.id))}
-                className="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {busyAction === 'share' ? 'Dispatching...' : 'Share Now'}
               </button>
@@ -544,7 +544,7 @@ export function NoDateDraftsDrawer({ isOpen, drafts, onClose, onPickDraft }) {
               <button
                 type="button"
                 onClick={() => onPickDraft(draft)}
-                className="px-2.5 py-1.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary text-[11px] font-bold flex-shrink-0 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container text-[11px] font-bold flex-shrink-0 cursor-pointer"
               >
                 Schedule
               </button>

@@ -1,0 +1,218 @@
+"""Regression tests for the critical security / data-loss fixes (Nov 2026 review)."""
+from datetime import timedelta
+from unittest import mock
+
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.accounts.models import Organization, TeamMember
+from apps.notifications.models import Notification
+from apps.social_accounts.models import SocialAccount
+
+
+def _org_with_owner(slug):
+    org = Organization.objects.create(name=slug.title(), slug=slug)
+    user = User.objects.create_user(username=f'{slug}-owner', email=f'{slug}@example.com', password='Str0ng-pass!23')
+    TeamMember.objects.create(organization=org, user=user, role='owner')
+    return org, user
+
+
+class NotificationLockdownTests(TestCase):
+    def setUp(self):
+        self.org_a, self.user_a = _org_with_owner('alpha')
+        self.org_b, self.user_b = _org_with_owner('beta')
+        self.secret = Notification.objects.create(
+            organization=self.org_b, user=self.user_b, title='Secret', description='tenant b only')
+        self.client = APIClient()
+
+    def test_anonymous_cannot_list_notifications(self):
+        res = self.client.get('/api/notifications/')
+        self.assertIn(res.status_code, (401, 403))
+
+    def test_post_cannot_target_another_tenant(self):
+        self.client.force_authenticate(self.user_a)
+        res = self.client.post('/api/notifications/', {
+            'title': 'Phish', 'description': 'click', 'user': self.user_b.id,
+            'organization': self.org_b.id, 'action_link': 'https://evil.example',
+        }, format='json')
+        self.assertEqual(res.status_code, 201)
+        n = Notification.objects.get(pk=res.data['id'])
+        self.assertEqual(n.user_id, self.user_a.id)
+        self.assertEqual(n.organization_id, self.org_a.id)
+
+    def test_post_rejects_foreign_account(self):
+        acc_b = SocialAccount.objects.create(organization=self.org_b, platform='instagram',
+                                             username='@b', account_id='b1')
+        self.client.force_authenticate(self.user_a)
+        res = self.client.post('/api/notifications/', {'title': 'x', 'description': 'y', 'account': acc_b.id},
+                               format='json')
+        self.assertEqual(res.status_code, 400)
+
+    def test_patch_string_false_marks_unread(self):
+        n = Notification.objects.create(organization=self.org_a, user=self.user_a, title='t',
+                                        description='d', is_read=True)
+        self.client.force_authenticate(self.user_a)
+        self.client.patch(f'/api/notifications/{n.id}/', {'is_read': 'false'}, format='multipart')
+        n.refresh_from_db()
+        self.assertFalse(n.is_read)
+
+
+@override_settings(FRONTEND_URL='')
+class PasswordResetLinkTests(TestCase):
+    def setUp(self):
+        self.org, self.user = _org_with_owner('gamma')
+
+    def test_untrusted_origin_is_not_used_in_link(self):
+        from apps.accounts.views import _frontend_url
+        req = mock.Mock(headers={'Origin': 'https://evil.example'}, scheme='https')
+        req.get_host.return_value = 'app.example.com'
+        self.assertEqual(_frontend_url(req), 'https://app.example.com')
+
+    def test_trusted_origin_is_used(self):
+        from apps.accounts.views import _frontend_url
+        req = mock.Mock(headers={'Origin': 'https://localhost:5173'}, scheme='https')
+        self.assertEqual(_frontend_url(req), 'https://localhost:5173')
+
+    def test_deactivated_user_cannot_use_old_link(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = default_token_generator.make_token(self.user)
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+        res = APIClient().post('/api/auth/password-reset/confirm/',
+                               {'uid': uid, 'token': token, 'new_password': 'An0ther-Str0ng!pw'}, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+
+
+class LogoutRevokesRefreshTokenTests(TestCase):
+    def test_refresh_token_is_dead_after_logout(self):
+        _org, user = _org_with_owner('delta')
+        client = APIClient()
+        login = client.post('/api/auth/login/', {'email': user.username, 'password': 'Str0ng-pass!23'},
+                            format='json')
+        self.assertEqual(login.status_code, 200, login.data)
+        refresh = login.data.get('refresh') or (login.data.get('tokens') or {}).get('refresh')
+        self.assertTrue(refresh)
+        client.post('/api/auth/logout/', {'refresh': refresh}, format='json')
+        res = client.post('/api/auth/token/refresh/', {'refresh': refresh}, format='json')
+        self.assertEqual(res.status_code, 401)
+
+
+class CrossOrgTokenTests(TestCase):
+    def test_lookup_without_credentials_never_borrows_another_org(self):
+        from apps.social_accounts.meta_service import lookup_instagram_profile_live
+        org_a, _ = _org_with_owner('epsilon')
+        acc = SocialAccount(organization=org_a, platform='instagram', username='@a', account_id='a1',
+                            connection_source='meta_oauth', is_active=True)
+        acc.access_token = 'TOKEN-OF-ORG-A'
+        acc.save()
+        with mock.patch('apps.social_accounts.meta_service.requests.get') as get:
+            with self.assertRaises(ValueError):
+                lookup_instagram_profile_live('someone')
+            get.assert_not_called()
+
+    def test_confirm_ignores_client_supplied_token(self):
+        org, user = _org_with_owner('zeta')
+        client = APIClient()
+        client.force_authenticate(user)
+        with mock.patch('apps.social_accounts.views.is_demo_mode', return_value=False), \
+                mock.patch('apps.social_accounts.views.get_live_meta_context', return_value=(None, None)):
+            res = client.post('/api/social/connect/confirm/', {'selected_accounts': [{
+                'id': '999', 'platform': 'instagram', 'username': 'victim', 'access_token': 'STOLEN',
+            }]}, format='json')
+        self.assertIn(res.status_code, (200, 201), getattr(res, 'data', None))
+        acc = SocialAccount.objects.get(organization=org, account_id='999')
+        self.assertNotEqual(acc.get_access_token(), 'STOLEN')
+
+
+class FlagReviewTests(TestCase):
+    def test_flag_review_notifies_owner_without_crashing(self):
+        from apps.automation.models import AutomationRule
+        from apps.automation.engine import execute_rule_on_comment as run
+        from apps.comments.models import Comment
+        org, owner = _org_with_owner('eta')
+        acc = SocialAccount.objects.create(organization=org, platform='instagram', username='@eta', account_id='e1')
+        comment = Comment.objects.create(organization=org, social_account=acc, platform_comment_id='c-1',
+                                         author_username='fan', content='refund now!', post_id='p1')
+        rule = AutomationRule.objects.create(organization=org, account=acc, name='esc', action_type='flag_review', trigger_keyword='refund',
+                                             keywords=['refund'], is_active=True)
+        run(rule, comment)
+        self.assertTrue(Notification.objects.filter(user=owner, action_link='/comments-inbox').exists())
+
+
+class MissingPostCheckTests(TestCase):
+    def setUp(self):
+        org, _ = _org_with_owner('theta')
+        self.acc = SocialAccount(organization=org, platform='instagram', username='@t', account_id='t1',
+                                 connection_source='meta_oauth')
+        self.acc.access_token = 'tok'
+        self.acc.save()
+        self.msg = ("Unsupported get request. Object with ID '123' does not exist, cannot be loaded due to "
+                    "missing permissions, or does not support this operation")
+
+    def test_permission_problem_is_not_treated_as_deleted(self):
+        from apps.automation.cleanup import confirm_post_deleted
+        bad = mock.Mock()
+        bad.json.return_value = {'error': {'code': 190, 'message': 'token expired'}}
+        with mock.patch('requests.get', return_value=bad):
+            self.assertFalse(confirm_post_deleted(self.acc, self.msg))
+
+    def test_deleted_post_with_working_login_is_confirmed(self):
+        from apps.automation.cleanup import confirm_post_deleted
+        ok = mock.Mock()
+        ok.json.return_value = {'id': 't1'}
+        with mock.patch('requests.get', return_value=ok):
+            self.assertTrue(confirm_post_deleted(self.acc, self.msg))
+
+
+class JobClaimTests(TestCase):
+    def _job(self, status='queued', updated_ago=None):
+        from apps.content.models import Post
+        from apps.scheduling.models import ScheduledJob
+        org, _ = _org_with_owner(f'iota{ScheduledJob.objects.count()}')
+        acc = SocialAccount.objects.create(organization=org, platform='instagram', username='@i',
+                                           account_id=f'i{ScheduledJob.objects.count()}')
+        post = Post.objects.create(organization=org, title='p', caption_text='c')
+        job = ScheduledJob.objects.create(organization=org, post=post, account=acc, status=status,
+                                          scheduled_at=timezone.now(), idempotency_key=f'k-{acc.id}')
+        if updated_ago:
+            ScheduledJob._base_manager.filter(pk=job.pk).update(updated_at=timezone.now() - updated_ago)
+            job.refresh_from_db()
+        return job
+
+    def test_running_job_is_not_published_twice(self):
+        from apps.scheduling.tasks import execute_scheduled_job
+        job = self._job(status='running')
+        with mock.patch('apps.scheduling.tasks.publish_target_to_meta') as pub:
+            res = execute_scheduled_job(job)
+        pub.assert_not_called()
+        self.assertTrue(res.get('skipped'))
+
+    def test_stale_running_job_is_reclaimed(self):
+        from apps.scheduling.tasks import execute_scheduled_job
+        job = self._job(status='running', updated_ago=timedelta(hours=2))
+        with mock.patch('apps.scheduling.tasks.publish_target_to_meta', return_value={'success': True}) as pub:
+            execute_scheduled_job(job)
+        pub.assert_called_once()
+
+
+class CreatePostRollbackTests(TestCase):
+    def test_bad_schedule_time_leaves_no_post(self):
+        from apps.content.models import Post
+        from apps.scheduling.services import create_post_and_dispatch
+        org, user = _org_with_owner('kappa')
+        acc = SocialAccount.objects.create(organization=org, platform='instagram', username='@k', account_id='k1',
+                                           status='active', is_active=True)
+        before = Post.objects.count()
+        body, code = create_post_and_dispatch(org, user, {
+            'mode': 'schedule', 'dispatch_type': 'custom', 'scheduled_time': 'not-a-date',
+            'caption': 'hello', 'account_ids': [acc.id],
+        })
+        self.assertEqual(code, 400, body)
+        self.assertEqual(Post.objects.count(), before)

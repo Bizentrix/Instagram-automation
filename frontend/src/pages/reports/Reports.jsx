@@ -299,7 +299,7 @@ export default function Reports() {
             <button
               onClick={() => handleExport('pdf')}
               disabled={isGenerating}
-              className="px-5 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              className="px-5 py-2 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {isGenerating && generatingFormat === 'pdf' ? (
                 <>

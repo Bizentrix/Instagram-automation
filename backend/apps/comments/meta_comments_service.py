@@ -438,8 +438,8 @@ def get_post_preview(account, post_id: str) -> dict:
                 data = {}
             err = data.get('error') or {}
             if err:
-                from apps.automation.cleanup import looks_like_missing_post, remove_deleted_post_from_flows
-                if looks_like_missing_post(err.get('message', '')):
+                from apps.automation.cleanup import confirm_post_deleted, remove_deleted_post_from_flows
+                if confirm_post_deleted(account, err.get('message', '')):
                     # the post was deleted: drop its comments and Auto DM flows, tell the inbox to hide it
                     remove_deleted_post_from_flows(account, pid)
                     return {'id': pid, 'missing': True}

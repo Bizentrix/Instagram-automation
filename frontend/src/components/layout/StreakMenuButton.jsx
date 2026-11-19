@@ -36,14 +36,14 @@ function BannerSproutArtwork({ postedThisWeek, weekStreak }) {
         <path d="M22 85C38 66 56 62 72 78" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" />
         <path d="M210 22C225 40 245 42 260 28" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" />
         <circle cx="48" cy="28" r="5" fill="#FFFFFF" fillOpacity="0.7" />
-        <circle cx="242" cy="82" r="4" fill="#4A3FD1" fillOpacity="0.18" />
+        <circle cx="242" cy="82" r="4" fill="#0B7A4B" fillOpacity="0.18" />
         <path d="M74 26L76 31L81 33L76 35L74 40L72 35L67 33L72 31L74 26Z" fill="#FFFFFF" />
         <path d="M216 68L217.5 72L221.5 73.5L217.5 75L216 79L214.5 75L210.5 73.5L214.5 72L216 68Z" fill="#FFFFFF" />
       </svg>
 
       {/* Center Circle + Sprout Pot */}
       <div className="relative">
-        <div className="w-16 h-16 rounded-full bg-white shadow-sm border border-[#4a3fd1]/20 flex items-center justify-center">
+        <div className="w-16 h-16 rounded-full bg-white shadow-sm border border-[#0B7A4B]/20 flex items-center justify-center">
           <svg viewBox="0 0 40 40" fill="none" className="w-10 h-10" aria-hidden="true">
             <path
               d="M20 21V15M20 15C20 11.2 16.8 8.5 13 8.5C13 12.2 16 15 20 15ZM20 15C20 10.6 23.4 7.5 27.5 7.5C27.5 11.8 24.4 15 20 15Z"
@@ -56,11 +56,11 @@ function BannerSproutArtwork({ postedThisWeek, weekStreak }) {
             <path
               d="M14 21H26L24.7 30.2C24.55 31.2 23.7 32 22.7 32H17.3C16.3 32 15.45 31.2 15.3 30.2L14 21Z"
               fill="#EDE9FE"
-              stroke="#4A3FD1"
+              stroke="#0B7A4B"
               strokeWidth="1.7"
               strokeLinejoin="round"
             />
-            <path d="M12.5 21H27.5" stroke="#4A3FD1" strokeWidth="1.8" strokeLinecap="round" />
+            <path d="M12.5 21H27.5" stroke="#0B7A4B" strokeWidth="1.8" strokeLinecap="round" />
           </svg>
         </div>
 
@@ -204,7 +204,7 @@ export default function StreakMenuButton({ align = 'left' }) {
               <button
                 type="button"
                 onClick={handleSchedulePost}
-                className="w-full py-2.5 px-4 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-sm transition-colors cursor-pointer"
               >
                 Schedule Post
               </button>

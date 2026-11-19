@@ -36,7 +36,7 @@ class NotificationSerializer(serializers.ModelSerializer):
             'time',
             'created_at',
         )
-        read_only_fields = ('id', 'created_at')
+        read_only_fields = ('id', 'created_at', 'organization', 'user')
 
     def get_account_info(self, obj):
         if not obj.account:

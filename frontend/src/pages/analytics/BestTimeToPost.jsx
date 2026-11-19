@@ -1,6 +1,6 @@
 import PageHeader from '../../components/common/PageHeader';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import analyticsService from '../../services/analyticsService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
@@ -14,12 +14,12 @@ const HOUR_SHORT_LABELS = Array.from({ length: 24 }, (_, h) => {
 });
 
 function getHeatmapColor(val) {
-  if (val >= 90) return 'bg-[#4a3fd1] text-white';
-  if (val >= 75) return 'bg-[#635beb] text-white';
-  if (val >= 60) return 'bg-[#9485ff] text-white';
-  if (val >= 40) return 'bg-[#c3c0ff] text-on-surface';
-  if (val >= 20) return 'bg-[#e1e0fb] text-on-surface';
-  return 'bg-[#f5f2ff] text-on-surface-variant';
+  if (val >= 90) return 'bg-[#0B7A4B] text-white';
+  if (val >= 75) return 'bg-[#12C97A] text-white';
+  if (val >= 60) return 'bg-[#8A9A5B] text-white';
+  if (val >= 40) return 'bg-[#8A9A5B]/55 text-on-surface';
+  if (val >= 20) return 'bg-[#8A9A5B]/30 text-on-surface';
+  return 'bg-[#8A9A5B]/12 text-on-surface-variant';
 }
 
 export default function BestTimeToPost() {
@@ -27,8 +27,9 @@ export default function BestTimeToPost() {
   const { accounts, selectedAccount, openConnectChannelModal } = useSocialAccounts();
   const { showToast } = useToast();
 
+  const [urlParams] = useSearchParams();
   const [selectedAccountId, setSelectedAccountId] = useState(
-    () => (selectedAccount?.id ? String(selectedAccount.id) : '')
+    () => urlParams.get('account') || (selectedAccount?.id ? String(selectedAccount.id) : '')
   );
   const [bestTimeData, setBestTimeData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -153,13 +154,13 @@ export default function BestTimeToPost() {
         actions={
           <>
     
-            <div className="flex flex-wrap items-center gap-space-sm min-w-0 w-full sm:w-auto">
+            <div className="flex flex-wrap xl:flex-nowrap items-center justify-end gap-space-sm min-w-0 w-full sm:w-auto">
               {uniqueAccounts.length > 0 && (
                 <select
                   value={selectedAccountId}
                   onChange={(e) => setSelectedAccountId(e.target.value)}
                   aria-label="Select social account"
-                  className="w-full sm:w-auto max-w-full px-3 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-xs font-semibold focus:outline-none focus:border-primary"
+                  className="w-full sm:w-auto sm:max-w-[190px] max-w-full px-3 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest text-on-surface text-xs font-semibold focus:outline-none focus:border-primary"
                 >
                   {uniqueAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
@@ -173,7 +174,7 @@ export default function BestTimeToPost() {
                 type="button"
                 disabled={isSyncing}
                 onClick={handleSyncAudienceData}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <span className={`material-symbols-outlined text-[18px] text-primary ${isSyncing ? 'animate-spin' : ''}`}>
                   sync
@@ -184,10 +185,10 @@ export default function BestTimeToPost() {
               <button
                 type="button"
                 onClick={() => handleScheduleAtSlot(topSlots[0] || null)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container text-on-primary hover:bg-primary transition-all shadow-md hover:shadow-lg font-label-md text-label-md font-semibold cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary transition-all shadow-md hover:shadow-lg font-label-md text-label-md font-semibold cursor-pointer whitespace-nowrap"
               >
                 <span className="material-symbols-outlined text-[18px]">magic_button</span>
-                <span>Schedule at Recommended Time</span>
+                <span>Schedule at best time</span>
               </button>
             </div>
           </>
@@ -210,7 +211,7 @@ export default function BestTimeToPost() {
       {/* Top KPI Bento Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-md">
         {/* Card 1: Best Day */}
-        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col justify-between">
+        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-space-sm">
             <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
               Best Day to Post
@@ -240,7 +241,7 @@ export default function BestTimeToPost() {
         </div>
 
         {/* Card 2: Peak Slot */}
-        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col justify-between">
+        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-space-sm">
             <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
               Peak Time Slot
@@ -270,7 +271,7 @@ export default function BestTimeToPost() {
         </div>
 
         {/* Card 3: Secondary Sweetspot */}
-        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col justify-between">
+        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-space-sm">
             <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
               Secondary Sweetspot
@@ -295,7 +296,7 @@ export default function BestTimeToPost() {
         </div>
 
         {/* Card 4: Confidence Score */}
-        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col justify-between">
+        <div className="p-space-lg rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-space-sm">
             <span className="font-label-sm text-label-sm text-outline uppercase tracking-wider font-semibold">
               Confidence Score
@@ -320,7 +321,7 @@ export default function BestTimeToPost() {
       {/* Best next date + time */}
       {bestNext && (
         <button type="button" onClick={() => handleScheduleAtSlot(topSlots[0])}
-          className="w-full text-left p-space-md rounded-xl bg-gradient-to-r from-primary to-violet-500 text-white shadow-sm flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:opacity-95">
+          className="w-full text-left p-space-md rounded-xl bg-gradient-to-r from-[#0A0A0A] via-primary to-[#12C97A] text-white shadow-sm flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:opacity-95">
           <span className="flex items-center gap-3">
             <span className="w-11 h-11 rounded-xl bg-white/20 flex flex-col items-center justify-center leading-none">
               <span className="text-[10px] uppercase font-semibold">{bestNext.toLocaleDateString(undefined, { month: 'short' })}</span>
@@ -382,7 +383,7 @@ export default function BestTimeToPost() {
           <div className="flex items-center gap-2 text-caption">
             <span className="text-on-surface-variant font-medium">Low Activity</span>
             <div className="flex gap-1">
-              {['#f5f2ff', '#e1e0fb', '#c3c0ff', '#9485ff', '#635beb', '#4a3fd1'].map((c, i) => (
+              {['rgba(138,154,91,.12)', 'rgba(138,154,91,.3)', 'rgba(138,154,91,.55)', '#8A9A5B', '#12C97A', '#0B7A4B'].map((c, i) => (
                 <span key={i} className="w-3.5 h-3.5 rounded" style={{ backgroundColor: c }}></span>
               ))}
             </div>
@@ -404,7 +405,7 @@ export default function BestTimeToPost() {
             <button
               type="button"
               onClick={() => openConnectChannelModal(null)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary-container text-on-primary text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary-container text-on-primary-container text-xs font-bold cursor-pointer"
             >
               Connect Channel
             </button>

@@ -378,15 +378,7 @@ def fetch_meta_user_accounts(user_access_token):
     resp = requests.get(url, params=params, timeout=12)
     data = resp.json()
 
-    # Log debug data for troubleshooting connection
-    try:
-        log_path = os.path.join(settings.BASE_DIR, 'meta_debug.log')
-        with open(log_path, 'a', encoding='utf-8') as f:
-            f.write(f"\n--- META API DISCOVERY AT {timezone.now()} ---\n")
-            f.write(json.dumps(data, indent=2))
-            f.write("\n")
-    except Exception:
-        pass
+    # Never write this response to disk: it contains every Page's access token.
 
     if "error" in data:
         raise ValueError(f"Graph API Error: {data['error'].get('message', 'Failed to fetch accounts')}")
@@ -524,17 +516,20 @@ def get_live_meta_context(org=None):
     return None, None
 
 
-def lookup_instagram_profile_live(target_username, ig_business_id=None, access_token=None):
+def lookup_instagram_profile_live(target_username, ig_business_id=None, access_token=None, org=None):
     """
     Fetches authentic, real-time Instagram Business/Creator profile metadata via Meta Graph API.
     Uses direct node lookup if target matches the authenticated account, otherwise uses business_discovery.
+
+    Credentials must come from the caller or from ``org``. There is deliberately no
+    organisation-less fallback: that would borrow another workspace's token.
     """
     clean_handle = (target_username or '').strip().lstrip('@').lower()
     if not clean_handle:
         raise ValueError("Please provide a valid Instagram username.")
 
-    if not ig_business_id or not access_token:
-        ig_business_id, access_token = get_live_meta_context()
+    if (not ig_business_id or not access_token) and org is not None:
+        ig_business_id, access_token = get_live_meta_context(org=org)
 
     if not ig_business_id or not access_token:
         raise ValueError(
@@ -779,7 +774,7 @@ def sync_connected_account(account_id, org=None):
 
         if data is None:
             clean_handle = (account.username or "").lstrip("@")
-            data = lookup_instagram_profile_live(clean_handle)
+            data = lookup_instagram_profile_live(clean_handle, org=account.organization)
 
         if data:
             if data.get("username"):

@@ -34,7 +34,6 @@ export default function SocialAccounts() {
     handleCallback,
     verifyAndConnectInstagram,
     openConnectChannelModal,
-    openCreatePostModal,
   } = useSocialAccounts();
 
   const [syncingId, setSyncingId] = useState(null);
@@ -413,8 +412,8 @@ export default function SocialAccounts() {
                 <span className="text-outline"> · {instagramCount} Instagram · {facebookCount} Facebook</span>
               )}
             </span>
-            {isAdmin && <span className="hidden sm:inline text-outline-variant">|</span>}
-            {isAdmin && <button
+            {isAdmin && !metaConfigured && <span className="hidden sm:inline text-outline-variant">|</span>}
+            {isAdmin && !metaConfigured && <button
               type="button"
               onClick={() => setShowSetupGuide(!showSetupGuide)}
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer ${
@@ -430,14 +429,6 @@ export default function SocialAccounts() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openCreatePostModal()}
-            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container transition-colors cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[18px]">edit_square</span>
-            Create post
-          </button>
           {isAdmin && (<>
           <button
             type="button"
@@ -490,8 +481,8 @@ export default function SocialAccounts() {
         </div>
       </div>
 
-      {/* Platform filter */}
-      {uniqueAccounts.length > 0 && (
+      {/* Platform filter (only useful with both platforms) */}
+      {instagramCount > 0 && facebookCount > 0 && (
         <div className="flex items-center gap-1.5 border-b border-outline-variant/30 overflow-x-auto">
           {[
             { id: 'all', label: 'All channels', count: uniqueAccounts.length },
@@ -719,7 +710,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
             <button
               type="button"
               onClick={() => openConnectChannelModal(null)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary text-xs font-bold shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-xs font-bold shadow-xs cursor-pointer"
             >
               <span className="material-symbols-outlined text-[17px]">add_circle</span>
               <span>Connect a Channel</span>
@@ -828,20 +819,14 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                   </div>
 
                   {/* Details */}
-                  <div className="space-y-1.5 text-xs">
+                  <div className="space-y-1.5 text-xs empty:hidden">
                     {acc.linked_page_name && (
                       <div className="flex items-center gap-1.5 text-on-surface-variant">
                         <span className="material-symbols-outlined text-[15px]">link</span>
                         <span className="truncate">Linked to <span className="font-semibold text-on-surface">{acc.linked_page_name}</span></span>
                       </div>
                     )}
-                    {acc.category && (
-                      <div className="flex items-center gap-1.5 text-on-surface-variant">
-                        <span className="material-symbols-outlined text-[15px]">sell</span>
-                        <span className="truncate">{acc.category}</span>
-                      </div>
-                    )}
-                    {!isReminderMode && (
+                    {!isReminderMode && (isExpired || isExpiringSoon || (daysLeft !== null && daysLeft !== undefined && daysLeft <= 14)) && (
                       <div className="flex items-center gap-1.5 text-on-surface-variant">
                         <span className="material-symbols-outlined text-[15px]">key</span>
                         <span className={isExpired || (daysLeft !== null && daysLeft !== undefined && daysLeft <= 7) ? 'text-error font-semibold' : ''}>
@@ -857,92 +842,65 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                   </div>
                 </div>
 
-                {/* Actions: main buttons on top, small tools below (fits narrow cards) */}
-                <div className="px-5 py-3 border-t border-outline-variant/25 bg-surface-container-low/40 space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => { setSelectedAccount(acc); navigate('/create-post', { state: { prefillAccountId: acc.id } }); }}
-                      className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[17px]">edit</span>
-                      Post
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/accounts/${acc.id}`)}
-                      className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-sm font-semibold text-on-surface hover:bg-surface-container-low cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[17px]">insights</span>
-                      Details
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-on-surface-variant">
-                      {acc.last_synced_at ? `Synced ${new Date(acc.last_synced_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'Not synced yet'}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                  {!isReminderMode && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleSync(acc.id)}
-                        disabled={isSyncing}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50"
-                        title="Sync latest data"
-                        aria-label="Sync"
-                      >
-                        <span className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin text-primary' : ''}`}>sync</span>
-                      </button>
-                      {isAdmin && <button
-                        type="button"
-                        onClick={() => handleReconnect(acc.id)}
-                        disabled={isReconnecting}
-                        className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border cursor-pointer disabled:opacity-50 ${
-                          isExpired || isExpiringSoon
-                            ? 'border-error/40 text-error bg-error-container/20 hover:bg-error-container/40'
-                            : 'border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
-                        }`}
-                        title="Reconnect"
-                        aria-label="Reconnect"
-                      >
-                        <span className={`material-symbols-outlined text-[18px] ${isReconnecting ? 'animate-spin' : ''}`}>
-                          {isReconnecting ? 'progress_activity' : 'link'}
-                        </span>
-                      </button>}
-                    </>
-                  )}
-                  {isAdmin && <button
+                {/* Actions: one row - post, details, sync, (reconnect when needed), disconnect */}
+                <div className="px-4 py-3 border-t border-outline-variant/25 bg-surface-container-low/40 flex items-center gap-2">
+                  <button
                     type="button"
-                    disabled={isDisconnecting}
-                    onClick={() => handleDisconnect(acc.id, displayName)}
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-error hover:border-error/40 hover:bg-error-container/20 cursor-pointer disabled:opacity-50"
-                    title="Disconnect"
-                    aria-label="Disconnect"
+                    onClick={() => { setSelectedAccount(acc); navigate('/create-post', { state: { prefillAccountId: acc.id } }); }}
+                    className="flex-1 whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 cursor-pointer"
                   >
-                    <span className={`material-symbols-outlined text-[18px] ${isDisconnecting ? 'animate-spin' : ''}`}>
-                      {isDisconnecting ? 'progress_activity' : 'link_off'}
-                    </span>
-                  </button>}
-                    </div>
-                  </div>
+                    <span className="material-symbols-outlined text-[17px]">edit</span>
+                    Post
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/accounts/${acc.id}`)}
+                    className="flex-1 whitespace-nowrap inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-outline-variant/50 bg-surface-container-lowest text-sm font-semibold text-on-surface hover:bg-surface-container-low cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[17px]">insights</span>
+                    Details
+                  </button>
+                  {!isReminderMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleSync(acc.id)}
+                      disabled={isSyncing}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50"
+                      title={`Sync latest data${acc.last_synced_at ? ` (last ${new Date(acc.last_synced_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })})` : ''}`}
+                      aria-label="Sync"
+                    >
+                      <span className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin text-primary' : ''}`}>sync</span>
+                    </button>
+                  )}
+                  {isAdmin && !isReminderMode && (isExpired || isExpiringSoon) && (
+                    <button
+                      type="button"
+                      onClick={() => handleReconnect(acc.id)}
+                      disabled={isReconnecting}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-error/40 text-error bg-error-container/20 hover:bg-error-container/40 cursor-pointer disabled:opacity-50"
+                      title="Reconnect (access is expiring)"
+                      aria-label="Reconnect"
+                    >
+                      <span className={`material-symbols-outlined text-[18px] ${isReconnecting ? 'animate-spin' : ''}`}>{isReconnecting ? 'progress_activity' : 'link'}</span>
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={isDisconnecting}
+                      onClick={() => handleDisconnect(acc.id, displayName)}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-outline-variant/45 bg-surface-container-lowest text-on-surface-variant hover:text-error hover:border-error/40 hover:bg-error-container/20 cursor-pointer disabled:opacity-50"
+                      title="Disconnect"
+                      aria-label="Disconnect"
+                    >
+                      <span className={`material-symbols-outlined text-[18px] ${isDisconnecting ? 'animate-spin' : ''}`}>{isDisconnecting ? 'progress_activity' : 'link_off'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
           })}
 
-          {/* Add channel tile (admins only) */}
-          {isAdmin && <button
-            type="button"
-            onClick={() => openConnectChannelModal(platformFilter === 'all' ? null : platformFilter)}
-            className="min-h-[260px] rounded-2xl border-2 border-dashed border-outline-variant/50 hover:border-primary/50 hover:bg-primary/5 text-on-surface-variant hover:text-primary flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <span className="w-11 h-11 rounded-full bg-surface-container flex items-center justify-center">
-              <span className="material-symbols-outlined text-[22px]">add</span>
-            </span>
-            <span className="text-sm font-semibold">Connect another channel</span>
-            <span className="text-xs text-outline">Instagram or Facebook</span>
-          </button>}
         </div>
       )}
 
@@ -1606,7 +1564,7 @@ META_REDIRECT_URI=http://localhost:5173/social-accounts`}
                       closeWizard();
                       navigate('/create-post');
                     }}
-                    className="px-5 py-2.5 rounded-xl bg-primary-container text-on-primary font-label-md text-label-md font-bold hover:bg-primary transition-all flex items-center gap-2 cursor-pointer shadow-sm"
+                    className="px-5 py-2.5 rounded-xl bg-primary-container text-on-primary-container font-label-md text-label-md font-bold hover:bg-primary transition-all flex items-center gap-2 cursor-pointer shadow-sm"
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
                     <span>Create a Post</span>

@@ -272,7 +272,7 @@ export default function ContentLibrary() {
             <button
               type="button"
               onClick={() => setUploadModalOpen(true)}
-              className="inline-flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-sm cursor-pointer"
+              className="inline-flex items-center gap-2 px-space-lg py-2.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-sm cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">cloud_upload</span>
               <span>Upload Media</span>
@@ -394,7 +394,7 @@ export default function ContentLibrary() {
                 <button
                   type="button"
                   onClick={() => navigate('/create-post')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container text-on-primary text-xs font-bold hover:bg-primary cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container text-on-primary-container text-xs font-bold hover:bg-primary cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[16px]">add</span>
                   <span>Create Post</span>
@@ -688,7 +688,7 @@ export default function ContentLibrary() {
                         e.stopPropagation();
                         fileModalInputRef.current?.click();
                       }}
-                      className="px-4 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all shadow-xs cursor-pointer inline-flex items-center gap-2"
+                      className="px-4 py-2 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary transition-all shadow-xs cursor-pointer inline-flex items-center gap-2"
                     >
                       <span className="material-symbols-outlined text-[18px]">folder_open</span>
                       <span>Browse Files</span>

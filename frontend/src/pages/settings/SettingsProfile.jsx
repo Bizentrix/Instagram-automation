@@ -203,7 +203,7 @@ export default function SettingsProfile() {
   const getRoleBadge = (role) => {
     switch (role?.toLowerCase()) {
       case 'owner':
-        return 'bg-primary-container text-on-primary';
+        return 'bg-primary-container text-on-primary-container';
       case 'editor':
         return 'bg-tertiary-fixed text-on-tertiary-fixed';
       case 'analyst':
@@ -311,7 +311,7 @@ export default function SettingsProfile() {
               <button
                 type="submit"
                 disabled={isSaving}
-                className="px-4 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary shadow-xs cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {isSaving ? 'Saving...' : 'Save Profile'}
               </button>
@@ -355,7 +355,7 @@ export default function SettingsProfile() {
             <button
               type="submit"
               disabled={isSaving}
-              className="px-4 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary shadow-xs cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary shadow-xs cursor-pointer disabled:opacity-50"
             >
               {isSaving ? 'Saving...' : 'Save Profile & Brand Voice'}
             </button>
@@ -389,7 +389,7 @@ export default function SettingsProfile() {
           <button
             type="button"
             onClick={() => setShowInviteModal(!showInviteModal)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary transition-colors cursor-pointer"
           >
             <span className="material-symbols-outlined text-[18px]">
               {showInviteModal ? 'close' : 'person_add'}
@@ -462,7 +462,7 @@ export default function SettingsProfile() {
               <button
                 type="submit"
                 disabled={isInviting}
-                className="px-4 py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary cursor-pointer disabled:opacity-50"
+                className="px-4 py-1.5 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary cursor-pointer disabled:opacity-50"
               >
                 {isInviting ? 'Inviting...' : 'Add Team Member'}
               </button>

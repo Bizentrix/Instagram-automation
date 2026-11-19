@@ -944,7 +944,7 @@ export default function AutoDmBuilder() {
                     ))}
                   </div>
                   <label className="flex items-center gap-2.5 text-sm text-on-surface cursor-pointer">
-                    <input type="checkbox" checked={flow.once_per_user} onChange={(e) => setFlow((f) => ({ ...f, once_per_user: e.target.checked }))} className="w-4 h-4 accent-[var(--color-primary,#4f46e5)]" />
+                    <input type="checkbox" checked={flow.once_per_user} onChange={(e) => setFlow((f) => ({ ...f, once_per_user: e.target.checked }))} className="w-4 h-4 accent-[var(--color-primary,#0B7A4B)]" />
                     Send only once per person per post
                   </label>
                 </section>

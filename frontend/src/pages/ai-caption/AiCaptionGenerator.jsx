@@ -294,7 +294,7 @@ export default function AiCaptionGenerator() {
                   onClick={() => setSelectedTone(tone)}
                   className={`px-3 py-1.5 rounded-lg font-label-sm text-label-sm font-semibold transition-all cursor-pointer ${
                     selectedTone === tone
-                      ? 'bg-primary-container text-on-primary shadow-xs'
+                      ? 'bg-primary-container text-on-primary-container shadow-xs'
                       : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
@@ -337,7 +337,7 @@ export default function AiCaptionGenerator() {
             type="button"
             onClick={handleGenerate}
             disabled={isGenerating}
-            className="w-full py-3 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-md hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="w-full py-3 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 shadow-md hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             {isGenerating ? (
               <>
@@ -425,7 +425,7 @@ export default function AiCaptionGenerator() {
                             },
                           })
                         }
-                        className="px-3 py-1 rounded-lg bg-primary-container text-on-primary font-label-sm text-label-sm font-semibold hover:bg-primary transition-colors flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1 rounded-lg bg-primary-container text-on-primary-container font-label-sm text-label-sm font-semibold hover:bg-primary transition-colors flex items-center gap-1 cursor-pointer"
                       >
                         <span className="material-symbols-outlined text-[14px]">post_add</span>
                         <span>Use in Post</span>

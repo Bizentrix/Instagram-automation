@@ -222,7 +222,7 @@ export default function AutoDmList() {
           </div>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
           {flows.map((f) => {
             const acc = f.account;
             const st = f.stats || {};
@@ -301,6 +301,15 @@ export default function AutoDmList() {
               </div>
             );
           })}
+          {/* fills the row so there is no empty gap, and starts a new flow */}
+          <button type="button" onClick={() => navigate('/auto-dm/new')}
+            className="min-h-[220px] rounded-2xl border-2 border-dashed border-outline-variant/50 hover:border-primary/60 hover:bg-primary/5 flex flex-col items-center justify-center gap-2 text-center p-6 transition-colors cursor-pointer group">
+            <span className="w-11 h-11 rounded-full bg-surface-container group-hover:bg-primary/15 flex items-center justify-center">
+              <span className="material-symbols-outlined text-[24px] text-on-surface-variant group-hover:text-primary">add</span>
+            </span>
+            <span className="text-[15px] font-bold text-on-surface">Create another flow</span>
+            <span className="text-[12px] text-on-surface-variant max-w-[220px]">A new keyword, a different post or another account</span>
+          </button>
         </div>
       )}
     </div>

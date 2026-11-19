@@ -274,14 +274,13 @@ def execute_rule_on_comment(rule: AutomationRule, comment: Comment) -> Automatio
             details_parts.append(f'Auto-replied via Gemini AI ({reply_id or "ok"})')
 
         elif act == 'flag_review':
-            Notification.objects.create(
-                organization=comment.organization,
+            from .cleanup import _notify_admins
+            _notify_admins(
+                comment.organization,
+                f'Escalated comment from @{comment.author_username or comment.author_name}',
+                (comment.content or '')[:240],
                 account=account,
-                type='warning',
-                category='automation',
-                title=f'Escalated comment from @{comment.author_username or comment.author_name}',
-                message=comment.content[:240],
-                action_url='/comments-inbox',
+                action_link='/comments-inbox',
             )
             details_parts.append('Created escalation Notification for moderator review')
 

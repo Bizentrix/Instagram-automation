@@ -307,6 +307,24 @@ def _clean_audio(raw) -> dict:
         out['duration_ms'] = int(raw.get('duration_ms') or 0)
     except (TypeError, ValueError):
         out['duration_ms'] = 0
+    if raw.get('kind') == 'own' and str(raw.get('file') or '').startswith('audio/') and '..' not in str(raw.get('file')):
+        # your own audio file: which part to use (start + length), mixed into the Reel when posting
+        out['kind'] = 'own'
+        out['file'] = str(raw['file'])[:300]
+        out['preview_url'] = str(raw.get('preview_url') or '')[:500]
+        if raw.get('source') == 'instagram':   # an Instagram song with the part you chose
+            out['source'] = 'instagram'
+        try:
+            out['start_ms'] = max(0, int(raw.get('start_ms') or 0))
+            out['clip_ms'] = min(90000, max(3000, int(raw.get('clip_ms') or 15000)))
+        except (TypeError, ValueError):
+            out['start_ms'], out['clip_ms'] = 0, 15000
+    elif raw.get('clip_ms'):
+        # Instagram song: how long the Reel (and so the song) plays - 15, 30, 60 or 90 s
+        try:
+            out['clip_ms'] = min(90000, max(5000, int(raw.get('clip_ms'))))
+        except (TypeError, ValueError):
+            pass
     return out
 
 
@@ -520,6 +538,8 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
         primary_tz = (data.get('timezone') or primary_acc.timezone or 'UTC').strip()
 
         if dispatch_type == 'custom' and not scheduled_time_str:
+            # Returning does not undo the work above: roll it back so no half-made post is left behind.
+            transaction.set_rollback(True)
             return {'error': 'scheduled_time is required when mode is schedule.'}, 400
 
         try:
@@ -530,6 +550,7 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
                 tz_name=primary_tz,
             )
         except Exception:
+            transaction.set_rollback(True)
             return {'error': 'Invalid scheduled_time format. Send ISO-8601 datetime.'}, 400
 
         post.scheduled_at = scheduled_dt

@@ -505,7 +505,9 @@ class DMFlowSetupView(views.APIView):
         has_real = any(not _is_demo(a) for a in accounts)
         base = getattr(_settings, 'PUBLIC_BASE_URL', '')
         from .webhook_setup import STATUS as hook
-        if request.query_params.get('retry') == '1' and base:
+        # Re-registering touches every workspace's subscriptions, so only admins may trigger it.
+        from apps.accounts.permissions import is_workspace_admin
+        if request.query_params.get('retry') == '1' and base and is_workspace_admin(request.user):
             from .webhook_setup import register_in_background
             register_in_background(base)
         failed_runs = DMFlowRun.objects.filter(organization=org, stage='failed', is_test=False).order_by('-id')
@@ -522,7 +524,11 @@ class DMFlowSetupView(views.APIView):
             'webhook_url': f'{base}/api/comments/webhook/meta/' if base else '',
             'webhook_state': hook.get('state'),
             'webhook_results': hook.get('results') or {},
-            'webhook_accounts': hook.get('accounts') or {},
+            # The status is global; only show this workspace's own accounts.
+            'webhook_accounts': {
+                k: v for k, v in (hook.get('accounts') or {}).items()
+                if k in {a.username or str(a.id) for a in accounts}
+            },
             'last_error': last_error,
             'dm_ok': dm_ok,
             # Button taps arrive only by webhook; without it, the link must go in the first DM.

@@ -59,14 +59,14 @@ export default function LoginSignup() {
   };
 
   return (
-    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-[#faf7ff] flex items-center justify-center p-4">
+    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-background flex items-center justify-center p-4">
       <style>{BG_STYLES}</style>
 
-      {/* Background: Instagram gradient + Facebook blue, with floating app icons */}
+      {/* Background: neon emerald + moss glow, with floating app icons */}
       <div className="pointer-events-none fixed inset-0" aria-hidden="true">
-        <div className="absolute -top-40 -left-40 w-[620px] h-[620px] rounded-full bg-gradient-to-br from-amber-300 via-pink-500 to-purple-600 opacity-30 blur-[110px]" />
-        <div className="absolute -bottom-48 -right-40 w-[640px] h-[640px] rounded-full bg-gradient-to-tr from-blue-600 to-sky-400 opacity-25 blur-[110px]" />
-        <div className="absolute top-1/3 left-1/2 w-[380px] h-[380px] -translate-x-1/2 rounded-full bg-fuchsia-300 opacity-15 blur-[100px]" />
+        <div className="absolute -top-40 -left-40 w-[620px] h-[620px] rounded-full bg-gradient-to-br from-[#12E88A] via-[#12C97A] to-[#8A9A5B] opacity-30 blur-[110px]" />
+        <div className="absolute -bottom-48 -right-40 w-[640px] h-[640px] rounded-full bg-gradient-to-tr from-[#0A0A0A] to-[#5C6B3C] opacity-20 blur-[110px]" />
+        <div className="absolute top-1/3 left-1/2 w-[380px] h-[380px] -translate-x-1/2 rounded-full bg-[#C9F8DF] opacity-40 blur-[100px]" />
         {BG_ICONS.map(([platform, left, top, size, rot, delay], i) => (
           <span
             key={i}
@@ -91,7 +91,7 @@ export default function LoginSignup() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="bg-white/90 backdrop-blur-md border border-white rounded-2xl shadow-[0_20px_50px_-20px_rgba(91,33,182,0.35)] p-6 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="bg-white/90 backdrop-blur-md border border-white rounded-2xl shadow-[0_20px_50px_-20px_rgba(10,10,10,0.30)] p-6 space-y-4">
           {errorMessage && (
             <p role="alert" className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
               {errorMessage}

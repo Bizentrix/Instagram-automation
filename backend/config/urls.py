@@ -4,7 +4,7 @@ from django.http import FileResponse, Http404
 from django.urls import include, path, re_path
 from django.views.static import serve as serve_static
 
-from apps.content.views import MediaAssetDetailView, MediaAssetListView
+from apps.content.views import AudioUploadView, InstagramSongPartView, MediaAssetCropView, MediaAssetDetailView, MediaAssetListView
 
 
 def spa_index(request, *args, **kwargs):
@@ -26,7 +26,10 @@ urlpatterns = [
     path('api/social/', include('apps.social_accounts.urls')),
     path('api/social-accounts/', include('apps.social_accounts.urls')),
     path('api/media/', MediaAssetListView.as_view(), name='api_media_root'),
+    path('api/media/audio/instagram/', InstagramSongPartView.as_view(), name='api_media_audio_instagram'),
+    path('api/media/audio/', AudioUploadView.as_view(), name='api_media_audio'),
     path('api/media/<int:pk>/', MediaAssetDetailView.as_view(), name='api_media_root_detail'),
+    path('api/media/<int:pk>/crop/', MediaAssetCropView.as_view(), name='api_media_crop'),
     path('api/posts/', include('apps.content.posts_urls')),
     path('api/content/', include('apps.content.urls')),
     path('api/scheduling/', include('apps.scheduling.urls')),

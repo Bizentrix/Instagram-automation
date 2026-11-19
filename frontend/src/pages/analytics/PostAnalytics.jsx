@@ -155,7 +155,7 @@ export default function PostAnalytics({
                     onClick={() => setPlatformFilter(p)}
                     className={`px-3 py-1.5 rounded-md font-label-md text-label-md font-semibold capitalize transition-all cursor-pointer ${
                       platformFilter === p
-                        ? 'bg-primary-container text-on-primary shadow-xs'
+                        ? 'bg-primary-container text-on-primary-container shadow-xs'
                         : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
@@ -294,15 +294,15 @@ export default function PostAnalytics({
                 <AreaChart data={timelineData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="colorReach" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#635beb" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#635beb" stopOpacity={0} />
+                      <stop offset="5%" stopColor="#12C97A" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#12C97A" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E9EAF0" />
                   <XAxis dataKey="label" stroke="#85879A" fontSize={12} tickLine={false} />
                   <YAxis stroke="#85879A" fontSize={12} tickLine={false} width={56} tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : v)} />
                   <Tooltip contentStyle={{ backgroundColor: '#ffffff', borderColor: '#E9EAF0', borderRadius: '8px', fontSize: '12px' }} />
-                  <Area type="monotone" dataKey="reach" stroke="#635beb" strokeWidth={2.5} fillOpacity={1} fill="url(#colorReach)" />
+                  <Area type="monotone" dataKey="reach" stroke="#12C97A" strokeWidth={2.5} fillOpacity={1} fill="url(#colorReach)" />
                   <Area type="monotone" dataKey="saves" stroke="#008052" strokeWidth={2} fillOpacity={0} />
                 </AreaChart>
               </ResponsiveContainer>

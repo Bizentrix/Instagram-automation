@@ -308,3 +308,51 @@ class MediaDeleteCleanupTests(APITestCase):
                 self.assertIn('scheduled', r.json()['error'])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class MediaCropTests(__import__('django.test', fromlist=['TestCase']).TestCase):
+    def test_crop_makes_centered_copy(self):
+        import io
+        import tempfile
+        from django.contrib.auth.models import User
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from PIL import Image
+        from rest_framework.test import APIClient
+        from apps.accounts.models import Organization, TeamMember, UserProfile
+        with override_settings(MEDIA_ROOT=tempfile.mkdtemp()):
+            org = Organization.objects.create(name='C', slug='c-crop')
+            u = User.objects.create_user('cropper', password='Crop#Pass2026')
+            UserProfile.objects.create(user=u, organization=org)
+            TeamMember.objects.create(organization=org, user=u, role='owner')
+            c = APIClient(); c.force_authenticate(u)
+            img = Image.new('RGB', (1200, 800), (0, 0, 0))
+            img.paste((255, 0, 0), (700, 300, 900, 500))   # red "apple" right of centre
+            buf = io.BytesIO(); img.save(buf, 'JPEG')
+            up = c.post('/api/media/', {'file': SimpleUploadedFile('apple.jpg', buf.getvalue(), content_type='image/jpeg')}, format='multipart')
+            self.assertEqual(up.status_code, 201, up.data)
+            # square crop centred on the red square: 800x800 starting at x=400
+            res = c.post(f"/api/media/{up.data['id']}/crop/", {'x': 400 / 1200, 'y': 0, 'w': 800 / 1200, 'h': 1}, format='json')
+            self.assertEqual(res.status_code, 201, res.data)
+            self.assertEqual((res.data['width'], res.data['height']), (800, 800))
+            self.assertIn('#Cropped', res.data['tags'])
+            bad = c.post(f"/api/media/{up.data['id']}/crop/", {'x': 0.99, 'y': 0.99, 'w': 0.01, 'h': 0.01}, format='json')
+            self.assertEqual(bad.status_code, 400)
+
+
+class PhotoEditTests(__import__('django.test', fromlist=['TestCase']).TestCase):
+    def test_filters_and_adjustments(self):
+        from PIL import Image
+        from apps.content.photo_edit import apply_edits, combined_settings, is_noop
+        img = Image.new('RGB', (200, 200), (120, 120, 120))
+        self.assertTrue(is_noop({'filter': 'original'}))
+        moon = apply_edits(Image.new('RGB', (50, 50), (200, 40, 40)), {'filter': 'moon'})
+        r, g, b = moon.getpixel((25, 25))
+        self.assertLess(max(r, g, b) - min(r, g, b), 6)                 # black & white
+        brighter = apply_edits(img, {'brightness': 60}).getpixel((100, 100))
+        self.assertGreater(brighter[0], 120)
+        warm = apply_edits(img, {'temperature': 80}).getpixel((100, 100))
+        self.assertGreater(warm[0], warm[2])                              # warmer = more red than blue
+        vig = apply_edits(img, {'vignette': 100})
+        self.assertLess(vig.getpixel((2, 2))[0], vig.getpixel((100, 100))[0])   # darker corners
+        self.assertEqual(combined_settings({'filter': 'clarendon', 'contrast': 90})['contrast'], 100)

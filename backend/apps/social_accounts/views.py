@@ -779,8 +779,12 @@ class ConnectConfirmView(views.APIView):
     """
     permission_classes = [permissions.IsAuthenticated, IsWorkspaceAdmin]
 
-    def post(self, request):
-        selected_accounts = request.data.get('selected_accounts') or request.data.get('accounts') or []
+    def post(self, request, selected_accounts=None, server_tokens=None):
+        # ``selected_accounts`` / ``server_tokens`` are only passed by trusted server code
+        # (ConnectBulkView). Tokens sent by the client are never accepted.
+        if selected_accounts is None:
+            selected_accounts = request.data.get('selected_accounts') or request.data.get('accounts') or []
+        server_tokens = server_tokens or {}
         session_id = request.data.get('session_id') or ''
 
         if not selected_accounts:
@@ -813,8 +817,11 @@ class ConnectConfirmView(views.APIView):
 
         connected = []
         for item in selected_accounts:
+            if not isinstance(item, dict):
+                continue
+            item = {k: v for k, v in item.items() if k != 'access_token'}
             acc_id = str(item.get('id') or item.get('account_id') or '')
-            tok = item.get('access_token') or token_by_account_id.get(acc_id) or fallback_token
+            tok = server_tokens.get(acc_id) or token_by_account_id.get(acc_id) or fallback_token
             if is_demo_mode() and acc_id.startswith('demo_'):
                 item = dict(item, connection_source=DEMO_SOURCE)
                 tok = DEMO_TOKEN
@@ -1061,8 +1068,7 @@ class ConnectAccountView(views.APIView):
             'avatar': request.data.get('profile_image_url') or request.data.get('avatar') or '',
             'followers_count': int(request.data.get('followers_count') or 0),
         }
-        request.data['selected_accounts'] = [account_item]
-        return ConnectConfirmView().post(request)
+        return ConnectConfirmView().post(request, selected_accounts=[account_item])
 
 class VerifyAndConnectInstagramView(views.APIView):
     """
@@ -1135,7 +1141,11 @@ class ConnectBulkView(views.APIView):
         if isinstance(raw_handles, str):
             raw_handles = [h.strip() for h in raw_handles.replace(',', ' ').split() if h.strip()]
 
-        accounts_to_connect = list(raw_accounts)
+        accounts_to_connect = [
+            {k: v for k, v in a.items() if k != 'access_token'}
+            for a in raw_accounts if isinstance(a, dict)
+        ]
+        server_tokens = {}
         existing_usernames = {
             (a.get('username') or a.get('name') or '').lower().lstrip('@')
             for a in accounts_to_connect
@@ -1150,6 +1160,9 @@ class ConnectBulkView(views.APIView):
             try:
                 live_profile = lookup_instagram_profile_live(clean, ig_business_id=ig_biz_id, access_token=access_token)
                 existing_usernames.add(clean)
+                tok = live_profile.pop('access_token', '')
+                if tok:
+                    server_tokens[str(live_profile['id'])] = tok
                 accounts_to_connect.append({
                     **live_profile,
                     'platform': 'instagram',
@@ -1164,8 +1177,9 @@ class ConnectBulkView(views.APIView):
                 'requires_oauth': not bool(ig_biz_id),
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        request.data['selected_accounts'] = accounts_to_connect
-        return ConnectConfirmView().post(request)
+        return ConnectConfirmView().post(
+            request, selected_accounts=accounts_to_connect, server_tokens=server_tokens,
+        )
 
 
 class ConnectReminderChannelView(views.APIView):
@@ -1322,14 +1336,31 @@ class HomeSummaryView(views.APIView):
                 'reply_count': c.replies.count(),
                 'platform': c.social_account.platform if c.social_account else 'instagram',
                 'account_username': c.social_account.username if c.social_account else '',
+                'post_id': str(c.post_id or ''),
                 'created_at': c.created_at.isoformat(),
             })
+
+        def _post_thumb(post):
+            """First photo/video thumbnail of a post, and how many media items it has."""
+            if not post:
+                return '', 0, ''
+            items = list(post.media_items.select_related('media_file').order_by('order')[:10])
+            if not items:
+                return '', 0, ''
+            mf = items[0].media_file
+            url = (mf.thumbnail.url if mf.thumbnail else '') or (mf.file.url if mf.file and mf.file_type == 'image' else '') or mf.external_url or ''
+            return url, len(items), mf.file_type
 
         next_queued = queued_qs.first()
         recent_queued = []
         for s in queued_qs[:5]:
             first_acc = s.social_accounts.first()
+            thumb, media_count, media_kind = _post_thumb(s.post)
             recent_queued.append({
+                'thumbnail': thumb,
+                'media_count': media_count,
+                'media_type': media_kind,
+                'post_type': s.post.post_type if s.post else 'feed',
                 'id': s.id,
                 'title': s.post.title if s.post else 'Untitled Post',
                 'caption': (s.post.caption_text or '')[:120] if s.post else '',
@@ -1570,7 +1601,7 @@ class AccountAudioSearchView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
-        from .media_service import MediaError, browse_instagram_audio, cached_audio_search
+        from .media_service import MediaError, browse_instagram_audio, cached_audio_search, smart_audio_search
         org = _get_request_org(request)
         acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
         if not acc:
@@ -1578,13 +1609,16 @@ class AccountAudioSearchView(views.APIView):
         q = request.query_params.get('q', '').strip()
         audio_type = request.query_params.get('type', 'music')
         try:
+            from .publish_service import last_song_result
+            song_status = last_song_result(acc)   # MUSIC / ORIGINAL_SOUND / '' - did Instagram add our last song?
             if request.query_params.get('browse') and not q and audio_type == 'music':
-                songs = browse_instagram_audio(acc)
-            else:
-                songs = cached_audio_search(acc, q, audio_type)
+                return Response({'songs': browse_instagram_audio(acc), 'last_song_result': song_status})
+            if q:
+                return Response({**smart_audio_search(acc, q, audio_type), 'last_song_result': song_status})
+            songs = cached_audio_search(acc, q, audio_type)
         except MediaError as exc:
             return Response({'detail': exc.message}, status=exc.status)
-        return Response({'songs': songs})
+        return Response({'songs': songs, 'last_song_result': song_status})
 
 
 class AccountUserLookupView(views.APIView):

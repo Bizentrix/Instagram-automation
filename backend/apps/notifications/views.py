@@ -1,5 +1,4 @@
 from django.db import models
-from django.contrib.auth.models import User
 from rest_framework import views, status, permissions
 from rest_framework.response import Response
 
@@ -19,12 +18,12 @@ def _get_scoped_notifications(request):
             ).select_related('account', 'organization', 'user')
         return Notification.objects.filter(user=user).select_related('account', 'organization', 'user')
 
-    # Unauthenticated / dev fallback
-    return Notification.objects.all().select_related('account', 'organization', 'user')
+    # Never expose notifications to anonymous callers.
+    return Notification.objects.none()
 
 
 class NotificationListView(views.APIView):
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         notifications = _get_scoped_notifications(request).order_by('-created_at')
@@ -62,24 +61,22 @@ class NotificationListView(views.APIView):
         })
 
     def post(self, request):
-        user = request.user if request.user.is_authenticated else User.objects.first()
-        org = resolve_user_organization(user) if user and user.is_authenticated else None
+        user = request.user
+        org = resolve_user_organization(user)
 
-        data = request.data.copy()
-        if user:
-            data.setdefault('user', user.id)
-        if org:
-            data.setdefault('organization', org.id)
-
-        serializer = NotificationSerializer(data=data)
+        serializer = NotificationSerializer(data=request.data)
         if serializer.is_valid():
-            noti = serializer.save()
+            account = serializer.validated_data.get('account')
+            if account is not None and (org is None or account.organization_id != org.id):
+                return Response({'account': ['Unknown account.']}, status=status.HTTP_400_BAD_REQUEST)
+            # The owner and workspace always come from the caller, never from the request body.
+            noti = serializer.save(user=user, organization=org)
             return Response(NotificationSerializer(noti).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 class NotificationDetailView(views.APIView):
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
 
     def patch(self, request, pk):
         qs = _get_scoped_notifications(request)
@@ -89,7 +86,7 @@ class NotificationDetailView(views.APIView):
 
         is_read = request.data.get('is_read')
         if is_read is not None:
-            noti.is_read = bool(is_read)
+            noti.is_read = str(is_read).strip().lower() in ('1', 'true', 'yes', 'on')
             noti.status = 'read' if noti.is_read else 'unread'
             noti.save(update_fields=['is_read', 'status'])
 
@@ -106,7 +103,7 @@ class NotificationDetailView(views.APIView):
 
 
 class MarkNotificationReadView(views.APIView):
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
         qs = _get_scoped_notifications(request)
@@ -121,7 +118,7 @@ class MarkNotificationReadView(views.APIView):
 
 
 class MarkAllReadView(views.APIView):
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
         qs = _get_scoped_notifications(request).filter(is_read=False)
@@ -134,7 +131,7 @@ class MarkAllReadView(views.APIView):
 
 
 class ClearAllNotificationsView(views.APIView):
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
 
     def delete(self, request):
         qs = _get_scoped_notifications(request)

@@ -129,8 +129,8 @@ def poll_account(account, post_ids, include_recent):
         try:
             rows = _read_comments(account, token, base, pid)
         except Exception as exc:  # noqa: BLE001 - one bad post must not stop the rest
-            from .cleanup import looks_like_missing_post, remove_deleted_post_from_flows
-            if pid in post_ids and looks_like_missing_post(str(exc)):
+            from .cleanup import confirm_post_deleted, remove_deleted_post_from_flows
+            if pid in post_ids and confirm_post_deleted(account, str(exc)):
                 # the post was deleted on Instagram/Facebook: remove it from its flows
                 res = remove_deleted_post_from_flows(account, pid)
                 status.setdefault('removed_posts', []).append({'post': pid, **res})

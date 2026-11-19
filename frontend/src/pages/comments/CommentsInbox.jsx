@@ -78,7 +78,7 @@ export default function CommentsInbox() {
   });
   const [selectedThreadId, setSelectedThreadId] = useState(null);
   const [filter, setFilter] = useState('all');
-  const [accountFilter, setAccountFilter] = useState('all');
+  const [accountFilter, setAccountFilter] = useState(() => searchParams.get('account') || 'all');
   const [searchTerm, setSearchTerm] = useState('');
   const [replyText, setReplyText] = useState('');
 
@@ -335,10 +335,10 @@ export default function CommentsInbox() {
             ))}
           </select>
         </div>
-        <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
           {FILTERS.map((f) => (
             <button key={f.id} type="button" onClick={() => { setLoading(true); setFilter(f.id); }}
-              className={`flex-shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${filter === f.id
+              className={`flex-shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${filter === f.id
                 ? 'bg-primary text-on-primary border-primary shadow-sm'
                 : 'bg-surface-container-lowest text-on-surface border-outline-variant/40 hover:border-primary/50'}`}>
               <span className="material-symbols-outlined text-[17px]">{f.icon}</span>

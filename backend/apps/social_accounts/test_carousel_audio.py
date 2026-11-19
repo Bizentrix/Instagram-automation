@@ -114,7 +114,7 @@ class CarouselAndSongPublishTests(TestCase):
         self.post.save()
         calls, built = [], []
 
-        def fake_slideshow(paths, out, seconds_each=None):
+        def fake_slideshow(paths, out, seconds_each=None, **kw):
             built.append(len(paths))
             open(out, 'wb').write(b'mp4')
             return out
@@ -124,7 +124,10 @@ class CarouselAndSongPublishTests(TestCase):
         self.assertEqual(built, [3])
         container = [c for c in calls if c[1].endswith('/999/media')][0][2]
         self.assertEqual(container['media_type'], 'REELS')
-        self.assertEqual(container['upload_type'], 'resumable')
+        if publish_service._public_base():   # public address set: Meta gets the Reel as video_url
+            self.assertIn('/reels/', container['video_url'])
+        else:
+            self.assertEqual(container['upload_type'], 'resumable')
         self.assertEqual(json.loads(container['audio_configuration'])['audio_id'], '587784541076604')
 
     def test_song_with_several_photos_as_post_stays_carousel(self):
@@ -195,10 +198,11 @@ class AudioSearchAndComposerTests(TestCase):
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data['songs'][0], {'id': '587', 'title': 'Birthday Wish', 'artist': 'Shuba',
                                                 'duration_ms': 153760, 'cover': 'https://cdn/c.jpg',
-                                                'preview_url': 'https://cdn/x.mp3'})
-        params = mget.call_args[1]['params']
+                                                'preview_url': 'https://cdn/x.mp3', 'kind': 'song'})
+        first = mget.call_args_list[0]
+        params = first[1]['params']
         self.assertEqual((params['audio_type'], params['user_id'], params['search_query']), ('music', '1784', 'birthday'))
-        self.assertTrue(mget.call_args[0][0].endswith('/ig_audio'))
+        self.assertTrue(first[0][0].endswith('/ig_audio'))
 
     def test_draft_with_song_and_several_photos(self):
         ids = []
@@ -275,7 +279,7 @@ class TagsCollaboratorsLocationTests(CarouselAndSongPublishTests):
         self.post.save()
         calls = []
 
-        def fake_slideshow(paths, out, seconds_each=None):
+        def fake_slideshow(paths, out, seconds_each=None, **kw):
             open(out, 'wb').write(b'mp4')
             return out
 

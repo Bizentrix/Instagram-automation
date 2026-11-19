@@ -13,7 +13,33 @@ def looks_like_missing_post(message: str) -> bool:
     return 'does not exist' in low or ('unsupported get request' in low and 'object with id' in low)
 
 
-def _notify_admins(org, title, text, account=None):
+def confirm_post_deleted(account, message: str) -> bool:
+    """
+    True only when we are confident the post itself is gone.
+
+    Meta answers "Object with ID ... does not exist, cannot be loaded due to missing
+    permissions, or does not support this operation" both for deleted posts *and* for
+    token/permission problems. Before destroying anything, check that the account's own
+    login still works: if it doesn't, the error is about access, not about the post.
+    """
+    if account is None or not looks_like_missing_post(message):
+        return False
+    try:
+        import requests
+        from apps.social_accounts.meta_service import graph_base
+        token = account.get_access_token()
+        ext = str(account.external_id or account.account_id or '')
+        if not token or not ext:
+            return False
+        node = f'{graph_base(account)}/me' if account.connection_source == 'instagram_login' else f'{graph_base(account)}/{ext}'
+        data = requests.get(node, params={'fields': 'id', 'access_token': token}, timeout=10).json()
+        return isinstance(data, dict) and bool(data.get('id')) and not data.get('error')
+    except Exception:  # noqa: BLE001 - when unsure, never delete
+        logger.warning('Could not confirm whether a post of %s was deleted; keeping it', getattr(account, 'pk', None))
+        return False
+
+
+def _notify_admins(org, title, text, account=None, action_link='/auto-dm'):
     try:
         from apps.accounts.models import TeamMember, UserProfile
         from apps.notifications.models import Notification
@@ -23,7 +49,7 @@ def _notify_admins(org, title, text, account=None):
                      if up.user.is_superuser}
         for u in users:
             Notification.objects.create(organization=org, user=u, account=account, title=title, description=text,
-                                        notification_type='warning', category='automation', action_link='/auto-dm')
+                                        notification_type='warning', category='automation', action_link=action_link)
     except Exception:  # noqa: BLE001 - a notification must never break the cleanup
         logger.exception('Could not notify admins about removed Auto DM flow')
 
