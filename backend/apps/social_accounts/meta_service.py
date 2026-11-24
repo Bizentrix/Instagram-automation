@@ -309,10 +309,13 @@ def exchange_code_for_token(code, redirect_uri=None):
     return long_token, expires_in
 
 
-def refresh_meta_access_token(access_token, connection_source="meta_oauth"):
+def refresh_meta_access_token(access_token, connection_source="meta_oauth", platform="facebook", account_id=None):
     """
     Refresh a long-lived Meta or Instagram access token before expiry.
-    Raises ValueError on any Meta Graph API rejection so callers can mark status='expired'.
+    For Facebook Pages, a Page Access Token derived from a long-lived user token is permanent
+    (never expires) in Meta Graph API. Its health is verified via direct node query.
+    For User tokens, it exchanges using fb_exchange_token or ig_refresh_token.
+    Raises ValueError on any true revocation (code 190) so callers can mark status='expired'.
     """
     if not access_token:
         raise ValueError("Missing access token for refresh.")
@@ -335,6 +338,33 @@ def refresh_meta_access_token(access_token, connection_source="meta_oauth"):
             raise ValueError("Instagram refresh response omitted access_token.")
         return new_tok, int(data.get("expires_in") or 5184000)
 
+    # For Facebook Page tokens:
+    # In Meta Graph API, Page access tokens derived from a long-lived user token never expire.
+    # Exchanging them via fb_exchange_token is invalid and returns error or missing expires_in.
+    # We verify the Page token validity directly against the Graph API node.
+    if platform == "facebook" or (account_id and not str(account_id).startswith("demo_")):
+        node = account_id or "me"
+        try:
+            check_resp = requests.get(
+                f"{GRAPH_API_BASE}/{node}",
+                params={"fields": "id,name", "access_token": access_token},
+                timeout=12,
+            )
+            check_data = check_resp.json()
+            if check_resp.status_code == 200 and "id" in check_data:
+                # Page token is completely valid and active!
+                return access_token, 31536000  # 1 year rolling window
+            if "error" in check_data:
+                err = check_data["error"]
+                # Only raise if Meta explicitly invalidates session (Code 190)
+                if err.get("code") in (190, 102):
+                    raise ValueError(err.get("message") or "Facebook Page access token expired or invalidated.")
+        except ValueError:
+            raise
+        except Exception:
+            # Temporary network glitch; do not falsely expire the token
+            return access_token, 5184000
+
     app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
     app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
     if not (app_id and app_secret):
@@ -355,9 +385,7 @@ def refresh_meta_access_token(access_token, connection_source="meta_oauth"):
         err = data.get("error", {}) if isinstance(data, dict) else {}
         raise ValueError(err.get("message") or "Meta Graph token refresh failed.")
 
-    new_tok = data.get("access_token")
-    if not new_tok:
-        raise ValueError("Meta Graph token refresh response omitted access_token.")
+    new_tok = data.get("access_token") or access_token
     return new_tok, int(data.get("expires_in") or 5184000)
 
 def fetch_meta_user_accounts(user_access_token):

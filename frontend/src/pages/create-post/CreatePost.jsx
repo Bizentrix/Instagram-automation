@@ -15,7 +15,6 @@ import { ChannelBrandIcon, getChannelConfig } from '../../config/channelsConfig'
 import logo from '../../assets/logo.png';
 import PostPreview from '../../components/composer/PostPreview';
 import CropModal from '../../components/composer/CropModal';
-import AudioTrimmer from '../../components/composer/AudioTrimmer';
 
 const AI_TONES = ['Engaging'];
 
@@ -64,21 +63,6 @@ export default function CreatePost() {
   const [extraMedia, setExtraMedia] = useState([]);
   const [pickerMode, setPickerMode] = useState('replace'); // library picker: 'replace' | 'add'
   const addMoreInputRef = useRef(null);
-  // Instagram song (Audio API). Posts with a song publish to Instagram as a Reel.
-  const [song, setSong] = useState(null);
-  const [songModalOpen, setSongModalOpen] = useState(false);
-  const [songSource, setSongSource] = useState('instagram');   // 'instagram' | 'own'
-  const [ownAudios, setOwnAudios] = useState([]);
-  const [ownUploading, setOwnUploading] = useState(false);
-  const [songQuery, setSongQuery] = useState('');
-  const [songResults, setSongResults] = useState([]);
-  const [songLoading, setSongLoading] = useState(false);
-  const [songError, setSongError] = useState('');
-  const [songNote, setSongNote] = useState('');
-  const [playingSongId, setPlayingSongId] = useState(null);
-  const songAudioRef = useRef(null);
-  const [songTime, setSongTime] = useState(0);   // seconds played of the song being heard
-  const [songLen, setSongLen] = useState(0);
   // Instagram extras: tagged people on photos, collaborators, real location tag
   const [userTags, setUserTags] = useState([]); // [{username, x, y, media_index}]
   const [collaborators, setCollaborators] = useState([]);
@@ -176,7 +160,6 @@ export default function CreatePost() {
     if (Array.isArray(location.state?.mediaAssets) && location.state.mediaAssets.length > 1) {
       setExtraMedia(location.state.mediaAssets.slice(1, 10));
     }
-    if (location.state?.draftSong?.id) setSong(location.state.draftSong);
     if (Array.isArray(location.state?.draftUserTags)) setUserTags(location.state.draftUserTags);
     if (Array.isArray(location.state?.draftCollaborators)) setCollaborators(location.state.draftCollaborators);
     if (location.state?.draftLocationId) setLocationId(location.state.draftLocationId);
@@ -434,6 +417,7 @@ export default function CreatePost() {
         topic: photoNote.trim() || locationTag.trim(),
         tone,
         platform: activePlatformName || 'Instagram Reel',
+        seed: Date.now() + Math.floor(Math.random() * 1000000),
       });
       const tags = Array.isArray(data?.hashtags) ? data.hashtags : [];
       setCaptionVariations(
@@ -654,204 +638,26 @@ export default function CreatePost() {
     setOrder(list);
   };
 
-  // ---- song (Instagram Audio API)
-  const songAccount = useMemo(
+  const igAccount = useMemo(
     () => selectedChannelAccounts.find((a) => a.platform === 'instagram')
       || uniqueAccounts.find((a) => a.platform === 'instagram') || null,
     [selectedChannelAccounts, uniqueAccounts]
   );
 
-  const songReqRef = useRef(0);
-  const [lastSongResult, setLastSongResult] = useState('');   // did Instagram add the last song we sent?
-  const searchSongs = async (q, opts = {}) => {
-    if (!songAccount) return;
-    const reqId = ++songReqRef.current;
-    setSongLoading(true);
-    setSongError('');
-    setSongNote('');
-    try {
-      const params = opts.original ? { type: 'original_sound', q: q || undefined } : (q ? { q } : { browse: 1 });
-      const res = await api.get(`/api/accounts/${songAccount.id}/audio/`, { params });
-      if (reqId === songReqRef.current) {
-        setSongResults(res.data?.songs || []);
-        if (res.data && 'last_song_result' in res.data) setLastSongResult(res.data.last_song_result || '');
-        const also = (res.data?.searched_as || []).slice(1);
-        setSongNote(res.data?.note || (also.length ? `Also searched: ${also.join(', ')}` : ''));
-      }
-    } catch (err) {
-      if (reqId === songReqRef.current) {
-        setSongResults([]);
-        setSongError(err?.response?.data?.detail || 'Could not load songs from Instagram.');
-      }
-    } finally {
-      if (reqId === songReqRef.current) setSongLoading(false);
-    }
-  };
-
-  const [songChip, setSongChip] = useState('foryou');
-
-  // Esc closes the Tag people / Song pop-ups
+  // Esc closes the Tag people pop-up
   useEffect(() => {
-    if (!tagModalOpen && !songModalOpen) return undefined;
+    if (!tagModalOpen) return undefined;
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
-      if (tagModalOpen) { setTagModalOpen(false); setPendingTag(null); }
-      else { stopSongPreview(); setSongModalOpen(false); }
+      setTagModalOpen(false);
+      setPendingTag(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [tagModalOpen, songModalOpen]);
-  const SONG_CHIPS = [
-    { id: 'foryou', label: 'For you' },
-    { id: 'trending', label: 'Trending', q: '' },
-    { id: 'tamil', label: 'Tamil', q: 'tamil' },
-    { id: 'hindi', label: 'Hindi', q: 'hindi' },
-    { id: 'english', label: 'English', q: 'english' },
-    { id: 'telugu', label: 'Telugu', q: 'telugu' },
-    { id: 'malayalam', label: 'Malayalam', q: 'malayalam' },
-    { id: 'kannada', label: 'Kannada', q: 'kannada' },
-    { id: 'love', label: 'Love', q: 'love' },
-    { id: 'party', label: 'Party', q: 'party' },
-    { id: 'devotional', label: 'Devotional', q: 'devotional' },
-    { id: 'instrumental', label: 'Instrumental', q: 'instrumental' },
-    { id: 'original', label: 'Original audio', original: true },
-  ];
-  const pickSongChip = (chip) => {
-    setSongChip(chip.id);
-    setSongQuery('');
-    if (chip.id === 'foryou') searchSongs('');
-    else if (chip.original) searchSongs('', { original: true });
-    else if (chip.id === 'trending') {
-      // plain trending list (no browse merge)
-      const reqId = ++songReqRef.current;
-      setSongLoading(true); setSongError('');
-      api.get(`/api/accounts/${songAccount.id}/audio/`)
-        .then((res) => { if (reqId === songReqRef.current) setSongResults(res.data?.songs || []); })
-        .catch((err) => { if (reqId === songReqRef.current) { setSongResults([]); setSongError(err?.response?.data?.detail || 'Could not load songs from Instagram.'); } })
-        .finally(() => { if (reqId === songReqRef.current) setSongLoading(false); });
-    } else searchSongs(chip.q);
-  };
+  }, [tagModalOpen]);
 
-  // live search while typing; Enter / Search button searches right away
-  const songTimerRef = useRef(null);
-  const songTypedRef = useRef('');
-  const submitSongSearch = () => {
-    clearTimeout(songTimerRef.current);
-    const q = songQuery.trim();
-    songTypedRef.current = q;
-    setSongChip(q ? '' : 'foryou');
-    searchSongs(q);
-  };
-  useEffect(() => {
-    if (!songModalOpen) return undefined;
-    const q = songQuery.trim();
-    if (!q) return undefined;
-    if (songTypedRef.current === q) return undefined; // already searched with Enter
-    const t = setTimeout(() => { songTypedRef.current = q; setSongChip(''); searchSongs(q, { original: songChip === 'original' }); }, 450);
-    songTimerRef.current = t;
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [songQuery, songModalOpen]);
-
-  const [songPartBusy, setSongPartBusy] = useState(false);
-  // Instagram song -> keep a copy so the exact part (from - to) can be chosen; it is mixed into the Reel
-  const chooseSongPart = async () => {
-    if (!song?.preview_url) return;
-    setSongPartBusy(true);
-    try {
-      const res = await api.post('/api/media/audio/instagram/', {
-        url: song.preview_url, title: song.title, artist: song.artist, cover: song.cover, audio_id: song.id,
-      });
-      stopSongPreview();
-      setSong({ ...res.data, start_ms: 0, clip_ms: Math.min(30000, res.data.duration_ms || 30000) });
-      setPhotoSongMode('reel');
-      if (allMedia.length > 1) setIgFormat('reel');
-    } catch (err) {
-      showToast(err?.response?.data?.error || 'Could not get this song to choose a part.', 'error');
-    } finally {
-      setSongPartBusy(false);
-    }
-  };
-
-  const uploadOwnAudio = async (file) => {
-    if (!file) return;
-    setOwnUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const { data } = await api.post('/api/media/audio/', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-      setOwnAudios((prev) => [data, ...prev]);
-      stopSongPreview();
-      setSong({ ...data, start_ms: 0, clip_ms: Math.min(30000, data.duration_ms || 30000) });
-      setSongModalOpen(false);
-      showToast('Audio added. Drag the coloured box to choose which part plays.', 'success');
-    } catch (err) {
-      showToast(err?.response?.data?.error || 'Could not upload this audio file.', 'error');
-    } finally {
-      setOwnUploading(false);
-    }
-  };
-
-  const openSongPicker = () => {
-    setSongModalOpen(true);
-    if (!songResults.length) { setSongChip('foryou'); searchSongs(''); }
-  };
-
-  const stopSongPreview = () => {
-    songAudioRef.current?.pause();
-    setPlayingSongId(null);
-  };
-
-  const togglePreview = (s) => {
-    if (!s.preview_url) return;
-    if (playingSongId === s.id) { stopSongPreview(); return; }
-    const el = songAudioRef.current;
-    if (el) {
-      if (el.getAttribute('data-song') !== String(s.id)) {
-        el.src = s.preview_url;
-        el.setAttribute('data-song', String(s.id));
-        setSongTime(0);
-        setSongLen((s.duration_ms || 0) / 1000);
-      }
-      el.play().catch(() => showToast('Could not play this song preview.', 'error'));
-      setPlayingSongId(s.id);
-    }
-  };
-  const seekSong = (s, sec) => {
-    const el = songAudioRef.current;
-    if (!el || !s.preview_url) return;
-    if (el.getAttribute('data-song') !== String(s.id)) togglePreview(s);
-    try { el.currentTime = Math.max(0, sec); setSongTime(el.currentTime); } catch { /* not loaded yet */ }
-  };
-  const SongBar = ({ s }) => {
-    const active = songAudioRef.current?.getAttribute('data-song') === String(s.id);
-    const len = active && songLen ? songLen : (s.duration_ms || 0) / 1000;
-    const t = active ? songTime : 0;
-    return (
-      <div className="flex items-center gap-2 mt-1">
-        <span className="text-[10.5px] tabular-nums text-on-surface-variant w-8 text-right">{fmtDuration(t * 1000)}</span>
-        <input type="range" min="0" max={Math.max(1, Math.floor(len))} step="1" value={Math.min(Math.floor(t), Math.floor(len) || 1)}
-          onChange={(e) => seekSong(s, Number(e.target.value))} aria-label={`Seek in ${s.title}`}
-          className="flex-1 h-1 accent-[#0B7A4B] cursor-pointer" />
-        <span className="text-[10.5px] tabular-nums text-on-surface-variant w-8">{fmtDuration(len * 1000)}</span>
-      </div>
-    );
-  };
-
-  const fmtDuration = (ms) => {
-    const sec = Math.round((ms || 0) / 1000);
-    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-  };
-
-  // Several photos + song: swipe post (Meta can't attach the song) unless "Reel" is chosen
+  // Several photos/videos in one post
   const severalMedia = allMedia.length > 1;
-  // One photo + song: Reel that shows the photo still (same shape) with the song, or the photo only
-  const singlePhoto = allMedia.length === 1 && allMedia[0]?.type !== 'video';
-  const [photoSongMode, setPhotoSongMode] = useState('photo');   // a photo posts as a photo, like the Instagram app
-  const songNotAdded = lastSongResult === 'ORIGINAL_SOUND' && song && song.kind !== 'own';
-  // Instagram ignored the song last time: post the photo itself unless the user picks the Reel
-  useEffect(() => { if (songNotAdded) setPhotoSongMode('photo'); }, [songNotAdded]);
-  const songAsReel = !!song && (severalMedia ? igFormat === 'reel' : (!singlePhoto || photoSongMode === 'reel'));
 
   // ---- tag people / collaborators
   const cleanName = (v) => String(v || '').trim().replace(/^@+/, '').toLowerCase();
@@ -869,19 +675,19 @@ export default function CreatePost() {
 
   const [collabLookup, setCollabLookup] = useState(null); // {username, found, name, avatar, followers, note} | 'loading'
   useEffect(() => {
-    if (!showCollabs || !songAccount || !validName(typedCollab) || typedCollab.length < 3) { setCollabLookup(null); return undefined; }
+    if (!showCollabs || !igAccount || !validName(typedCollab) || typedCollab.length < 3) { setCollabLookup(null); return undefined; }
     let cancelled = false;
     setCollabLookup('loading');
     const t = setTimeout(async () => {
       try {
-        const res = await api.get(`/api/accounts/${songAccount.id}/users/lookup/`, { params: { username: typedCollab } });
+        const res = await api.get(`/api/accounts/${igAccount.id}/users/lookup/`, { params: { username: typedCollab } });
         if (!cancelled) setCollabLookup(res.data || null);
       } catch {
         if (!cancelled) setCollabLookup({ username: typedCollab, found: false, note: '' });
       }
     }, 450);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [typedCollab, showCollabs, songAccount]);
+  }, [typedCollab, showCollabs, igAccount]);
 
   const addTag = () => {
     const name = cleanName(pendingName);
@@ -967,9 +773,8 @@ export default function CreatePost() {
     ...networkValidations.filter((v) => v.overLimit).map((v) => ({ id: `len-${v.account.id}`, ok: false, label: `Caption too long for ${v.config.name}` })),
   ].map((c) => ({ ...c, ok: c.ok || false }));
 
-  const [songAsk, setSongAsk] = useState(null);   // dispatch type waiting for "song or photo?" answer
   const handleDispatch = async (dispatchType, opts = {}) => {
-    const asReel = opts.asReel ?? songAsReel;
+    const asReel = opts.asReel ?? (effectiveIgFormat === 'reel' || mediaType === 'video');
     if (selectedPlatforms.length === 0) {
       showToast('Pick at least one account in step 1 (Where to post).', 'error');
       return;
@@ -984,10 +789,6 @@ export default function CreatePost() {
     }
     if (!mediaUrl && !caption.trim() && !Object.values(perChannelCaptions).some((c) => String(c || '').trim())) {
       showToast('Add a photo, a video or a caption before posting.', 'error');
-      return;
-    }
-    if (song && !asReel && hasInstagramSelected && opts.asReel === undefined) {
-      setSongAsk(dispatchType);   // a song is chosen but this is a photo post: ask before dropping the song
       return;
     }
     if (dispatchType === 'custom') {
@@ -1046,7 +847,6 @@ export default function CreatePost() {
         media_ids: allMediaIds.length > 1 ? allMediaIds : undefined,
         media_url: mediaUrl,
         format_type: asReel ? 'reel' : formatType,
-        audio: asReel ? song : undefined,
         user_tags: userTags,
         collaborators,
         location_id: locationId || '',
@@ -1113,7 +913,6 @@ export default function CreatePost() {
         media_id: mediaId,
         media_ids: allMediaIds.length > 1 ? allMediaIds : undefined,
         media_url: mediaUrl,
-        audio: song || {},
         user_tags: userTags,
         collaborators,
         location_id: locationId || '',
@@ -1526,13 +1325,11 @@ export default function CreatePost() {
                     </div>
                   )}
                 </div>
-                <p className="text-[11px] text-on-surface-variant empty:hidden">
-                  {songAsReel
-                    ? `${allMedia.length} ${allMedia.length === 1 ? 'photo' : 'items'} + song → Instagram gets a Reel${singlePhoto ? ' that shows your photo still, in the same shape' : ''}${allMedia.length > 1 && !allMedia.some((m) => m.type === 'video') ? ' slideshow' : ''}. Facebook gets the ${allMedia.length > 1 ? 'photos' : 'photo'} without the song.`
-                    : allMedia.length > 1
-                      ? `${allMedia.length} items → Instagram carousel (swipe) and a Facebook multi-photo post. Use the arrows to change the order; item 1 is the cover.`
-                      : ''}
-                </p>
+                {allMedia.length > 1 && (
+                  <p className="text-[11px] text-on-surface-variant">
+                    {allMedia.length} items → Instagram carousel (swipe) and a Facebook multi-photo post. Use the arrows to change the order; item 1 is the cover.
+                  </p>
+                )}
               </div>
             )}
 
@@ -1541,7 +1338,6 @@ export default function CreatePost() {
               <div className="space-y-2">
                 <div className="flex gap-1 p-1.5 rounded-2xl bg-surface-container-low/70 border border-outline-variant/30 overflow-x-auto no-scrollbar">
                   {[
-                    { id: 'audio', label: 'Music', icon: 'music_note', tile: '236 72 153', badge: song ? '♪' : null },
                     { id: 'text', label: 'Text', icon: 'title', tile: '59 130 246' },
                     { id: 'overlay', label: 'Sticker', icon: 'add_reaction', tile: '245 158 11' },
                     { id: 'filters', label: 'Filter', icon: 'auto_awesome', tile: '168 85 247' },
@@ -1551,16 +1347,15 @@ export default function CreatePost() {
                     { id: 'collab', label: 'Collab', icon: 'group_add', tile: '234 88 12', badge: collaborators.length || null, active: showCollabs },
                   ].map((tool) => {
                     const photoOnly = ['text', 'overlay', 'filters', 'adjust', 'crop'].includes(tool.id);
-                    const disabled = (photoOnly && mediaType !== 'image') || (tool.id === 'audio' && !songAccount);
+                    const disabled = photoOnly && mediaType !== 'image';
                     const run = () => {
-                      if (tool.id === 'audio') openSongPicker();
-                      else if (tool.id === 'tag') { setTagIndex(0); setPendingTag(null); setTagModalOpen(true); }
+                      if (tool.id === 'tag') { setTagIndex(0); setPendingTag(null); setTagModalOpen(true); }
                       else if (tool.id === 'collab') setShowCollabs((v) => !v);
                       else openCrop(0, null, tool.id);
                     };
                     return (
                       <button key={tool.id} type="button" disabled={disabled} onClick={run}
-                        title={disabled ? (photoOnly ? 'For photos only' : 'Pick an Instagram account to add music') : tool.label}
+                        title={disabled ? 'For photos only' : tool.label}
                         className={`group relative flex-1 min-w-[58px] flex flex-col items-center gap-1 py-2 rounded-xl transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${tool.active ? 'bg-surface-container-lowest shadow-sm' : 'hover:bg-surface-container-lowest'}`}>
                         <span className={`icon-tile ${tool.active ? 'is-active' : ''}`} style={{ '--tile': tool.tile, width: 36, height: 36, borderRadius: 12 }}>
                           <span className="material-symbols-outlined">{tool.icon}</span>
@@ -1654,191 +1449,7 @@ export default function CreatePost() {
               </div>
             )}
 
-            {/* Music card */}
-            {song ? (
-              <div className="relative overflow-hidden rounded-2xl border border-outline-variant/35 bg-surface-container-lowest">
-                <div className="absolute inset-0 opacity-[.10] pointer-events-none" aria-hidden
-                  style={{ background: song.cover ? `center/cover url(${song.cover})` : 'linear-gradient(120deg,#ec4899,#a855f7,#12E88A)', filter: 'blur(24px)' }} />
-                <div className="relative flex items-center gap-3 p-3">
-                  {/* vinyl: spins while playing */}
-                  <button type="button" onClick={() => togglePreview(song)} disabled={!song.preview_url}
-                    title={song.preview_url ? (playingSongId === song.id ? 'Pause' : 'Listen') : 'No preview for this song'}
-                    className="relative w-14 h-14 shrink-0 rounded-full cursor-pointer disabled:cursor-default">
-                    <span className={`vinyl absolute inset-0 rounded-full ${playingSongId === song.id ? 'is-spinning' : ''}`}>
-                      <span className="absolute inset-[30%] rounded-full overflow-hidden bg-gradient-to-br from-fuchsia-500 to-amber-400">
-                        {song.cover && <img src={song.cover} alt="" className="w-full h-full object-cover" />}
-                      </span>
-                    </span>
-                    {song.preview_url && (
-                      <span className="absolute -right-1 -bottom-1 w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center shadow">
-                        <span className="material-symbols-outlined text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>{playingSongId === song.id ? 'pause' : 'play_arrow'}</span>
-                      </span>
-                    )}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      {playingSongId === song.id && <span className="eq" aria-hidden><i /><i /><i /><i /></span>}
-                      <p className="text-[14px] font-bold text-on-surface truncate">{song.title}</p>
-                    </div>
-                    <p className="text-[12px] text-on-surface-variant truncate">
-                      {song.artist}{song.duration_ms ? ` · ${fmtDuration(song.duration_ms)}` : ''}
-                      {song.kind === 'own' ? ` · ${fmtDuration(song.start_ms || 0)}–${fmtDuration((song.start_ms || 0) + (song.clip_ms || 15000))}` : ''}
-                    </p>
-                    {!songAsReel && <p className="text-[11px] font-semibold text-rose-600 mt-0.5">Not on a photo post — pick “Reel with song” below</p>}
-                    {song.preview_url && song.kind !== 'own' && <SongBar s={song} />}
-                  </div>
-                  <div className="flex flex-col gap-1.5 shrink-0">
-                    <button type="button" onClick={openSongPicker}
-                      className="h-8 px-3 rounded-lg bg-surface-container hover:bg-surface-container-high text-[12px] font-semibold text-on-surface inline-flex items-center gap-1 cursor-pointer">
-                      <span className="material-symbols-outlined text-[16px]">swap_horiz</span>Change
-                    </button>
-                    <button type="button" onClick={() => { stopSongPreview(); setSong(null); }}
-                      className="h-8 px-3 rounded-lg text-[12px] font-semibold text-on-surface-variant hover:text-error hover:bg-error-container/30 inline-flex items-center gap-1 cursor-pointer">
-                      <span className="material-symbols-outlined text-[16px]">delete</span>Remove
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="music-empty relative overflow-hidden rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <span className="relative w-12 h-12 shrink-0 rounded-2xl bg-white/10 backdrop-blur flex items-center justify-center ring-1 ring-white/15">
-                    <span className="eq eq-lg is-idle" aria-hidden><i /><i /><i /><i /><i /></span>
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-[15px] font-bold text-white">Add music</p>
-                    <p className="text-[12px] text-white/70 leading-snug">{songAccount ? 'Posts as a Reel with your song' : 'Pick an Instagram account first'}</p>
-                  </div>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  <button type="button" disabled={!songAccount} onClick={() => { setSongSource('instagram'); openSongPicker(); }}
-                    className="h-9 px-3.5 rounded-xl bg-[#ffffff] text-[#0A0A0A] text-[12.5px] font-bold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer disabled:opacity-50">
-                    <span className="material-symbols-outlined text-[17px]">library_music</span>Instagram music
-                  </button>
-                  <button type="button" disabled={!songAccount} onClick={() => { setSongSource('own'); openSongPicker(); }}
-                    className="h-9 px-3.5 rounded-xl bg-white/12 ring-1 ring-white/25 text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-white/20 cursor-pointer disabled:opacity-50">
-                    <span className="material-symbols-outlined text-[17px]">upload</span>My audio
-                  </button>
-                </div>
-              </div>
-            )}
-            {song && song.kind === 'own' && song.preview_url && (
-              <div className="p-3 rounded-xl border border-primary/25 bg-primary/5 space-y-2">
-                <p className="text-[12px] text-on-surface-variant leading-snug">
-                  Choose from where to where: drag the song under the box, tap the circle for 15, 30, 60 or 90 seconds, and press play to hear it. Only this part plays in your Reel{song.source === 'instagram' ? ' (Instagram shows it as “Original audio” and may mute songs it finds copyrighted)' : ''}.
-                </p>
-                <AudioTrimmer
-                  key={song.id}
-                  src={song.preview_url}
-                  durationMs={song.duration_ms}
-                  startMs={song.start_ms || 0}
-                  clipMs={song.clip_ms || 15000}
-                  onChange={(v) => setSong((prev) => (prev ? { ...prev, ...v } : prev))}
-                />
-              </div>
-            )}
-            {song && song.kind !== 'own' && songAsReel && (
-              <div className="p-3 rounded-xl border border-outline-variant/40 bg-surface-container-lowest space-y-2">
-                {!allMedia.some((m) => m.type === 'video') && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[12px] font-semibold text-on-surface inline-flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px] text-primary">timer</span>Song length
-                    </span>
-                    {[15, 30, 60, 90].filter((sec) => !song.duration_ms || sec * 1000 <= song.duration_ms + 999 || sec === 15).map((sec) => {
-                      const on = (song.clip_ms || 15000) === sec * 1000;
-                      return (
-                        <button key={sec} type="button" onClick={() => setSong((prev) => (prev ? { ...prev, clip_ms: sec * 1000 } : prev))}
-                          className={`h-7 px-3 rounded-full text-[12px] font-semibold border cursor-pointer ${on ? 'bg-primary text-on-primary border-primary' : 'border-outline-variant/50 text-on-surface hover:bg-surface-container'}`}>
-                          {sec}s
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <p className="text-[11.5px] text-on-surface-variant leading-snug">
-                  {allMedia.some((m) => m.type === 'video')
-                    ? 'The song plays for the length of your video. '
-                    : `Your Reel will be ${Math.round((song.clip_ms || 15000) / 1000)} seconds long, so the song plays for ${Math.round((song.clip_ms || 15000) / 1000)} seconds. `}
-                  Instagram picks where its songs start (apps can’t tell it).
-                </p>
-              </div>
-            )}
-            {song && song.kind !== 'own' && (
-              <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-primary/25 bg-primary/5">
-                <span className="material-symbols-outlined text-[20px] text-primary">content_cut</span>
-                <p className="flex-1 min-w-[180px] text-[12px] text-on-surface leading-snug">
-                  <b>Choose from where to where</b> — hear the whole song and pick the part (15, 30, 60 or 90 s). It is added into your Reel.
-                </p>
-                <button type="button" onClick={chooseSongPart} disabled={!song.preview_url || songPartBusy}
-                  title={song.preview_url ? '' : 'Instagram gave no audio for this song — pick another song or use My audio'}
-                  className="h-8 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
-                  <span className={`material-symbols-outlined text-[16px] ${songPartBusy ? 'animate-spin' : ''}`}>{songPartBusy ? 'progress_activity' : 'tune'}</span>
-                  {songPartBusy ? 'Getting song…' : 'Choose part'}
-                </button>
-              </div>
-            )}
-            {song && singlePhoto && (
-              <div className="p-3 rounded-xl border border-amber-300/60 bg-amber-50 space-y-2">
-                <p className="text-[12px] text-amber-900 leading-snug">
-                  Only the Instagram app can put a song on a photo post. Apps like this one can add a song only to a Reel. Choose what to post:
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'photo', icon: 'image', title: 'Photo post', sub: 'Posts as a photo, like the Instagram app · Meta doesn’t let apps add the song to it' },
-                    { id: 'reel', icon: 'music_note', title: 'Reel with song', sub: song?.kind === 'own' ? 'Your photo stays still, same shape, with the part you chose' : 'Your photo stays still, same shape, with the song' },
-                  ].map((opt) => {
-                    const active = photoSongMode === opt.id;
-                    return (
-                      <button key={opt.id} type="button" onClick={() => setPhotoSongMode(opt.id)}
-                        className={`text-left p-2.5 rounded-lg border cursor-pointer flex items-start gap-2 ${active ? 'border-primary bg-white ring-1 ring-primary' : 'border-outline-variant/50 bg-white/60 hover:bg-white'}`}>
-                        <span className={`material-symbols-outlined text-[20px] ${active ? 'text-primary' : 'text-on-surface-variant'}`}>{opt.icon}</span>
-                        <span className="min-w-0">
-                          <span className="block text-[12.5px] font-semibold text-on-surface">{opt.title}</span>
-                          <span className="block text-[11px] text-on-surface-variant">{opt.sub}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {songNotAdded && (
-                  <p className="text-[11.5px] text-rose-700 leading-snug flex gap-1.5">
-                    <span className="material-symbols-outlined text-[16px] flex-shrink-0">warning</span>
-                    <span>Last time Instagram did <b>not</b> add the song to this account’s Reel (it showed “Original audio”), so “Reel with song” may post a silent video — use “Choose part” above so the song is added into the video. To have sound for sure, use <button type="button" onClick={() => { setSongSource('own'); setSongModalOpen(true); }} className="font-semibold underline cursor-pointer">My audio</button>.</span>
-                  </p>
-                )}
-                {!songAsReel && (
-                  <p className="text-[11px] text-amber-900/80">Tip: after it’s posted, open it in the Instagram app → ••• → Edit → add music, if Instagram offers it for that post.</p>
-                )}
-              </div>
-            )}
-            {song && severalMedia && (
-              <div className="p-3 rounded-xl border border-amber-300/60 bg-amber-50 space-y-2">
-                <p className="text-[12px] text-amber-900 leading-snug">
-                  You have {allMedia.length} photos and a song. Meta doesn’t let apps add a song to a swipe post (only the Instagram app can), so choose how Instagram should get it:
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'feed', icon: 'view_carousel', title: 'Swipe post', sub: `${allMedia.length} photos to swipe · no song` },
-                    { id: 'reel', icon: 'movie', title: 'Reel with song', sub: 'Photos play one after another' },
-                  ].map((opt) => {
-                    const active = (opt.id === 'reel') === (igFormat === 'reel');
-                    return (
-                      <button key={opt.id} type="button" onClick={() => setIgFormat(opt.id)}
-                        className={`text-left p-2.5 rounded-lg border cursor-pointer flex items-start gap-2 ${active ? 'border-primary bg-white ring-1 ring-primary' : 'border-outline-variant/50 bg-white/60 hover:bg-white'}`}>
-                        <span className={`material-symbols-outlined text-[20px] ${active ? 'text-primary' : 'text-on-surface-variant'}`}>{opt.icon}</span>
-                        <span className="min-w-0">
-                          <span className="block text-[12.5px] font-semibold text-on-surface">{opt.title}</span>
-                          <span className="block text-[11px] text-on-surface-variant">{opt.sub}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {!songAsReel && (
-                  <p className="text-[11px] text-amber-900/80">Tip: after it’s posted, you can add the song yourself in the Instagram app if it offers “Add music” when editing the post.</p>
-                )}
-              </div>
-            )}
+
 
             {mediaType === 'video' && mediaFrames.length > 0 && (
               <div className="space-y-1.5">
@@ -2192,7 +1803,7 @@ export default function CreatePost() {
             <LocationPicker
               value={locationTag}
               onChange={(v) => { setLocationTag(v); if (!v) setLocationId(''); }}
-              igAccountId={songAccount?.id}
+              igAccountId={igAccount?.id}
               locationId={locationId}
               onLocationId={setLocationId}
             />
@@ -2572,161 +2183,16 @@ export default function CreatePost() {
                 mediaType={mediaType}
                 mediaThumbnail={mediaThumbnail}
                 aspectRatio={aspectRatio}
-                formatType={songAsReel ? 'reel' : effectiveIgFormat}
+                formatType={effectiveIgFormat}
                 fallbackAvatar={logo}
                 items={allMedia}
-                song={songAsReel ? song : null}
                 collaborators={collaborators}
               />
             );
           })()}
         </div>
       </div>
-      <audio ref={songAudioRef} onEnded={() => setPlayingSongId(null)} className="hidden"
-        onTimeUpdate={(e) => setSongTime(e.currentTarget.currentTime || 0)}
-        onLoadedMetadata={(e) => setSongLen(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)} />
-      {songAsk && (
-        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={() => setSongAsk(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-surface-container-lowest p-5 shadow-xl space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-start gap-3">
-              <span className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined">music_off</span>
-              </span>
-              <div>
-                <h3 className="text-[16px] font-bold text-on-surface">The song won’t be on a photo post</h3>
-                <p className="text-[13px] text-on-surface-variant mt-1 leading-snug">
-                  You chose “{song?.title}”, but Meta lets apps add a song only to a <b>Reel</b>. A photo post goes up without music (only the Instagram app can add music to a photo).
-                </p>
-              </div>
-            </div>
-            <div className="grid gap-2">
-              <button type="button" onClick={() => { const t = songAsk; setSongAsk(null); setPhotoSongMode('reel'); if (allMedia.length > 1) setIgFormat('reel'); handleDispatch(t, { asReel: true }); }}
-                className="h-11 rounded-xl bg-primary text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer">
-                <span className="material-symbols-outlined text-[18px]">music_note</span>Post as Reel with the song
-              </button>
-              <button type="button" onClick={() => { const t = songAsk; setSongAsk(null); handleDispatch(t, { asReel: false }); }}
-                className="h-11 rounded-xl border border-outline-variant/60 text-on-surface text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-surface-container cursor-pointer">
-                <span className="material-symbols-outlined text-[18px]">image</span>Post the photo without the song
-              </button>
-              <button type="button" onClick={() => setSongAsk(null)} className="h-9 text-[13px] text-on-surface-variant hover:text-on-surface cursor-pointer">Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
-      {songModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/50" onClick={() => { stopSongPreview(); setSongModalOpen(false); }} />
-          <div role="dialog" aria-modal="true" className="relative w-full max-w-lg max-h-[85vh] rounded-2xl bg-surface-container-lowest shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-5 pt-4 pb-3 border-b border-outline-variant/30 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-on-surface flex items-center gap-2">
-                  <span className="material-symbols-outlined text-primary text-[20px]">music_note</span>Add a song
-                </h3>
-                <button type="button" onClick={() => { stopSongPreview(); setSongModalOpen(false); }} aria-label="Close"
-                  className="w-8 h-8 rounded-lg hover:bg-surface-container flex items-center justify-center cursor-pointer">
-                  <span className="material-symbols-outlined text-[20px]">close</span>
-                </button>
-              </div>
-              <div className="grid grid-cols-2 p-1 rounded-xl bg-surface-container">
-                {[{ id: 'instagram', label: 'Instagram music', icon: 'library_music' }, { id: 'own', label: 'My audio', icon: 'upload_file' }].map((t) => (
-                  <button key={t.id} type="button" onClick={() => setSongSource(t.id)}
-                    className={`h-9 rounded-lg text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${songSource === t.id ? 'bg-surface-container-lowest text-on-surface shadow-xs' : 'text-on-surface-variant'}`}>
-                    <span className="material-symbols-outlined text-[17px]">{t.icon}</span>{t.label}
-                  </button>
-                ))}
-              </div>
-              {songSource === 'instagram' && (<>
-              <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); submitSongSearch(); }} className="flex gap-2">
-                <div className="relative flex-1">
-                  <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[18px] text-outline">search</span>
-                  <input value={songQuery} onChange={(e) => { songTypedRef.current = ''; setSongQuery(e.target.value); }}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); submitSongSearch(); } }}
-                    enterKeyHint="search" type="search" placeholder="Search songs or artists"
-                    className="w-full h-10 pl-9 pr-3 rounded-lg border border-outline-variant/50 text-sm focus:outline-none focus:border-primary" autoFocus />
-                </div>
-                <button type="submit" className="h-10 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-70">
-                  {songLoading ? <span className="material-symbols-outlined text-[17px] animate-spin">progress_activity</span> : null}
-                  {songLoading ? 'Searching' : 'Search'}
-                </button>
-              </form>
-              <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style={{ scrollbarWidth: 'thin' }}>
-                {SONG_CHIPS.map((chip) => (
-                  <button key={chip.id} type="button" onClick={() => pickSongChip(chip)}
-                    className={`flex-shrink-0 h-7 px-3 rounded-full text-[12px] font-semibold cursor-pointer border ${songChip === chip.id ? 'bg-primary text-on-primary border-primary' : 'border-outline-variant/50 text-on-surface hover:bg-surface-container'}`}>
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-on-surface-variant">
-                {songLoading ? 'Searching Instagram’s music library…' : `${songResults.length} song${songResults.length === 1 ? '' : 's'}`} for {songAccount ? `@${String(songAccount.username || '').replace(/^@/, '')}` : 'your account'}.
-                {' '}Type the song, movie or singer — we also try other spellings.
-              </p>
-              {songNote && !songLoading && (
-                <p className="text-[11.5px] px-2.5 py-1.5 rounded-lg bg-primary/8 text-primary font-medium">{songNote}</p>
-              )}
-              </>)}
-            </div>
-            {songSource === 'own' ? (
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                <label className={`w-full h-24 rounded-xl border-2 border-dashed border-primary/50 text-primary flex flex-col items-center justify-center gap-1 cursor-pointer hover:bg-primary/5 ${ownUploading ? 'opacity-60 pointer-events-none' : ''}`}>
-                  <span className={`material-symbols-outlined text-[28px] ${ownUploading ? 'animate-spin' : ''}`}>{ownUploading ? 'progress_activity' : 'upload'}</span>
-                  <span className="text-[13px] font-semibold">{ownUploading ? 'Uploading…' : 'Upload an audio file (MP3, M4A, WAV)'}</span>
-                  <input type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg" className="hidden" onChange={(e) => { uploadOwnAudio(e.target.files?.[0]); e.target.value = ''; }} />
-                </label>
-                <p className="text-[12px] text-on-surface-variant">Use music or a voice-over you own. After adding it you can choose the exact part (15, 30, 60 or 90 seconds) — it is mixed into your Reel when it’s posted.</p>
-                {ownAudios.map((a) => (
-                  <div key={a.id} className="flex items-center gap-3 p-2 rounded-xl border border-outline-variant/40">
-                    <span className="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center"><span className="material-symbols-outlined">graphic_eq</span></span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-semibold truncate">{a.title}</span>
-                      <span className="block text-[11.5px] text-on-surface-variant">{fmtDuration(a.duration_ms)}</span>
-                    </span>
-                    <button type="button" onClick={() => { stopSongPreview(); setSong({ ...a, start_ms: 0, clip_ms: Math.min(30000, a.duration_ms || 30000) }); setSongModalOpen(false); }}
-                      className="h-8 px-3 rounded-lg border border-outline-variant/50 text-xs font-semibold cursor-pointer">Use</button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-            <div className="flex-1 overflow-y-auto p-2">
-              {songLoading ? (
-                <p className="p-6 text-center text-sm text-on-surface-variant">Loading songs…</p>
-              ) : songError ? (
-                <p className="m-3 p-3 rounded-lg bg-error-container/40 text-error text-sm">{songError}</p>
-              ) : songResults.length === 0 ? (
-                <div className="p-5 text-center text-sm text-on-surface-variant space-y-2">
-                  <p className="font-semibold text-on-surface">No songs found{songQuery.trim() ? ` for “${songQuery.trim()}”` : ''}.</p>
-                  <p>Try the movie name or the singer (for example “Minsara Kanavu” or “Hariharan”), or open <b>Original audio</b>.</p>
-                  <p className="text-[12px]">Instagram only lets apps use songs licensed for <b>business</b> accounts, and many film songs aren’t in that list. If a song shows in the Instagram app but not here, Instagram isn’t sharing it with apps for this account.</p>
-                </div>
-              ) : songResults.map((s2) => (
-                <div key={s2.id} className={`flex items-center gap-3 p-2 rounded-xl hover:bg-surface-container-low ${song?.id === s2.id ? 'bg-primary/8' : ''}`}>
-                  <button type="button" onClick={() => togglePreview(s2)} disabled={!s2.preview_url}
-                    title={s2.preview_url ? (playingSongId === s2.id ? 'Stop preview' : 'Play preview') : 'No preview available'}
-                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-gradient-to-br from-fuchsia-500 to-amber-400 flex-shrink-0 flex items-center justify-center cursor-pointer disabled:cursor-default">
-                    {s2.cover && <img src={s2.cover} alt="" className="absolute inset-0 w-full h-full object-cover" />}
-                    <span className={`relative flex items-center justify-center text-white ${s2.preview_url && s2.cover ? 'absolute inset-0 bg-black/30' : ''}`}>
-                      <span className="material-symbols-outlined text-[22px]">{s2.preview_url ? (playingSongId === s2.id ? 'pause' : 'play_arrow') : 'music_note'}</span>
-                    </span>
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13.5px] font-semibold text-on-surface truncate">{s2.title}</p>
-                    <p className="text-[12px] text-on-surface-variant truncate">
-                      {s2.kind === 'original' && <span className="mr-1 px-1.5 py-px rounded bg-amber-500/15 text-amber-800 text-[10px] font-bold">Original audio</span>}
-                      {s2.artist}{s2.duration_ms ? ` · ${fmtDuration(s2.duration_ms)}` : ''}
-                    </p>
-                    {playingSongId === s2.id && <SongBar s={s2} />}
-                  </div>
-                  <button type="button" onClick={() => { stopSongPreview(); setSong(s2); setSongModalOpen(false); }}
-                    className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${song?.id === s2.id ? 'bg-primary text-on-primary' : 'border border-outline-variant/50 hover:bg-surface-container'}`}>
-                    {song?.id === s2.id ? 'Selected' : 'Use'}
-                  </button>
-                </div>
-              ))}
-            </div>
-            )}
-          </div>
-        </div>
-      )}
+
       {cropIndex !== null && allMedia[cropIndex] && (
         <CropModal
           key={allMedia[cropIndex].key}
@@ -2758,7 +2224,6 @@ export default function CreatePost() {
               <div className="p-5 space-y-3">
                 <p className="text-[12.5px] text-on-surface-variant">
                   {isVid ? 'Videos and Reels tag people by name. Type a username below.' : 'Click on the photo where the person is, then type their Instagram username.'}
-                  {songAsReel ? ' With a song the post becomes a Reel, so tags show as names.' : ''}
                 </p>
                 <div className="relative bg-black rounded-xl overflow-hidden select-none">
                   {isVid ? (
@@ -2873,10 +2338,9 @@ export default function CreatePost() {
                   mediaType={mediaType}
                   mediaThumbnail={mediaThumbnail}
                   aspectRatio={aspectRatio}
-                  formatType={songAsReel ? 'reel' : effectiveIgFormat}
+                  formatType={effectiveIgFormat}
                   fallbackAvatar={logo}
                   items={allMedia}
-                  song={songAsReel ? song : null}
                   collaborators={collaborators}
                 />
               );

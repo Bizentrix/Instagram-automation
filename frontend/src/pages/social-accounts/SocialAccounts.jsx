@@ -133,21 +133,21 @@ export default function SocialAccounts() {
       (async () => {
         setIsWizardLoading(true);
         setActionError(null);
-        const res = await handleCallback(code, state, { previewOnly: false });
-        setIsWizardLoading(false);
-        if (res?.pendingConfirmation) {
-          navigate('/social-accounts', { replace: true });
-        } else if (res.success) {
-          navigate('/social-accounts', { replace: true });
-        } else if (res?.no_accounts_found) {
-          setWizardError(res.error);
-          setWizardBlockedHelp(res.help_text);
-          setWizardPlatform('instagram');
-          setWizardStep(1);
-          setWizardOpen(true);
-          navigate('/social-accounts', { replace: true });
-        } else {
-          if (res?.error) setActionError({ message: res.error });
+        try {
+          const res = await handleCallback(code, state, { previewOnly: false });
+          if (res?.no_accounts_found) {
+            setWizardError(res.error);
+            setWizardBlockedHelp(res.help_text);
+            setWizardPlatform('instagram');
+            setWizardStep(1);
+            setWizardOpen(true);
+          } else if (res?.error) {
+            setActionError({ message: res.error });
+          }
+        } catch (err) {
+          setActionError({ message: err?.message || 'Authentication callback failed.' });
+        } finally {
+          setIsWizardLoading(false);
           navigate('/social-accounts', { replace: true });
         }
       })();

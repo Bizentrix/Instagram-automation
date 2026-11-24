@@ -149,7 +149,11 @@ def _upsert_social_account(org, item, fallback_token='', expires_in=5184000):
     publishing_mode = (item.get('publishing_mode') or default_mode).lower()
     account_tz = item.get('timezone') or 'UTC'
     token = item.get('access_token') or fallback_token
-    expires_at = timezone.now() + timedelta(seconds=int(expires_in or 5184000)) if (token and publishing_mode == 'automatic') else None
+    # Facebook Page tokens derived from long-lived user tokens do not expire in Meta Graph API; set 1-year rolling expiry
+    if platform == 'facebook' or account_tier == 'page':
+        expires_at = timezone.now() + timedelta(days=365) if (token and publishing_mode == 'automatic') else None
+    else:
+        expires_at = timezone.now() + timedelta(seconds=int(expires_in or 5184000)) if (token and publishing_mode == 'automatic') else None
     enc_tok = encrypt_token(token) if (token and publishing_mode == 'automatic') else ''
 
     acc, _ = SocialAccount.objects.update_or_create(
@@ -191,6 +195,13 @@ def _upsert_social_account(org, item, fallback_token='', expires_in=5184000):
                 'scopes': INSTAGRAM_SCOPES if platform == 'instagram' else FACEBOOK_SCOPES,
             }
         )
+
+    # Clear any stale token-expiry notifications for this channel upon successful connect/reconnect
+    Notification.objects.filter(
+        account=acc,
+        category='accounts',
+        is_read=False,
+    ).update(is_read=True, status='read')
 
     seed_default_channel_slots(acc)
     return acc

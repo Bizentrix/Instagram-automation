@@ -8,6 +8,7 @@ export const aiService = {
     platform = 'Instagram Reel',
     media_id = null,
     media_url = null,
+    seed = null,
   }) => {
     const response = await api.post('/api/ai/caption/', {
       topic: (topic || prompt || '').trim(),
@@ -16,6 +17,7 @@ export const aiService = {
       platform,
       media_id: media_id || undefined,
       media_url: media_url || undefined,
+      seed: seed ?? Date.now(),
     });
     return response.data;
   },

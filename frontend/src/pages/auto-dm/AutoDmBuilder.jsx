@@ -713,38 +713,97 @@ export default function AutoDmBuilder() {
       <div className="grid lg:grid-cols-[1fr_340px] gap-6 items-start">
         {/* ---------------- Quick setup */}
         <div className="space-y-4">
-          <Q n={1} title="Which account?" hint="The automation answers comments on these accounts.">
-            <div className="flex flex-wrap gap-2">
+          {/* Quick 3-Step Setup Banner */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border border-primary/20 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold text-xs shadow-sm">
+                <span className="material-symbols-outlined text-[18px]">bolt</span>
+              </span>
+              <div>
+                <p className="text-xs font-bold text-on-surface">3-Step Quick Setup</p>
+                <p className="text-[11px] text-on-surface-variant">1. Choose channel &bull; 2. Pick trigger word &bull; 3. Add link or manual</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 text-[11px] font-semibold text-primary bg-primary/10 px-2.5 py-1 rounded-full">
+              <span className="material-symbols-outlined text-[14px]">verified</span>
+              {allAccounts ? 'Active across all channels' : `Active on ${account?.username || 'selected account'}`}
+            </div>
+          </div>
+
+          <Q n={1} title="Which account?" hint="Choose which connected channels this automation should monitor for comments.">
+            <div className="space-y-2.5">
               {channelAccounts.length > 1 && (
-                <button type="button" onClick={() => { setAccountId('all'); setPostIds([]); setPostScope('any'); }}
-                  className={`flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full border text-sm cursor-pointer ${allAccounts ? 'border-primary bg-primary/8 font-semibold text-on-surface' : 'border-outline-variant/45 text-on-surface-variant hover:border-outline-variant'}`}>
-                  <span className="material-symbols-outlined text-[18px] text-primary">select_all</span> All accounts ({channelAccounts.length})
+                <button
+                  type="button"
+                  onClick={() => { setAccountId('all'); setPostIds([]); setPostScope('any'); }}
+                  className={`w-full flex items-center justify-between p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    allAccounts
+                      ? 'border-primary bg-primary/8 ring-2 ring-primary/20 shadow-sm'
+                      : 'border-outline-variant/40 bg-surface-container-lowest hover:border-outline-variant'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                      <span className="material-symbols-outlined text-[20px]">public</span>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-on-surface">All Connected Channels ({channelAccounts.length})</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/20 text-primary uppercase tracking-wide">Recommended</span>
+                      </div>
+                      <p className="text-[11.5px] text-on-surface-variant">
+                        Replies automatically when someone comments on posts across all your connected accounts
+                      </p>
+                    </div>
+                  </div>
+                  <span className={`w-5 h-5 rounded-full border flex items-center justify-center ${allAccounts ? 'border-primary bg-primary text-on-primary' : 'border-outline-variant'}`}>
+                    {allAccounts && <span className="material-symbols-outlined text-[14px]">check</span>}
+                  </span>
                 </button>
               )}
-              {channelAccounts.map((a) => {
-                const sel = a.id === accountId;
-                return (
-                  <button key={a.id} type="button" onClick={() => { if (allAccounts) setPostScope('specific'); setAccountId(a.id); setPostIds([]); setSavedPosts([]); }}
-                    className={`flex items-center gap-2 pl-1 pr-3 py-1 rounded-full border text-sm cursor-pointer ${sel ? 'border-primary bg-primary/8 font-semibold text-on-surface' : 'border-outline-variant/45 text-on-surface-variant hover:border-outline-variant'}`}>
-                    <span className="relative">
-                      <img src={a.profile_picture_url || initialsAvatar(a.display_name || a.username)} alt="" referrerPolicy="no-referrer" className="w-7 h-7 rounded-full object-cover" />
-                      <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-surface-container-lowest"><ChannelBrandIcon platform={a.platform} size={12} rounded="rounded-full" /></span>
-                    </span>
-                    {a.platform === 'instagram' ? `@${a.username.replace(/^@/, '')}` : a.display_name || a.username}
-                  </button>
-                );
-              })}
-              {channelAccounts.length === 0 && (
-                <NavLink to="/social-accounts" className="text-sm font-semibold text-primary hover:underline">Connect an Instagram account first →</NavLink>
-              )}
+
+              <div>
+                <p className="text-xs font-semibold text-on-surface-variant mb-1.5">Or choose a single account:</p>
+                <div className="flex flex-wrap gap-2">
+                  {channelAccounts.map((a) => {
+                    const sel = !allAccounts && a.id === accountId;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => { setPostScope('specific'); setAccountId(a.id); setPostIds([]); setSavedPosts([]); }}
+                        className={`flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full border text-sm transition-all cursor-pointer ${
+                          sel
+                            ? 'border-primary bg-primary/10 font-bold text-primary ring-2 ring-primary/25 shadow-sm'
+                            : 'border-outline-variant/45 bg-surface-container-lowest text-on-surface hover:border-outline-variant'
+                        }`}
+                      >
+                        <span className="relative">
+                          <img src={a.profile_picture_url || initialsAvatar(a.display_name || a.username)} alt="" referrerPolicy="no-referrer" className="w-7 h-7 rounded-full object-cover" />
+                          <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-surface-container-lowest"><ChannelBrandIcon platform={a.platform} size={12} rounded="rounded-full" /></span>
+                        </span>
+                        <span>{a.platform === 'instagram' ? `@${a.username.replace(/^@/, '')}` : a.display_name || a.username}</span>
+                        {sel && <span className="material-symbols-outlined text-[16px] text-primary">check_circle</span>}
+                      </button>
+                    );
+                  })}
+                  {channelAccounts.length === 0 && (
+                    <NavLink to="/social-accounts" className="text-sm font-semibold text-primary hover:underline">Connect an Instagram account first →</NavLink>
+                  )}
+                </div>
+              </div>
             </div>
           </Q>
 
-          <Q n={2} title="Which post?" hint="Pick the post people will comment on. The flow works only on the posts you choose.">
+          <Q n={2} title="Which post?" hint="Pick which posts the automation will watch for comments.">
             {allAccounts ? (
-              <p className="text-[12.5px] text-on-surface-variant p-3 rounded-xl bg-surface-container-low">
-                With <b>All accounts</b> the flow works on every post. Choose one account above to pick a specific post.
-              </p>
+              <div className="flex items-center gap-3 p-3.5 rounded-xl bg-primary/6 border border-primary/20">
+                <span className="material-symbols-outlined text-primary text-[22px]">auto_awesome</span>
+                <div className="text-xs text-on-surface leading-relaxed">
+                  <span className="font-bold block text-sm text-on-surface">Active on every post & reel</span>
+                  When <b>All accounts</b> is selected, SocialSync automatically monitors every existing and future post across all your channels.
+                </div>
+              </div>
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-2">
@@ -810,32 +869,140 @@ export default function AutoDmBuilder() {
             )}
           </Q>
 
-          <Q n={3} title="Which word should people comment?" hint="Type a word and press Enter. Capital letters don't matter: Link, LINK and link pls all work.">
-            <div className="flex flex-wrap items-center gap-1.5 min-h-11 px-2 py-1.5 rounded-xl border border-outline-variant/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-              {keywords.map((k) => (
-                <span key={k} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-primary/10 text-primary text-sm font-semibold">
-                  {k}
-                  <button type="button" aria-label={`Remove ${k}`} onClick={() => setKeywords((p) => p.filter((x) => x !== k))} className="w-5 h-5 rounded hover:bg-primary/15 flex items-center justify-center cursor-pointer">
-                    <span className="material-symbols-outlined text-[14px]">close</span>
-                  </button>
-                </span>
-              ))}
-              <input value={kwInput} onChange={(e) => setKwInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addKeyword(kwInput); } else if (e.key === 'Backspace' && !kwInput) setKeywords((p) => p.slice(0, -1)); }}
-                onBlur={() => addKeyword(kwInput)}
-                placeholder={keywords.length ? 'Add another…' : 'e.g. link'}
-                className="flex-1 min-w-[120px] h-8 px-1 text-sm bg-transparent outline-none text-on-surface" />
+          <Q n={3} title="Which word should people comment?" hint="Type a word and press Enter. Capital letters don't matter: Link, LINK and link all work.">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 min-h-11 px-2 py-1.5 rounded-xl border border-outline-variant/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 bg-surface-container-lowest">
+                {keywords.map((k) => (
+                  <span key={k} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-primary/10 text-primary text-sm font-semibold">
+                    {k}
+                    <button type="button" aria-label={`Remove ${k}`} onClick={() => setKeywords((p) => p.filter((x) => x !== k))} className="w-5 h-5 rounded hover:bg-primary/15 flex items-center justify-center cursor-pointer">
+                      <span className="material-symbols-outlined text-[14px]">close</span>
+                    </button>
+                  </span>
+                ))}
+                <input value={kwInput} onChange={(e) => setKwInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addKeyword(kwInput); } else if (e.key === 'Backspace' && !kwInput) setKeywords((p) => p.slice(0, -1)); }}
+                  onBlur={() => addKeyword(kwInput)}
+                  placeholder={keywords.length ? 'Add another…' : 'e.g. link'}
+                  className="flex-1 min-w-[120px] h-8 px-1 text-sm bg-transparent outline-none text-on-surface" />
+              </div>
+
+              {/* Quick Add Suggestions */}
+              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                <span className="text-[11.5px] font-semibold text-on-surface-variant">Click to add:</span>
+                {['link', 'send', 'pdf', 'guide', 'info', 'details'].map((kw) => {
+                  const has = keywords.includes(kw);
+                  return (
+                    <button
+                      key={kw}
+                      type="button"
+                      disabled={has}
+                      onClick={() => addKeyword(kw)}
+                      className={`text-xs px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                        has
+                          ? 'border-transparent bg-surface-container text-on-surface-variant/40 cursor-not-allowed'
+                          : 'border-outline-variant/50 bg-surface-container-lowest text-on-surface hover:border-primary hover:text-primary font-medium'
+                      }`}
+                    >
+                      + {kw}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </Q>
 
-          <Q n={4} title="What should they get?" hint="A link, an image (or PDF/video), or both. Add just an image to send only the picture.">
-            <div className={`flex items-center rounded-xl border focus-within:ring-2 focus-within:ring-primary/15 ${flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url) ? 'border-rose-400' : 'border-outline-variant/50 focus-within:border-primary'}`}>
-              <span className="material-symbols-outlined text-[18px] text-on-surface-variant pl-3">link</span>
-              <input value={flow.link_dm.url} onChange={(e) => setStep('link_dm', { url: e.target.value.trim() })} placeholder="Paste your link, e.g. https://your-site.com/offer"
-                className="flex-1 h-11 px-2 text-sm bg-transparent outline-none text-on-surface" />
+          <Q n={4} title="What should they get?" hint="A link, an image (or PDF/video), or both. Add just an image or file to send the document directly.">
+            <div className="space-y-2.5">
+              <div className={`flex items-center rounded-xl border focus-within:ring-2 focus-within:ring-primary/15 bg-surface-container-lowest ${flow.link_dm.url && !/^https?:\/\/\S+\.\S+/.test(flow.link_dm.url) ? 'border-rose-400' : 'border-outline-variant/50 focus-within:border-primary'}`}>
+                <span className="material-symbols-outlined text-[18px] text-on-surface-variant pl-3">link</span>
+                <input value={flow.link_dm.url} onChange={(e) => setStep('link_dm', { url: e.target.value.trim() })} placeholder="Paste your link, e.g. https://your-site.com/offer"
+                  className="flex-1 h-11 px-2 text-sm bg-transparent outline-none text-on-surface" />
+              </div>
+              <FileAttach file={flow.link_dm.file} onChange={(f) => setStep('link_dm', { file: f })} />
+
+              {/* Client User Manual PDF Shortcut */}
+              {!flow.link_dm.file && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11.5px] text-on-surface-variant">Quick document shortcut:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('link_dm', {
+                        file: {
+                          kind: 'file',
+                          name: 'SocialSync_Client_User_Manual.pdf',
+                          path: 'dm_files/c858c2fda0dd/SocialSync_Client_User_Manual.pdf',
+                          size: 44178,
+                        }
+                      });
+                      showToast('Attached SocialSync Client User Manual PDF', 'success');
+                    }}
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-primary/10 text-primary border border-primary/25 hover:bg-primary/15 transition-all cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">picture_as_pdf</span>
+                    Attach Client User Manual (PDF)
+                  </button>
+                </div>
+              )}
             </div>
-            <FileAttach file={flow.link_dm.file} onChange={(f) => setStep('link_dm', { file: f })} />
           </Q>
+
+          {/* Friendly How-To-Test helper card */}
+          <div className="p-4 rounded-2xl border border-primary/25 bg-primary/5 space-y-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
+              <span className="material-symbols-outlined text-[20px] text-primary">lightbulb</span>
+              How to test your Auto DM in 3 simple steps:
+            </div>
+            <ol className="text-xs text-on-surface-variant space-y-1.5 pl-6 list-decimal leading-relaxed">
+              <li>From another Instagram account, comment your keyword (e.g. <span className="font-mono font-bold text-primary">{keywords[0] || 'link'}</span>) on your post.</li>
+              <li>Open Instagram DMs (check <b>Message Requests</b> if you haven't messaged this account before).</li>
+              <li><b>Important Meta Rule:</b> Instagram allows 1 private DM reply per comment. To test again, simply write a <b>new comment</b>!</li>
+            </ol>
+          </div>
+
+          {/* Follower Gate: Send link only if they follow */}
+          <div className="p-4 rounded-2xl border border-primary/30 bg-primary/5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-primary/15 text-primary flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[22px]">person_add</span>
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold text-on-surface">Send link only if they follow you</p>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/20 text-primary uppercase tracking-wide">Follower Gate</span>
+                  </div>
+                  <p className="text-[11.5px] text-on-surface-variant">Non-followers will be asked to follow your account first before receiving the link.</p>
+                </div>
+              </div>
+              <Toggle
+                on={flow.follow_gate.enabled}
+                onChange={(v) => {
+                  setStep('follow_gate', { enabled: v });
+                  if (v) setStep('opening_dm', { enabled: true });
+                }}
+                label="Require follow"
+              />
+            </div>
+
+            {flow.follow_gate.enabled && (
+              <div className="pt-2.5 border-t border-primary/20 space-y-2">
+                <p className="text-xs font-semibold text-on-surface">Message sent to non-followers:</p>
+                <TextArea
+                  value={flow.follow_gate.text}
+                  onChange={(v) => setStep('follow_gate', { text: v })}
+                  rows={2}
+                  placeholder="Almost there! Follow us first so you don't miss the next one, then tap below 👇"
+                />
+                <ButtonLabel
+                  value={flow.follow_gate.button}
+                  onChange={(v) => setStep('follow_gate', { button: v })}
+                  label="Verification button text"
+                />
+              </div>
+            )}
+          </div>
 
 
           {/* ---------------- Advanced (optional) */}

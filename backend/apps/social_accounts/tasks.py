@@ -72,6 +72,8 @@ def attempt_account_token_refresh(account):
         new_token, expires_in = refresh_meta_access_token(
             plain_token,
             connection_source=account.connection_source,
+            platform=account.platform,
+            account_id=account.account_id,
         )
         new_expires_at = now + timedelta(seconds=int(expires_in or 5184000))
         encrypted = encrypt_token(new_token)
@@ -91,12 +93,20 @@ def attempt_account_token_refresh(account):
                 'expires_at': new_expires_at,
             },
         )
+        # Clear any unread error notifications for this account
+        Notification.objects.filter(
+            account=account,
+            category='accounts',
+            is_read=False,
+        ).update(is_read=True, status='read')
         return True, 'Token refreshed cleanly with Meta Graph API.'
     except Exception as exc:
         reason = str(exc)
-        account.status = 'expired'
-        account.save(update_fields=['status'])
-        _notify_org_token_failure(account, reason)
+        is_true_invalidation = any(k in reason.lower() for k in ('expired', 'invalidat', 'revok', 'changed their password', 'session has been'))
+        if is_true_invalidation:
+            account.status = 'expired'
+            account.save(update_fields=['status'])
+            _notify_org_token_failure(account, reason)
         return False, reason
 
 

@@ -111,6 +111,7 @@ class AICaptionView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        seed = request.data.get('seed') or request.data.get('iteration')
         gemini_failed = ''
         try:
             variations = generate_ai_captions(
@@ -121,6 +122,7 @@ class AICaptionView(views.APIView):
                 brand_voice_settings=bvs_dict,
                 media_parts=media_parts,
                 media_kind=(getattr(media_asset, 'file_type', '') or '') if media_asset else '',
+                seed=seed,
             )
         except GeminiConfigError as exc:
             return Response(
@@ -134,6 +136,7 @@ class AICaptionView(views.APIView):
             variations = local_captions(
                 topic=topic, tone=tone, platform=platform, brand_voice_settings=bvs_dict,
                 media_kind=(getattr(media_asset, 'file_type', '') or '') if media_asset else '',
+                seed=seed,
             )
             if isinstance(variations, dict):
                 variations = variations.get('captions') or variations.get('variations') or []

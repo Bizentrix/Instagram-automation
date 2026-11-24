@@ -289,7 +289,24 @@ def start_flow(rule: AutomationRule, comment: Comment, *, is_test: bool = False)
 
         recipient = {'comment_id': comment.platform_comment_id}
         opening = flow.get('opening_dm') or {}
-        if opening.get('enabled', True):
+        gate = flow.get('follow_gate') or {}
+        if gate.get('enabled'):
+            # Follow gate is enabled: require follow before sending link
+            text = _personalise(
+                opening.get('text') if opening.get('enabled') else (
+                    "Hey there! Thanks so much for your interest 😊\n\n"
+                    "Tap below and I'll send you the link in just a sec ✨"
+                ),
+                run.commenter_username,
+            )
+            btn = (opening.get('button') or 'Send me the link')[:BUTTON_MAX]
+            _send_buttons(account, recipient, text, [{
+                'type': 'postback',
+                'title': btn,
+                'payload': f'{POSTBACK_PREFIX}{run.id}',
+            }])
+            run.stage = 'dm_sent'
+        elif opening.get('enabled', True):
             text = _personalise(opening.get('text'), run.commenter_username)
             _send_buttons(account, recipient, text, [{
                 'type': 'postback',

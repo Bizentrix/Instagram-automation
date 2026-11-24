@@ -176,16 +176,6 @@ function FacebookPhotoGrid({ list }) {
   );
 }
 
-function SongTag({ song, dark }) {
-  if (!song) return null;
-  return (
-    <p className={`flex items-center gap-1 text-[11px] ${dark ? 'text-white/90' : 'text-neutral-700'} truncate`}>
-      <Icon name="music_note" className="text-[14px]" />
-      <span className="truncate">{song.title}{song.artist ? ` · ${song.artist}` : ''}</span>
-    </p>
-  );
-}
-
 function StatusBar({ dark }) {
   return (
     <div className={`flex items-center justify-between px-7 pt-[13px] pb-1.5 text-[12px] font-semibold ${dark ? 'text-white' : 'text-neutral-900'}`}>
@@ -205,7 +195,7 @@ function withCollaborators(handle, collaborators = []) {
   return `${handle} and ${collaborators.length} others`;
 }
 
-function InstagramFeed({ handle, avatar, fallback, location, caption, firstComment, media, mediaList = [], song, collaborators = [] }) {
+function InstagramFeed({ handle, avatar, fallback, location, caption, firstComment, media, mediaList = [], collaborators = [] }) {
   return (
     <div className="bg-white">
       <div className="flex items-center justify-between px-3 h-11 border-b border-neutral-100">
@@ -221,7 +211,6 @@ function InstagramFeed({ handle, avatar, fallback, location, caption, firstComme
           <div className="min-w-0 leading-tight">
             <p className="text-[12px] font-semibold text-neutral-900 truncate">{withCollaborators(handle, collaborators)}</p>
             {location && <p className="text-[10.5px] text-neutral-700 truncate">{location}</p>}
-            {song && <SongTag song={song} />}
           </div>
         </div>
         <Icon name="more_horiz" className="text-[18px] text-neutral-700" />
@@ -251,7 +240,7 @@ function InstagramFeed({ handle, avatar, fallback, location, caption, firstComme
   );
 }
 
-function InstagramReel({ handle, avatar, fallback, location, caption, firstComment, media, song, collaborators = [] }) {
+function InstagramReel({ handle, avatar, fallback, location, caption, firstComment, media, collaborators = [] }) {
   return (
     <div className="relative h-[min(580px,calc(100vh-6rem))] min-h-[460px] max-h-[600px] bg-neutral-950">
       <div className="absolute inset-0">
@@ -288,11 +277,9 @@ function InstagramReel({ handle, avatar, fallback, location, caption, firstComme
         <p className="text-[12px] leading-snug line-clamp-2 whitespace-pre-line drop-shadow">
           {caption?.trim() || <span className="text-white/60">Your caption will appear here…</span>}
         </p>
-        {song ? <SongTag song={song} dark /> : (
-          <p className="flex items-center gap-1 text-[11px] text-white/85">
-            <Icon name="music_note" className="text-[14px]" /> Original audio
-          </p>
-        )}
+        <p className="flex items-center gap-1 text-[11px] text-white/85">
+          <Icon name="music_note" className="text-[14px]" /> Original audio
+        </p>
       </div>
     </div>
   );
@@ -407,7 +394,6 @@ export default function PostPreview({
   formatType,
   fallbackAvatar,
   items = [],
-  song = null,
   collaborators = [],
 }) {
   const platform = account?.platform || 'instagram';
@@ -422,7 +408,6 @@ export default function PostPreview({
   const mediaList = items.length ? items : (mediaUrl ? [{ url: mediaUrl, type: mediaType, poster: mediaThumbnail }] : []);
   const shared = {
     handle, avatar, fallback: fallbackAvatar, location, caption, firstComment: firstComment?.trim(), media, mediaList,
-    song: platform === 'instagram' ? song : null,
     collaborators: platform === 'instagram' ? collaborators : [],
   };
 

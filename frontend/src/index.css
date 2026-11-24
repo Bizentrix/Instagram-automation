@@ -278,15 +278,4 @@ a:hover > span > .icon-tile, button:hover > .icon-tile { transform: translateY(-
 html.dark .border-neutral-100, html.dark .border-neutral-200, html.dark .border-neutral-300 { border-color: rgb(var(--c-outline-variant)); }
 html.dark .divide-neutral-100 > * + *, html.dark .divide-neutral-200 > * + * { border-color: rgb(var(--c-outline-variant)); }
 
-/* ---- Music card: vinyl, equalizer, empty-state glow ---- */
-@keyframes vinylSpin { to { transform: rotate(360deg); } }
-.vinyl { background: repeating-radial-gradient(circle at 50% 50%, #111 0 2px, #1d1d1d 2px 3px), #111; box-shadow: 0 6px 14px -6px rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .06); }
-.vinyl::after { content: ''; position: absolute; inset: 0; border-radius: 9999px; background: linear-gradient(135deg, rgb(255 255 255 / .18), transparent 45%); }
-.vinyl.is-spinning { animation: vinylSpin 2.6s linear infinite; }
-@keyframes eqBar { 0%,100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
-.eq i { display: block; width: 3px; height: 100%; border-radius: 2px; background: rgb(var(--c-primary)); transform-origin: bottom; animation: eqBar .9s ease-in-out infinite; }
-.eq i:nth-child(2) { animation-delay: .15s; } .eq i:nth-child(3) { animation-delay: .3s; } .eq i:nth-child(4) { animation-delay: .45s; } .eq i:nth-child(5) { animation-delay: .6s; }
-.eq-lg { height: 22px; gap: 3px; } .eq-lg i { width: 4px; background: #fff; }
-.eq.is-idle i { animation-duration: 1.6s; }
-.music-empty { background: radial-gradient(120% 140% at 0% 0%, rgb(236 72 153 / .55), transparent 55%), radial-gradient(120% 140% at 100% 100%, rgb(18 232 138 / .45), transparent 55%), linear-gradient(135deg, #111214, #1c1f1d); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08); }
+

@@ -89,6 +89,9 @@ class SocialAccountSerializer(serializers.ModelSerializer):
     def get_tokenDaysLeft(self, obj):
         if obj.publishing_mode == 'notification':
             return None
+        # Facebook Page tokens derived from long-lived tokens never expire in Meta Graph API
+        if obj.platform == 'facebook' and obj.status == 'active':
+            return 366  # Signals permanent access ("Access never expires") in UI
         exp = self._resolve_expiry(obj)
         if not exp:
             return None
@@ -97,6 +100,8 @@ class SocialAccountSerializer(serializers.ModelSerializer):
 
     def get_tokenHoursLeft(self, obj):
         if obj.publishing_mode == 'notification':
+            return None
+        if obj.platform == 'facebook' and obj.status == 'active':
             return None
         exp = self._resolve_expiry(obj)
         if not exp:
@@ -109,11 +114,16 @@ class SocialAccountSerializer(serializers.ModelSerializer):
             return False
         if obj.status == 'expired':
             return True
+        # Active Facebook Page tokens do not expire by time
+        if obj.platform == 'facebook' and obj.status == 'active':
+            return False
         exp = self._resolve_expiry(obj)
         return bool(exp and exp <= timezone.now())
 
     def get_is_token_expiring_soon(self, obj):
         if self.get_is_token_expired(obj) or obj.publishing_mode == 'notification' or obj.status == 'disconnected':
+            return False
+        if obj.platform == 'facebook' and obj.status == 'active':
             return False
         if obj.status == 'expiring_soon':
             return True

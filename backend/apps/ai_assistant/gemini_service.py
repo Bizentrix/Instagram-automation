@@ -1,12 +1,18 @@
+import concurrent.futures
 import json
 import mimetypes
 import os
 from pathlib import Path
+import time
 
 from django.conf import settings
 from django.core.files.storage import default_storage
 from google import genai
 from google.genai import errors, types
+
+_LAST_GEMINI_FAILURE = 0
+_CIRCUIT_COOLDOWN_SECONDS = 60
+_GEMINI_TIMEOUT_SECONDS = 2.5
 
 
 class GeminiConfigError(Exception):
@@ -23,13 +29,20 @@ class GeminiServiceError(Exception):
 
 def _gemini_configured() -> bool:
     """True when Gemini should be used. Without a key we use the built-in local AI (unless disabled)."""
+    api_key = getattr(settings, 'GEMINI_API_KEY', None)
+    if api_key is None:
+        api_key = os.getenv('GEMINI_API_KEY', '')
+    api_key = str(api_key).strip()
     if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
-        return True  # behave as before: get_gemini_client() raises GeminiConfigError if key is missing
-    return bool((getattr(settings, 'GEMINI_API_KEY', '') or os.getenv('GEMINI_API_KEY', '')).strip())
+        return bool(api_key and not api_key.startswith('your_'))
+    return bool(api_key and not api_key.startswith('your_'))
 
 
 def get_gemini_client():
-    api_key = (getattr(settings, 'GEMINI_API_KEY', '') or os.getenv('GEMINI_API_KEY', '')).strip()
+    api_key = getattr(settings, 'GEMINI_API_KEY', None)
+    if api_key is None:
+        api_key = os.getenv('GEMINI_API_KEY', '')
+    api_key = str(api_key).strip()
     if not api_key or api_key.startswith('your_'):
         raise GeminiConfigError(
             'GEMINI_API_KEY is not configured in backend/.env. Set a valid Google Gemini API key to generate AI captions.'
@@ -38,11 +51,8 @@ def get_gemini_client():
 
 
 FLASH_MODELS = [
-    os.getenv('GEMINI_MODEL', '').strip() or 'gemini-3.5-flash',
-    'gemini-flash-latest',
-    'gemini-3.8-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-flash-lite-latest',
+    os.getenv('GEMINI_MODEL', '').strip() or 'gemini-2.5-flash',
+    'gemini-2.0-flash',
 ]
 # Remove duplicates while preserving priority order
 FLASH_MODELS = list(dict.fromkeys([m for m in FLASH_MODELS if m]))
@@ -82,31 +92,41 @@ def _shrink_image_part(part):
 
 
 def _call_gemini_with_fallback(client, contents, config=None):
-    last_exc = None
+    global _LAST_GEMINI_FAILURE
+    now = time.time()
+    if getattr(settings, 'AI_LOCAL_FALLBACK', True):
+        if now - _LAST_GEMINI_FAILURE < _CIRCUIT_COOLDOWN_SECONDS:
+            raise GeminiServiceError('Gemini API is temporarily cooling down after recent outage. Using fast built-in engine.')
+
     config = _fast_config(config)
     if isinstance(contents, list):
         contents = [_shrink_image_part(c) if not isinstance(c, str) else c for c in contents]
-    for model_name in FLASH_MODELS:
-        try:
-            return client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=config,
-            )
-        except Exception as exc:
-            last_exc = exc
-            msg = str(exc).lower()
-            if (
-                '404' in msg
-                or '503' in msg
-                or 'unavailable' in msg
-                or 'not_found' in msg
-                or 'no longer available' in msg
-            ):
-                continue
-            raise exc
-    if last_exc:
-        raise last_exc
+
+    def _execute():
+        for model_name in FLASH_MODELS:
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as exc:
+                msg = str(exc).lower()
+                if '404' in msg or '503' in msg or '504' in msg or 'unavailable' in msg or 'not_found' in msg:
+                    continue
+                raise exc
+        raise GeminiServiceError('All Gemini candidate models returned unavailable.')
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(_execute)
+            return future.result(timeout=_GEMINI_TIMEOUT_SECONDS)
+    except concurrent.futures.TimeoutError:
+        _LAST_GEMINI_FAILURE = time.time()
+        raise GeminiServiceError(f'Gemini call exceeded {_GEMINI_TIMEOUT_SECONDS}s deadline.')
+    except Exception as exc:
+        _LAST_GEMINI_FAILURE = time.time()
+        raise exc
 
 
 def _strip_code_fence(text):
@@ -438,11 +458,23 @@ def generate_ai_captions(
     brand_voice_settings=None,
     media_parts=None,
     media_kind='',
+    seed=None,
 ):
     if not _gemini_configured():
         from .local_ai import local_captions
-        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind)
-    client = get_gemini_client()
+        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
+
+    # If Gemini is cooling down or unconfigured, fall back instantly without latency
+    global _LAST_GEMINI_FAILURE
+    if time.time() - _LAST_GEMINI_FAILURE < _CIRCUIT_COOLDOWN_SECONDS:
+        from .local_ai import local_captions
+        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
+
+    try:
+        client = get_gemini_client()
+    except Exception:
+        from .local_ai import local_captions
+        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
 
     bvs = brand_voice_settings or {}
     voice_prompt = bvs.get('brand_prompt') or brand_voice or 'Decisive, clear, modern agency voice'
@@ -505,7 +537,8 @@ Every viral_score must be an integer 1-100 and hashtags an array of 4-6 clean ha
         raw_text = _strip_code_fence(getattr(response, 'text', '') or '')
         parsed = json.loads(raw_text)
     except Exception as exc:
-        _handle_gemini_exception(exc, 'Gemini request failed')
+        from .local_ai import local_captions
+        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
 
     raw_list = parsed.get('variations') if isinstance(parsed, dict) else parsed
     if isinstance(parsed, dict) and not raw_list and parsed.get('caption'):
@@ -652,6 +685,8 @@ def generate_analytics_insights(analytics_context: dict, brand_voice_settings: d
     - content_ideas (actionable next-week post ideas)
     """
     if not _gemini_configured():
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            raise GeminiConfigError('GEMINI_API_KEY is not configured.')
         from .local_ai import local_insights
         return local_insights(analytics_context or {})
     client = get_gemini_client()

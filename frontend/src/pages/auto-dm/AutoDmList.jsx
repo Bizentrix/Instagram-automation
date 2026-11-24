@@ -241,10 +241,16 @@ export default function AutoDmList() {
                       {acc ? (acc.platform === 'instagram' ? `@${acc.username.replace(/^@/, '')}` : acc.display_name || acc.username) : 'All accounts'} ·{' '}
                       {f.post_ids?.length ? `Only on ${f.post_ids.length} post${f.post_ids.length > 1 ? 's' : ''}` : 'Any post'}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {(f.keywords || []).map((k) => (
                         <span key={k} className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wide">{k}</span>
                       ))}
+                      {f.flow?.follow_gate?.enabled && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-semibold" title="Only sends link if commenter follows you">
+                          <span className="material-symbols-outlined text-[13px]">person_add</span>
+                          Followers Only
+                        </span>
+                      )}
                     </div>
                   </div>
                   <button type="button" role="switch" aria-checked={f.is_active} onClick={() => toggle(f)} title={f.is_active ? 'Live — click to pause' : 'Paused — click to turn on'}
