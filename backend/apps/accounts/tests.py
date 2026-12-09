@@ -206,15 +206,16 @@ class Step1DatabaseSchemaTests(TestCase):
                     username='@dup',
                 )
 
-        with connection.cursor() as cur:
-            cur.execute(
-                "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'scheduling_scheduledjob'"
-            )
-            idx_names = [row[0] for row in cur.fetchall()]
-        joined = ' '.join(idx_names)
-        self.assertIn('account', joined)
-        self.assertIn('status', joined)
-        self.assertIn('schedul', joined)
+        if connection.vendor == 'postgresql':
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'scheduling_scheduledjob'"
+                )
+                idx_names = [row[0] for row in cur.fetchall()]
+            joined = ' '.join(idx_names)
+            self.assertIn('account', joined)
+            self.assertIn('status', joined)
+            self.assertIn('schedul', joined)
 
 
 class ProfileAndTeamViewTests(TestCase):

@@ -6,7 +6,7 @@ class UserSerializer(serializers.ModelSerializer):
     role = serializers.CharField(source='profile.role', read_only=True)
     avatar_url = serializers.CharField(source='profile.avatar_url', read_only=True)
     avatar = serializers.CharField(source='profile.avatar_url', read_only=True)
-    organization_id = serializers.IntegerField(source='profile.organization_id', read_only=True)
+    organization_id = serializers.SerializerMethodField()
     name = serializers.SerializerMethodField()
     organization = serializers.SerializerMethodField()
     is_workspace_admin = serializers.SerializerMethodField()
@@ -35,6 +35,13 @@ class UserSerializer(serializers.ModelSerializer):
     def get_name(self, obj):
         full = f"{obj.first_name} {obj.last_name}".strip()
         return full or obj.username or obj.email
+
+    def get_organization_id(self, obj):
+        profile = getattr(obj, 'profile', None)
+        if profile and profile.organization_id:
+            return profile.organization_id
+        membership = obj.memberships.first()
+        return membership.organization_id if membership else None
 
     def get_organization(self, obj):
         profile = getattr(obj, 'profile', None)

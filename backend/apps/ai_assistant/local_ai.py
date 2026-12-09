@@ -426,7 +426,10 @@ def local_sentiment(text: str) -> str:
         return 'spam'
     if '?' in t or re.search(r"\b(how|what|where|when|price|cost|link|available|ship|size|buy|order|dm)\b", t):
         return 'inquiry'
-    if re.search(r"(love|amazing|great|awesome|beautiful|fire|🔥|❤|😍|insane|best|wow|perfect|nice|thank)", t):
+    if re.search(
+        r"(love|amazing|great|awesome|beautiful|fire|insane|best|wow|perfect|nice|thank|congrat|all the best|good luck|proud|super|excellent|brilliant|cheers|kudos|happy|🔥|❤|😍|🎉|👏|🙌|🥳|💯|✨|😊|☺️|🤩|👌|👍|💙|💚|💛|🧡|💜|🩷|🤍)",
+        t,
+    ):
         return 'positive'
     return 'neutral'
 

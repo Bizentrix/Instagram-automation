@@ -45,6 +45,27 @@ function timeAgo(isoStr) {
 
 const QUICK_REPLIES = ['Thank you! 😊', 'Check your DMs 📩', 'We\'ve sent you the details 🙌', 'Please DM us for more info 💬', 'Glad you like it! ❤️'];
 
+function PostThumbnail({ src, sizeClass = 'w-14 h-14' }) {
+  const [failed, setFailed] = React.useState(false);
+  React.useEffect(() => { setFailed(false); }, [src]);
+  if (!src || failed) {
+    return (
+      <div className={`${sizeClass} rounded-lg bg-surface-container flex items-center justify-center text-outline flex-shrink-0 border border-outline-variant/25`}>
+        <span className="material-symbols-outlined text-[20px]">image</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt="Post"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`${sizeClass} rounded-lg object-cover flex-shrink-0 border border-outline-variant/30 bg-surface-container`}
+    />
+  );
+}
+
 function Avatar({ src, name, size = 40 }) {
   const [bad, setBad] = React.useState(false);
   const style = { width: size, height: size };
@@ -407,8 +428,7 @@ export default function CommentsInbox() {
                         </div>
                       </div>
                       {postImage(item) ? (
-                        <img src={postImage(item)} alt="" referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-lg object-cover flex-shrink-0 border border-outline-variant/30" />
+                        <PostThumbnail src={postImage(item)} sizeClass="w-11 h-11" />
                       ) : null}
                     </button>
                   </li>
@@ -488,12 +508,10 @@ export default function CommentsInbox() {
                     <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/25 flex items-center gap-3">
                       {img ? (
                         <a href={link || img} target="_blank" rel="noreferrer" className="flex-shrink-0">
-                          <img alt="Post" referrerPolicy="no-referrer" className="w-14 h-14 rounded-lg object-cover" src={img} />
+                          <PostThumbnail src={img} sizeClass="w-14 h-14" />
                         </a>
                       ) : (
-                        <div className="w-14 h-14 rounded-lg bg-surface-container flex items-center justify-center text-outline flex-shrink-0">
-                          <span className="material-symbols-outlined text-[22px]">image</span>
-                        </div>
+                        <PostThumbnail src="" sizeClass="w-14 h-14" />
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-[10.5px] text-outline uppercase font-semibold tracking-wide">On this post</p>
@@ -537,7 +555,7 @@ export default function CommentsInbox() {
 
               {/* Composer */}
               <div className="border-t border-outline-variant/20 p-3 space-y-2 bg-surface-container-lowest">
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1">
+                <div className="flex flex-wrap gap-1.5">
                   <button type="button" disabled={draftingAi || sendingReply} onClick={handleAiSuggest}
                     className="flex-shrink-0 inline-flex items-center gap-1 h-8 px-3 rounded-full bg-primary/10 text-primary text-[12.5px] font-semibold hover:bg-primary/15 cursor-pointer disabled:opacity-50">
                     <span className="material-symbols-outlined text-[15px]">auto_awesome</span>{draftingAi ? 'Writing…' : 'Write with AI'}

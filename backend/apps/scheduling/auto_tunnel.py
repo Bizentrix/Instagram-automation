@@ -98,11 +98,25 @@ def download_cloudflared() -> str:
         return ''
 
 
+def _has_production_domain() -> bool:
+    """True when FRONTEND_URL or META_REDIRECT_URI already points to a non-localhost https origin."""
+    from urllib.parse import urlparse
+    for raw in (getattr(settings, 'FRONTEND_URL', ''), getattr(settings, 'META_REDIRECT_URI', '')):
+        val = (raw or '').strip()
+        if not val:
+            continue
+        parsed = urlparse(val)
+        host = (parsed.hostname or '').lower()
+        if parsed.scheme == 'https' and host and host not in ('localhost', '127.0.0.1', '::1'):
+            return True
+    return False
+
+
 def _enabled() -> bool:
     flag = str(os.getenv('AUTO_TUNNEL', 'auto')).strip().lower()
     if flag in ('0', 'false', 'no', 'off'):
         return False
-    if flag == 'auto' and not settings.DEBUG:
+    if flag == 'auto' and (not settings.DEBUG or _has_production_domain()):
         return False
     already = (getattr(settings, 'META_PUBLIC_MEDIA_BASE_URL', '') or getattr(settings, 'PUBLIC_BASE_URL', '')).strip()
     return not already

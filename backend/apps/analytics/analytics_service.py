@@ -289,13 +289,17 @@ def _aggregate_account_analytics(org: Organization, accounts_list: list[SocialAc
     curr_ctr = round((curr_clicks / curr_impressions) * 100.0, 2) if curr_impressions > 0 else 0.0
     prev_ctr = round((prev_clicks / prev_impressions) * 100.0, 2) if prev_impressions > 0 else 0.0
 
-    # Real inbound inquiries/comments in range
+    # Real inbound comment inquiries (questions / lead comments) in range
     start_dt = timezone.make_aware(datetime.combine(start_d, datetime.min.time()))
     end_dt = timezone.make_aware(datetime.combine(end_d, datetime.max.time()))
     prev_start_dt = timezone.make_aware(datetime.combine(prev_start, datetime.min.time()))
     prev_end_dt = timezone.make_aware(datetime.combine(prev_end, datetime.max.time()))
 
-    inquiries_qs = Comment.objects.filter(organization=org, social_account_id__in=account_ids)
+    inquiries_qs = Comment.objects.filter(
+        organization=org,
+        social_account_id__in=account_ids,
+        sentiment='inquiry',
+    )
     curr_inquiries = inquiries_qs.filter(created_at__gte=start_dt, created_at__lte=end_dt).count()
     prev_inquiries = inquiries_qs.filter(created_at__gte=prev_start_dt, created_at__lte=prev_end_dt).count()
 

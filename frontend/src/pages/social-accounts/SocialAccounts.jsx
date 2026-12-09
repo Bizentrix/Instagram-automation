@@ -449,19 +449,31 @@ export default function SocialAccounts() {
             </button>
             {headerMenuOpen && (
               <>
-                <div className="fixed inset-0 z-30" onClick={() => setHeaderMenuOpen(false)} />
-                <div className="absolute right-0 mt-2 w-60 z-40 rounded-xl border border-outline-variant/40 bg-surface-container-lowest shadow-lg py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => { setHeaderMenuOpen(false); setShowSetupGuide(true); }}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-on-surface hover:bg-surface-container cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[18px] text-on-surface-variant">menu_book</span>
-                    Meta setup guide
-                  </button>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setHeaderMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  tabIndex={-1}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setHeaderMenuOpen(false); }}
+                  className="absolute right-0 mt-2 w-60 z-40 rounded-xl border border-outline-variant/40 bg-surface-container-lowest shadow-lg py-1.5"
+                >
+                  {['localhost', '127.0.0.1'].includes(window.location.hostname) && (
+                    <button
+                      type="button"
+                      onClick={() => { setHeaderMenuOpen(false); setShowSetupGuide(true); }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-on-surface hover:bg-surface-container cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px] text-on-surface-variant">menu_book</span>
+                      Meta setup guide
+                    </button>
+                  )}
                   {uniqueAccounts.length > 0 && (
                     <>
-                      <div className="my-1.5 border-t border-outline-variant/30" />
+                      {['localhost', '127.0.0.1'].includes(window.location.hostname) && (
+                        <div className="my-1.5 border-t border-outline-variant/30" />
+                      )}
                       <button
                         type="button"
                         disabled={isRemovingAll}
@@ -597,7 +609,7 @@ export default function SocialAccounts() {
             <li>
               Under <strong>Facebook Login &rarr; Settings</strong>, add Valid OAuth Redirect URIs:{' '}
               <code className="px-2 py-0.5 rounded bg-surface-container text-primary font-mono text-[12px]">
-                http://localhost:5173/social-accounts
+                {`${window.location.origin}/social-accounts`}
               </code>
             </li>
             <li>
@@ -608,7 +620,7 @@ export default function SocialAccounts() {
               <pre className="mt-2 p-3 rounded-lg bg-surface-container-highest text-on-surface font-mono text-[12px] overflow-x-auto">
                 {`META_APP_ID=your_meta_app_id
 META_APP_SECRET=your_meta_app_secret
-META_REDIRECT_URI=http://localhost:5173/social-accounts`}
+META_REDIRECT_URI=${window.location.origin}/social-accounts`}
               </pre>
             </li>
           </ol>

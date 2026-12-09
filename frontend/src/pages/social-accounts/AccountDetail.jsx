@@ -673,9 +673,12 @@ export default function AccountDetail() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Quietly re-sync with Instagram/Facebook when the page opens, so follower/post counts are fresh and
-  // posts you deleted on Instagram disappear from Sent.
+  // Re-sync with Instagram/Facebook on mount only if the account hasn't been synced recently (> 5 min).
+  const lastSyncedAt = data?.account?.last_synced_at;
   useEffect(() => {
+    if (!data?.account) return undefined;
+    const lastMs = lastSyncedAt ? new Date(lastSyncedAt).getTime() : 0;
+    if (lastMs && Date.now() - lastMs < 5 * 60 * 1000) return undefined;
     let cancelled = false;
     socialService.syncAccount(id)
       .then((res) => {
@@ -685,7 +688,7 @@ export default function AccountDetail() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, Boolean(data?.account)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const acc = data?.account;
   const siblings = useMemo(() => accounts || [], [accounts]);

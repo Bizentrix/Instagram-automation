@@ -1409,7 +1409,11 @@ class HomeSummaryView(views.APIView):
             'total_comments': total_comments,
             'replied_comments': replied_comments,
             'recent_comments': recent_comments,
-            'automation_rules_count': AutomationRule.objects.filter(organization=org, is_active=True).count(),
+            'automation_rules_count': AutomationRule.objects.filter(
+                organization=org,
+                is_active=True,
+                action_type='dm_flow',
+            ).count(),
             'unread_notifications_count': Notification.objects.filter(organization=org, is_read=False).count(),
             'expiring_accounts_count': SocialAccountSerializer(channels, many=True).data and sum(1 for item in SocialAccountSerializer(channels, many=True).data if item.get('is_token_expired') or item.get('is_token_expiring_soon')),
             'next_queue_post': {

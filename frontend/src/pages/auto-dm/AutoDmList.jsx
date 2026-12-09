@@ -18,14 +18,18 @@ const FUNNEL = [
 export function GoLiveChecklist({ setup, defaultOpen = false, onRetry }) {
   const [open, setOpen] = useState(defaultOpen);
   if (!setup) return null;
-  const permErr = /permission|\(#10\)|\(#200\)|\(#3\)/i.test(setup.last_error || '');
+  const permErr = /permission|\(#10\)|\(#200\)|\(#3\)/i.test(setup.last_error || '')
+    || setup.messaging_permission_granted === false;
   const hookFail = setup.webhook_state === 'failed';
+  const tempPublic = Boolean(setup.public_address_temporary);
   const items = [
     {
-      done: Boolean(setup.public_base_url),
+      done: Boolean(setup.public_base_url) && !tempPublic,
       title: 'Public address for Instagram',
       body: setup.public_base_url
-        ? <>Automatic ✓ <code>{setup.public_base_url}</code></>
+        ? (tempPublic
+          ? <>Temporary tunnel active: <code>{setup.public_base_url}</code> (changes on restart — set <code>PUBLIC_BASE_URL</code> to your permanent domain for production).</>
+          : <>Automatic ✓ <code>{setup.public_base_url}</code></>)
         : <>Starts by itself when the backend starts (needs internet). If this stays empty, restart the backend.</>,
     },
     {
@@ -44,7 +48,9 @@ export function GoLiveChecklist({ setup, defaultOpen = false, onRetry }) {
       done: Boolean(setup.dm_ok) && !permErr,
       title: 'Meta allows SocialSync to send DMs',
       body: permErr
-        ? <>Meta blocked a DM: <i>{setup.last_error}</i>. In the Meta app add <b>instagram_manage_messages</b>, then reconnect the account once.</>
+        ? (setup.messaging_permission_granted === false && !setup.last_error
+          ? <>Connected Instagram account is missing <b>instagram_manage_messages</b> permission. Enable messaging in your Meta app and reconnect the account once.</>
+          : <>Meta blocked a DM: <i>{setup.last_error}</i>. In the Meta app add <b>instagram_manage_messages</b>, then reconnect the account once.</>)
         : setup.dm_ok
           ? <>Real DMs are being delivered ✓</>
           : <>{setup.last_error ? <>Last DM failed: <i>{setup.last_error}</i>. </> : 'Confirmed after the first real DM goes out. '} While your Meta app is in <b>Development</b> mode, only people added as

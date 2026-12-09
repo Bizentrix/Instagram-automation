@@ -211,13 +211,13 @@ export default function Dashboard() {
           { icon: 'monitoring', tile: '20 184 166', label: 'Insights', sub: 'Reach, likes, best time', go: () => navigate('/account-analytics') },
         ].map((q) => (
           <button key={q.label} type="button" onClick={q.go}
-            className="group flex items-center gap-3 p-3 rounded-2xl border border-outline-variant/35 bg-surface-container-lowest hover:border-primary/40 hover:shadow-sm transition-all text-left cursor-pointer">
-            <span className="icon-tile" style={{ '--tile': q.tile }}><span className="material-symbols-outlined">{q.icon}</span></span>
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold text-on-surface truncate">{q.label}</span>
-              <span className="block text-[11.5px] text-on-surface-variant truncate">{q.sub}</span>
+            className="group flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-2xl border border-outline-variant/35 bg-surface-container-lowest hover:border-primary/40 hover:shadow-sm transition-all text-left cursor-pointer min-w-0">
+            <span className="icon-tile shrink-0" style={{ '--tile': q.tile }}><span className="material-symbols-outlined">{q.icon}</span></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] sm:text-sm font-semibold text-on-surface leading-tight">{q.label}</span>
+              <span className="block text-[11px] sm:text-[11.5px] text-on-surface-variant truncate">{q.sub}</span>
             </span>
-            <span className="material-symbols-outlined text-[18px] text-outline ml-auto group-hover:text-primary group-hover:translate-x-0.5 transition-transform">chevron_right</span>
+            <span className="hidden sm:inline-flex material-symbols-outlined text-[18px] text-outline ml-auto group-hover:text-primary group-hover:translate-x-0.5 transition-transform">chevron_right</span>
           </button>
         ))}
       </div>

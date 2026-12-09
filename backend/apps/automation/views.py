@@ -510,6 +510,12 @@ class DMFlowSetupView(views.APIView):
         if request.query_params.get('retry') == '1' and base and is_workspace_admin(request.user):
             from .webhook_setup import register_in_background
             register_in_background(base)
+        real_accounts = [a for a in accounts if not _is_demo(a)]
+        ig_real = [a for a in real_accounts if a.platform == 'instagram']
+        messaging_perm_granted = bool(ig_real) and any(
+            any(p in (a.permissions or []) for p in ('instagram_manage_messages', 'instagram_business_manage_messages'))
+            for a in ig_real
+        )
         failed_runs = DMFlowRun.objects.filter(organization=org, stage='failed', is_test=False).order_by('-id')
         last_error = failed_runs.values_list('error', flat=True).first() or ''
         real_runs = DMFlowRun.objects.filter(organization=org, is_test=False).exclude(dm_sent_at__isnull=True)
@@ -518,6 +524,7 @@ class DMFlowSetupView(views.APIView):
         return Response({
             'demo_only': not has_real,
             'messaging_enabled': str(__import__('os').getenv('META_ENABLE_MESSAGING', 'False')).lower() in ('1', 'true', 'yes'),
+            'messaging_permission_granted': messaging_perm_granted if ig_real else True,
             'webhook_token_set': bool(getattr(_settings, 'META_WEBHOOK_VERIFY_TOKEN', '')),
             'public_base_url': base,
             'public_address_temporary': bool(getattr(_settings, 'PUBLIC_BASE_URL_IS_TEMPORARY', False)),

@@ -278,7 +278,9 @@ def fetch_comments_from_meta(account: SocialAccount, limit_posts: int = 15) -> l
             if author_id and author_id == ext_account_id:
                 continue
             if account.platform == 'instagram':
-                author_username = str(row.get('username') or frm.get('username') or 'instagram_user').strip()
+                author_username = str(
+                    row.get('username') or frm.get('username') or frm.get('name') or 'instagram_user'
+                ).strip()
                 author_name = author_username
                 ts_raw = row.get('timestamp')
                 is_hidden = bool(row.get('hidden', False))

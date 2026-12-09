@@ -137,19 +137,23 @@ STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_DIRS = []
 
+import sys as _sys
+_RUNNING_TESTS = len(_sys.argv) > 1 and _sys.argv[1] == 'test'
+
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 MEDIA_STORAGE_BACKEND = os.getenv('MEDIA_STORAGE_BACKEND', 'local').strip().lower()
 MEDIA_MAX_IMAGE_BYTES = int(os.getenv('MEDIA_MAX_IMAGE_BYTES', 15 * 1024 * 1024))
 MEDIA_MAX_VIDEO_BYTES = int(os.getenv('MEDIA_MAX_VIDEO_BYTES', 100 * 1024 * 1024))
 
-if MEDIA_STORAGE_BACKEND == 's3' and os.getenv('AWS_STORAGE_BUCKET_NAME'):
+if not _RUNNING_TESTS and MEDIA_STORAGE_BACKEND == 's3' and os.getenv('AWS_STORAGE_BUCKET_NAME'):
     AWS_ACCESS_KEY_ID = os.getenv('AWS_ACCESS_KEY_ID', '')
     AWS_SECRET_ACCESS_KEY = os.getenv('AWS_SECRET_ACCESS_KEY', '')
     AWS_STORAGE_BUCKET_NAME = os.getenv('AWS_STORAGE_BUCKET_NAME', '')
     AWS_S3_REGION_NAME = os.getenv('AWS_S3_REGION_NAME', 'us-east-1')
     AWS_S3_ENDPOINT_URL = os.getenv('AWS_S3_ENDPOINT_URL', '') or None
-    AWS_DEFAULT_ACL = 'public-read'
+    AWS_DEFAULT_ACL = os.getenv('AWS_DEFAULT_ACL', '').strip() or None
+    AWS_QUERYSTRING_AUTH = os.getenv('AWS_QUERYSTRING_AUTH', 'False').lower() in ('1', 'true', 'yes')
     STORAGES = {
         'default': {'BACKEND': 'storages.backends.s3.S3Storage'},
         'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
@@ -287,8 +291,13 @@ PUBLIC_BASE_URL = os.getenv('PUBLIC_BASE_URL', '').rstrip('/')
 # Demo Mode: on automatically when META_APP_ID/SECRET are empty. Set DEMO_MODE=False to disable.
 DEMO_MODE = os.getenv('DEMO_MODE', 'True')
 # Built-in AI fallback when GEMINI_API_KEY is empty (disabled while running the unit test suite)
-import sys as _sys
-_RUNNING_TESTS = len(_sys.argv) > 1 and _sys.argv[1] == 'test'
+if not _RUNNING_TESTS and not DEBUG and not PUBLIC_BASE_URL:
+    for _candidate_url in (FRONTEND_URL, META_REDIRECT_URI):
+        _parsed = urlparse((_candidate_url or '').strip())
+        _host = (_parsed.hostname or '').lower()
+        if _parsed.scheme == 'https' and _host and _host not in ('localhost', '127.0.0.1', '::1'):
+            PUBLIC_BASE_URL = f"{_parsed.scheme}://{_parsed.netloc}"
+            break
 AI_LOCAL_FALLBACK = (not _RUNNING_TESTS) and os.getenv('AI_LOCAL_FALLBACK', 'True') == 'True'
 if _RUNNING_TESTS:
     REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {'auth': '100000/min'}

@@ -122,15 +122,23 @@ def verify_state(state):
     except Exception:
         return None
 
+def _meta_setting(name: str, default: str = "") -> str:
+    """Read Meta config from Django settings first (respecting @override_settings('')), then env."""
+    val = getattr(settings, name, None)
+    if val is not None:
+        return str(val).strip()
+    return str(os.getenv(name, default) or "").strip()
+
+
 def is_meta_configured():
     """Check if Meta App ID and Secret are configured in settings."""
-    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
-    app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
+    app_id = _meta_setting("META_APP_ID")
+    app_secret = _meta_setting("META_APP_SECRET")
     return bool(app_id and app_secret)
 
 def get_instagram_unified_config_id() -> str:
     """Configuration ID of the Instagram API 'Unified login' configuration (META_INSTAGRAM_LOGIN_CONFIG_ID)."""
-    return (getattr(settings, "META_INSTAGRAM_LOGIN_CONFIG_ID", "") or os.getenv("META_INSTAGRAM_LOGIN_CONFIG_ID", "")).strip()
+    return _meta_setting("META_INSTAGRAM_LOGIN_CONFIG_ID")
 
 
 def fetch_unified_instagram_accounts(access_token):
@@ -184,8 +192,9 @@ def fetch_unified_instagram_accounts(access_token):
 
 def get_meta_oauth_url(platform="instagram", redirect_uri=None, user_id=None, org_id=None, scopes=None, custom_state=None):
     """Construct the official Meta OAuth authorization URL."""
-    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
-    base_redirect = redirect_uri or getattr(settings, "META_REDIRECT_URI", "") or "http://localhost:5173/social-accounts"
+    from urllib.parse import urlencode
+    app_id = _meta_setting("META_APP_ID")
+    base_redirect = (redirect_uri or _meta_setting("META_REDIRECT_URI") or "http://localhost:5173/social-accounts").strip()
     state = custom_state or generate_state(platform=platform, user_id=user_id, org_id=org_id)
 
     if not is_meta_configured():
@@ -203,19 +212,18 @@ def get_meta_oauth_url(platform="instagram", redirect_uri=None, user_id=None, or
     # Login URL Meta shows under Use cases -> Instagram API -> API setup with Unified login.
     unified_cfg = get_instagram_unified_config_id()
     if platform == 'instagram' and unified_cfg:
-        from urllib.parse import quote
-        oauth_url = (
-            "https://www.facebook.com/dialog/oauth?"
-            f"client_id={app_id}&"
-            f"config_id={quote(unified_cfg, safe='')}&"
-            "override_default_response_type=true&"
-            f"redirect_uri={quote(base_redirect, safe='')}&"
-            "response_type=code&"
+        params = [
+            ("client_id", app_id),
+            ("config_id", unified_cfg),
+            ("override_default_response_type", "true"),
+            ("redirect_uri", base_redirect),
+            ("response_type", "code"),
             # prompt=login shows Meta's "Continue with Facebook / Continue with Instagram" screen, so any
             # Instagram account can be logged in and connected - not only the ones in the business portfolio
-            "prompt=login&"
-            f"state={quote(state, safe='')}"
-        )
+            ("prompt", "login"),
+            ("state", state),
+        ]
+        oauth_url = f"https://www.facebook.com/dialog/oauth?{urlencode(params)}"
         return {
             "oauth_url": oauth_url,
             "is_configured": True,
@@ -225,35 +233,36 @@ def get_meta_oauth_url(platform="instagram", redirect_uri=None, user_id=None, or
             "login_type": "instagram_unified",
         }
 
-    env_scopes = (getattr(settings, "META_OAUTH_SCOPES", "") or os.getenv("META_OAUTH_SCOPES", "")).strip()
+    env_scopes = _meta_setting("META_OAUTH_SCOPES")
     target_scopes = scopes or (
         [x.strip() for x in env_scopes.split(',') if x.strip()] if env_scopes else LOGIN_SCOPES
     )
     scope_str = ",".join(target_scopes)
-    from urllib.parse import quote
 
     # Facebook Login for Business apps use a Configuration ID (set up in the Meta dashboard)
     # instead of a scope list. META_INSTAGRAM_CONFIG_ID overrides it for Instagram connects.
     # Configuration IDs are used only when META_USE_CONFIG_ID=True (plain scopes are the reliable default)
     use_config = str(os.getenv("META_USE_CONFIG_ID", "False")).strip().lower() == "true"
-    config_id = (getattr(settings, "META_CONFIG_ID", "") or os.getenv("META_CONFIG_ID", "")).strip() if use_config else ""
+    config_id = _meta_setting("META_CONFIG_ID") if use_config else ""
 
     if platform == 'instagram' and use_config:
-        config_id = (getattr(settings, "META_INSTAGRAM_CONFIG_ID", "") or os.getenv("META_INSTAGRAM_CONFIG_ID", "")).strip() or config_id
-    login_param = (
-        f"config_id={quote(config_id, safe='')}&override_default_response_type=true&"
-        if config_id
-        else f"scope={quote(scope_str, safe=',')}&"
-    )
-    oauth_url = (
-        f"{OAUTH_DIALOG_URL}?"
-        f"client_id={app_id}&"
-        f"redirect_uri={quote(base_redirect, safe='')}&"
-        f"{login_param}"
-        f"response_type=code&"
-        f"state={quote(state, safe='')}"
-        + ("" if config_id else "&auth_type=rerequest")
-    )
+        config_id = _meta_setting("META_INSTAGRAM_CONFIG_ID") or config_id
+
+    params = [
+        ("client_id", app_id),
+        ("redirect_uri", base_redirect),
+    ]
+    if config_id:
+        params.append(("config_id", config_id))
+        params.append(("override_default_response_type", "true"))
+    else:
+        params.append(("scope", scope_str))
+    params.append(("response_type", "code"))
+    params.append(("state", state))
+    if not config_id:
+        params.append(("auth_type", "rerequest"))
+
+    oauth_url = f"{OAUTH_DIALOG_URL}?{urlencode(params)}"
 
     return {
         "oauth_url": oauth_url,
@@ -269,9 +278,9 @@ def exchange_code_for_token(code, redirect_uri=None):
     Exchange authorization code for a short-lived token,
     then exchange it for a 60-day long-lived User Access Token.
     """
-    app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
-    app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
-    base_redirect = redirect_uri or getattr(settings, "META_REDIRECT_URI", "") or "http://localhost:5173/social-accounts"
+    app_id = _meta_setting("META_APP_ID")
+    app_secret = _meta_setting("META_APP_SECRET")
+    base_redirect = redirect_uri or _meta_setting("META_REDIRECT_URI") or "http://localhost:5173/social-accounts"
 
     # Step 1: Exchange code for short-lived token
     token_url = f"{GRAPH_API_BASE}/oauth/access_token"

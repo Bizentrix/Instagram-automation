@@ -216,3 +216,63 @@ class CreatePostRollbackTests(TestCase):
         })
         self.assertEqual(code, 400, body)
         self.assertEqual(Post.objects.count(), before)
+
+
+class AuditEnhancementRegressionTests(TestCase):
+    def test_auto_tunnel_skips_when_production_domain_configured(self):
+        from apps.scheduling import auto_tunnel
+        with override_settings(DEBUG=True, FRONTEND_URL='https://socialsync.bizentrix.com', PUBLIC_BASE_URL='', META_PUBLIC_MEDIA_BASE_URL=''):
+            self.assertTrue(auto_tunnel._has_production_domain())
+            self.assertFalse(auto_tunnel._enabled())
+        with override_settings(DEBUG=True, FRONTEND_URL='http://localhost:5173', META_REDIRECT_URI='http://localhost:5173/social-accounts', PUBLIC_BASE_URL='', META_PUBLIC_MEDIA_BASE_URL=''):
+            self.assertFalse(auto_tunnel._has_production_domain())
+            self.assertTrue(auto_tunnel._enabled())
+
+    def test_profile_organization_id_falls_back_to_membership(self):
+        from apps.accounts.serializers import UserSerializer
+        org, user = _org_with_owner('lambda')
+        data = UserSerializer(user).data
+        self.assertEqual(data['organization_id'], org.id)
+        self.assertEqual(data['organization'], org.name)
+
+    def test_home_summary_counts_only_dm_flow_rules(self):
+        from apps.automation.models import AutomationRule
+        org, user = _org_with_owner('mu')
+        AutomationRule.objects.create(
+            organization=org, name='Comment Filter', trigger_keyword='hi',
+            action_type='auto_reply', action_payload='hi', is_active=True,
+        )
+        AutomationRule.objects.create(
+            organization=org, name='Real DM Flow', trigger_keyword='guide',
+            action_type='dm_flow', action_payload='dm', is_active=True,
+        )
+        client = APIClient()
+        client.force_authenticate(user)
+        res = client.get('/api/social/home-summary/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['automation_rules_count'], 1)
+
+    def test_local_sentiment_and_analytics_inquiries(self):
+        from apps.ai_assistant.local_ai import local_sentiment
+        from apps.analytics.analytics_service import _aggregate_account_analytics
+        from apps.comments.models import Comment
+        self.assertEqual(local_sentiment('Congratulations ya 🎉👏👏'), 'positive')
+        self.assertEqual(local_sentiment('all the best ☺️☺️'), 'positive')
+        self.assertEqual(local_sentiment('What is the price?'), 'inquiry')
+
+        org, _ = _org_with_owner('nu')
+        acc = SocialAccount.objects.create(organization=org, platform='instagram', username='@nu', account_id='nu1')
+        Comment.objects.create(organization=org, social_account=acc, platform_comment_id='c1', content='Congrats 🎉', sentiment='positive')
+        Comment.objects.create(organization=org, social_account=acc, platform_comment_id='c2', content='Price please?', sentiment='inquiry')
+        today = timezone.now().date()
+        res = _aggregate_account_analytics(org, [acc], today - timedelta(days=7), today, today - timedelta(days=14), today - timedelta(days=8))
+        self.assertEqual(res['kpis']['inbound_inquiries'], 1)
+
+    @override_settings(META_APP_ID='12345', META_APP_SECRET='sec', META_INSTAGRAM_LOGIN_CONFIG_ID='', META_REDIRECT_URI='https://socialsync.bizentrix.com/social-accounts')
+    def test_meta_oauth_url_has_no_duplicate_query_params(self):
+        from urllib.parse import parse_qs, urlparse
+        from apps.social_accounts.meta_service import get_meta_oauth_url
+        info = get_meta_oauth_url(platform='facebook', user_id=1, org_id=1)
+        qs = parse_qs(urlparse(info['oauth_url']).query)
+        for key in ('client_id', 'redirect_uri', 'response_type', 'state'):
+            self.assertEqual(len(qs[key]), 1, f'Duplicate param {key}: {qs[key]}')

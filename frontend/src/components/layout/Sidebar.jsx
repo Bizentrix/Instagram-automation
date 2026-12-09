@@ -13,9 +13,9 @@ import StreakMenuButton from './StreakMenuButton';
 const PRIMARY_NAV_ITEMS = [
   { path: '/dashboard', label: 'Home', icon: 'space_dashboard', tile: '16 185 129', matchPaths: ['/dashboard'] },
   { path: '/social-accounts', label: 'Manage All Accounts', icon: 'group', tile: '59 130 246', showAccountBadge: true },
-  { path: '/create-post', label: 'Create Post', icon: 'add_photo_alternate', tile: '236 72 153', matchPaths: ['/create-post'] },
+  { path: '/create-post', label: 'Create Post', icon: 'add_photo_alternate', tile: '236 72 153', matchPaths: ['/create-post', '/ai-caption-generator'] },
   { path: '/ai-images', label: 'AI Image', icon: 'auto_awesome', tile: '168 85 247', matchPaths: ['/ai-images'] },
-  { path: '/content-library', label: 'Content Library', icon: 'photo_library', tile: '245 158 11', matchPaths: ['/content-library', '/ai-caption-generator'] },
+  { path: '/content-library', label: 'Content Library', icon: 'photo_library', tile: '245 158 11', matchPaths: ['/content-library'] },
   { path: '/calendar', label: 'Publish', icon: 'event_upcoming', tile: '14 165 233', showQueueBadge: true, matchPaths: ['/calendar', '/schedule-post'] },
   { path: '/comments-inbox', label: 'Community', icon: 'forum', tile: '99 102 241', matchPaths: ['/comments-inbox', '/ai-comment-assistant'] },
   { path: '/auto-dm', label: 'Auto DM', icon: 'bolt', tile: '234 88 12', matchPrefix: '/auto-dm' },

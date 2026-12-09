@@ -42,7 +42,7 @@ const METRIC_META = {
   engagement_rate: { icon: 'bolt', tone: 'text-amber-600 bg-amber-500/10', label: 'Engagement', hint: 'Share of viewers who reacted' },
   followers: { icon: 'group', tone: 'text-primary bg-primary/10', label: 'Followers', hint: 'Total people following you' },
   profile_visits: { icon: 'person_search', tone: 'text-emerald-600 bg-emerald-500/10', label: 'Profile visits', hint: 'People who opened your profile' },
-  inquiries: { icon: 'forum', tone: 'text-indigo-600 bg-indigo-500/10', label: 'Messages & contacts', hint: 'DMs, calls and emails from your profile' },
+  inquiries: { icon: 'forum', tone: 'text-indigo-600 bg-indigo-500/10', label: 'Comment inquiries', hint: 'Questions and lead comments on your posts' },
   ctr: { icon: 'ads_click', tone: 'text-orange-600 bg-orange-500/10', label: 'Link clicks', hint: 'Visitors who tapped your profile link' },
 };
 

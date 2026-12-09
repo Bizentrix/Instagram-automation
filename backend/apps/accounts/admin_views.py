@@ -25,7 +25,7 @@ USERNAME_RE = re.compile(r'^[\w.@+-]{3,150}$')
 
 
 def _role_label(db_role):
-    return 'admin' if db_role == 'owner' else 'member'
+    return 'admin' if db_role in ('owner', 'admin') else 'member'
 
 
 def _account_payload(acc):
@@ -49,7 +49,7 @@ def _org_accounts(org):
 
 def _member_payload(member, request_user):
     u = member.user
-    is_admin = member.role == 'owner'
+    is_admin = member.role in ('owner', 'admin')
     return {
         'id': u.id,
         'name': (f'{u.first_name} {u.last_name}'.strip() or u.username),
@@ -68,7 +68,7 @@ def _member_payload(member, request_user):
 
 
 def _admin_count(org, exclude_user_id=None):
-    qs = TeamMember.objects.filter(organization=org, role='owner', user__is_active=True)
+    qs = TeamMember.objects.filter(organization=org, role__in=('owner', 'admin'), user__is_active=True)
     if exclude_user_id:
         qs = qs.exclude(user_id=exclude_user_id)
     return qs.count()

@@ -461,18 +461,29 @@ def generate_ai_captions(
     seed=None,
 ):
     if not _gemini_configured():
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            raise GeminiConfigError(
+                'GEMINI_API_KEY is not configured in backend/.env. Set a valid Google Gemini API key to generate AI captions.'
+            )
         from .local_ai import local_captions
         return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
 
-    # If Gemini is cooling down or unconfigured, fall back instantly without latency
+    # If Gemini is cooling down and local fallback is enabled, fall back instantly without latency
     global _LAST_GEMINI_FAILURE
-    if time.time() - _LAST_GEMINI_FAILURE < _CIRCUIT_COOLDOWN_SECONDS:
+    if getattr(settings, 'AI_LOCAL_FALLBACK', True) and (time.time() - _LAST_GEMINI_FAILURE < _CIRCUIT_COOLDOWN_SECONDS):
         from .local_ai import local_captions
         return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
 
     try:
         client = get_gemini_client()
+    except GeminiConfigError:
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            raise
+        from .local_ai import local_captions
+        return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
     except Exception:
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            raise
         from .local_ai import local_captions
         return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
 
@@ -537,6 +548,8 @@ Every viral_score must be an integer 1-100 and hashtags an array of 4-6 clean ha
         raw_text = _strip_code_fence(getattr(response, 'text', '') or '')
         parsed = json.loads(raw_text)
     except Exception as exc:
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            _handle_gemini_exception(exc, 'Gemini caption generation failed')
         from .local_ai import local_captions
         return local_captions(topic=topic, tone=tone, platform=platform, brand_voice_settings=brand_voice_settings, media_kind=media_kind, seed=seed)
 
@@ -584,6 +597,10 @@ def generate_comment_reply(
     sentiment='',
 ):
     if not _gemini_configured():
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            raise GeminiConfigError(
+                'GEMINI_API_KEY is not configured in backend/.env. Set a valid Google Gemini API key to generate AI replies.'
+            )
         from .local_ai import local_reply
         return local_reply(comment_text, author_name=author_name, sentiment=sentiment, post_title=post_title)
     client = get_gemini_client()
@@ -637,6 +654,10 @@ def classify_comment_sentiment(comment_text: str) -> str:
         return 'neutral'
 
     if not _gemini_configured():
+        if not getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            raise GeminiConfigError(
+                'GEMINI_API_KEY is not configured in backend/.env. Set a valid Google Gemini API key to classify sentiment.'
+            )
         from .local_ai import local_sentiment
         return local_sentiment(clean_text)
     client = get_gemini_client()

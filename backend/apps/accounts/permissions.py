@@ -45,7 +45,7 @@ def resolve_user_organization(user):
 
 # --- Workspace admin vs. member access -------------------------------------
 
-ADMIN_ROLES = ('owner',)
+ADMIN_ROLES = ('owner', 'admin')
 
 
 def get_membership(user):
