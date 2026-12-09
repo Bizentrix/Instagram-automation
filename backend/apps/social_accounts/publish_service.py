@@ -642,18 +642,39 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
         }
         payload.update(extras or {})
 
-    c_resp = _meta_request_with_retry('POST', container_url, data=payload, retry_delays=retry_delays, timeout=25)
-    container_id = c_resp.get('id')
+    # Step 1: Create Container (or reuse an already-finished container after a worker restart)
+    container_id = ''
+    finished = False
+    existing_cid = getattr(post_target, 'container_id', '') if post_target is not None else ''
+    if existing_cid:
+        try:
+            probe = _meta_request_with_retry(
+                'GET',
+                f"{graph_base(account)}/{existing_cid}",
+                params={'fields': 'status_code,status', 'access_token': token},
+                retry_delays=(0,),
+                timeout=15,
+            )
+            probe_status = (probe.get('status_code') or '').upper()
+            if probe_status in ('FINISHED', 'PUBLISHED'):
+                container_id = existing_cid
+                finished = True
+        except Exception:  # noqa: BLE001
+            container_id = ''
+
     if not container_id:
-        raise MetaPublishError("Instagram did not return a media container ID.", retryable=True)
+        c_resp = _meta_request_with_retry('POST', container_url, data=payload, retry_delays=retry_delays, timeout=25)
+        container_id = c_resp.get('id')
+        if not container_id:
+            raise MetaPublishError("Instagram did not return a media container ID.", retryable=True)
 
-    if post_target is not None:
-        post_target.container_id = container_id
-        post_target.save(update_fields=['container_id', 'updated_at'])
+        if post_target is not None:
+            post_target.container_id = container_id
+            post_target.save(update_fields=['container_id', 'updated_at'])
 
-    if resumable_path:
-        upload_uri = c_resp.get('uri') or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_API_VERSION}/{container_id}"
-        _upload_resumable_video(upload_uri, token, resumable_path)
+        if resumable_path:
+            upload_uri = c_resp.get('uri') or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_API_VERSION}/{container_id}"
+            _upload_resumable_video(upload_uri, token, resumable_path)
 
     # Step 2: Poll container status until FINISHED (videos take longer to process)
     effective_poll_delays = poll_delays
@@ -663,9 +684,8 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
         )
 
     status_url = f"{graph_base(account)}/{container_id}"
-    finished = False
     last_status = ''
-    for wait_sec in effective_poll_delays:
+    for wait_sec in ([] if finished else effective_poll_delays):
         s_resp = _meta_request_with_retry(
             'GET',
             status_url,

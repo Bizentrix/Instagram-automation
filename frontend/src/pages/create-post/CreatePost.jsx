@@ -860,16 +860,25 @@ export default function CreatePost() {
       setDraftId(null); // the draft is now a scheduled/published post
 
       if (dispatchType === 'now') {
-        const firstResult = res?.results?.[0];
+        const results = res?.results || [];
+        const failedResults = results.filter((r) => !r.success);
+        const firstResult = results.find((r) => r.success) || results[0];
         setPublishedResult({
           targets: targetNames.join(', '),
           permalink: firstResult?.permalink,
-          postCount: res?.results?.length || targetAccountIds.length,
+          postCount: results.filter((r) => r.success).length || targetAccountIds.length,
           summary: res?.message,
         });
-        setStatusTone('success');
-        setStatusMessage(res?.message || `Published to ${targetNames.join(', ')}!`);
-        showToast(res?.message || `Published to ${targetNames.join(', ')}!`, 'success');
+        if (failedResults.length > 0) {
+          const failSummary = failedResults.map((r) => `${r.account || r.platform || 'Channel'}: ${r.error || 'Failed'}`).join(' | ');
+          setStatusTone('error');
+          setStatusMessage(`${res?.message || 'Partially published.'} Failed: ${failSummary}`);
+          showToast(`Some channels failed: ${failSummary}`, 'error');
+        } else {
+          setStatusTone('success');
+          setStatusMessage(res?.message || `Published to ${targetNames.join(', ')}!`);
+          showToast(res?.message || `Published to ${targetNames.join(', ')}!`, 'success');
+        }
       } else {
         const confirmMsg =
           res?.confirmation?.confirmation_message ||

@@ -294,3 +294,35 @@ class AuditEnhancementRegressionTests(TestCase):
         res = client.get('/api/automation/dm-flows/setup/')
         self.assertEqual(res.status_code, 200)
         self.assertFalse(res.data['messaging_permission_granted'])
+
+    def test_instagram_publish_reuses_finished_container_id(self):
+        from apps.content.models import Post, PostTarget
+        from apps.social_accounts.publish_service import _publish_instagram
+        org, _ = _org_with_owner('omicron')
+        acc = SocialAccount.objects.create(
+            organization=org, platform='instagram', username='@ig_reuse',
+            account_id='17841400002', connection_source='meta_oauth',
+            access_token='real_live_token_456', is_active=True, status='active',
+        )
+        post = Post.objects.create(organization=org, title='Reel', caption_text='Test', post_type='reel')
+        target = PostTarget.objects.create(
+            organization=org, post=post, account=acc, status='publishing', container_id='18137928571827796',
+        )
+        with mock.patch('apps.social_accounts.publish_service._meta_request_with_retry') as req, \
+                mock.patch('apps.social_accounts.publish_service.requests.get') as rget:
+            req.side_effect = [
+                {'id': '18137928571827796', 'status_code': 'FINISHED'},
+                {'id': '17999999999'},
+            ]
+            rget.return_value.status_code = 200
+            rget.return_value.json.return_value = {'permalink': 'https://www.instagram.com/reel/xyz/'}
+            pid, link = _publish_instagram(
+                acc, 'real_live_token_456', 'Test', 'https://example.com/v.mp4', 'reel', target,
+            )
+        self.assertEqual(pid, '17999999999')
+        self.assertEqual(link, 'https://www.instagram.com/reel/xyz/')
+        # Did not POST a duplicate container; called GET on existing container, then POST media_publish
+        self.assertEqual(req.call_count, 2)
+        self.assertEqual(req.call_args_list[0].args[0], 'GET')
+        self.assertEqual(req.call_args_list[1].args[0], 'POST')
+        self.assertIn('/media_publish', req.call_args_list[1].args[1])
