@@ -276,3 +276,21 @@ class AuditEnhancementRegressionTests(TestCase):
         qs = parse_qs(urlparse(info['oauth_url']).query)
         for key in ('client_id', 'redirect_uri', 'response_type', 'state'):
             self.assertEqual(len(qs[key]), 1, f'Duplicate param {key}: {qs[key]}')
+
+    def test_dm_flow_setup_works_with_real_instagram_account_and_scopes(self):
+        from apps.social_accounts.models import OAuthCredential
+        org, user = _org_with_owner('xi')
+        acc = SocialAccount.objects.create(
+            organization=org, platform='instagram', username='@real_ig',
+            account_id='17841400001', connection_source='meta_oauth',
+            access_token='real_live_token_123', is_active=True, status='active',
+        )
+        OAuthCredential.objects.create(
+            organization=org, social_account=acc, access_token='real_live_token_123',
+            scopes=['instagram_basic', 'instagram_content_publish'],
+        )
+        client = APIClient()
+        client.force_authenticate(user)
+        res = client.get('/api/automation/dm-flows/setup/')
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.data['messaging_permission_granted'])

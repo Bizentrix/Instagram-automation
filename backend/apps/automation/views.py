@@ -501,7 +501,7 @@ class DMFlowSetupView(views.APIView):
 
     def get(self, request):
         org = resolve_user_organization(request.user)
-        accounts = SocialAccount.objects.filter(organization=org, is_active=True)
+        accounts = SocialAccount.objects.filter(organization=org, is_active=True).select_related('oauth_credential')
         has_real = any(not _is_demo(a) for a in accounts)
         base = getattr(_settings, 'PUBLIC_BASE_URL', '')
         from .webhook_setup import STATUS as hook
@@ -512,8 +512,12 @@ class DMFlowSetupView(views.APIView):
             register_in_background(base)
         real_accounts = [a for a in accounts if not _is_demo(a)]
         ig_real = [a for a in real_accounts if a.platform == 'instagram']
+        def _account_scopes(acc):
+            cred = getattr(acc, 'oauth_credential', None)
+            return (cred.scopes if cred and cred.scopes else []) or []
+
         messaging_perm_granted = bool(ig_real) and any(
-            any(p in (a.permissions or []) for p in ('instagram_manage_messages', 'instagram_business_manage_messages'))
+            any(p in _account_scopes(a) for p in ('instagram_manage_messages', 'instagram_business_manage_messages'))
             for a in ig_real
         )
         failed_runs = DMFlowRun.objects.filter(organization=org, stage='failed', is_test=False).order_by('-id')
