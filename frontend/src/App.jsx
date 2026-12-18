@@ -18,6 +18,8 @@ const AutoDmBuilder = lazy(() => import('./pages/auto-dm/AutoDmBuilder'));
 const ContentLibrary = lazy(() => import('./pages/content-library/ContentLibrary'));
 const CreatePost = lazy(() => import('./pages/create-post/CreatePost'));
 const AiImageStudio = lazy(() => import('./pages/ai-images/AiImageStudio'));
+const ContentFactory = lazy(() => import('./pages/factory/ContentFactory'));
+const ApprovalsQueue = lazy(() => import('./pages/approvals/ApprovalsQueue'));
 const AiCaptionGenerator = lazy(() => import('./pages/ai-caption/AiCaptionGenerator'));
 const ContentCalendar = lazy(() => import('./pages/calendar/ContentCalendar'));
 const SchedulePost = lazy(() => import('./pages/scheduling/SchedulePost'));
@@ -69,6 +71,8 @@ export default function App() {
               <Route path="/social-accounts" element={<SocialAccounts />} />
               <Route path="/accounts/:id" element={<AccountDetail />} />
               <Route path="/ai-images" element={<AiImageStudio />} />
+              <Route path="/factory" element={<ContentFactory />} />
+              <Route path="/approvals" element={<ApprovalsQueue />} />
               <Route path="/auto-dm" element={<AutoDmList />} />
               <Route path="/auto-dm/new" element={<AutoDmBuilder />} />
               <Route path="/auto-dm/:id" element={<AutoDmBuilder />} />

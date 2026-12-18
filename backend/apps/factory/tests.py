@@ -1,0 +1,269 @@
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+
+from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from apps.accounts.models import BrandVoiceSettings, Organization, TeamMember, UserProfile
+from apps.analytics.models import PostInsightSnapshot
+from apps.content.approval_service import (
+    approve_post,
+    check_publish_guardrails,
+    compute_post_approval_hash,
+    invalidate_approval_if_changed,
+)
+from apps.content.models import GooglePhotosConnection, MediaAsset, Post, PostMedia, PostTarget
+from apps.scheduling.models import ScheduledJob, ScheduledPost
+from apps.scheduling.tasks import execute_scheduled_job
+from apps.social_accounts.models import SocialAccount
+
+from .learning_service import run_weekly_learning_loop
+from .models import ContentLesson, ContentPipelineItem, TrendTopic
+from .trend_service import calculate_trend_score, refresh_trends_for_org
+from .video_pipeline import _compute_keep_segments
+
+
+def _mock_resp(payload=None, status_code=200, content=b''):
+    r = MagicMock()
+    r.status_code = status_code
+    r.json.return_value = payload if payload is not None else {}
+    r.content = content or (b'{}' if payload is not None else b'')
+    r.text = str(payload or '')
+    return r
+
+
+@override_settings(AI_IMAGE_INLINE=True, CELERY_TASK_ALWAYS_EAGER=True)
+class ContentFactoryAndApprovalsTests(APITestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name='Factory Org', slug='factory-org', timezone='Asia/Kolkata')
+        self.admin = User.objects.create_user(username='f_admin', email='fa@example.com', password='Password123!')
+        UserProfile.objects.create(user=self.admin, organization=self.org, role='Owner')
+        TeamMember.objects.create(organization=self.org, user=self.admin, role='owner')
+
+        self.editor = User.objects.create_user(username='f_editor', email='fe@example.com', password='Password123!')
+        UserProfile.objects.create(user=self.editor, organization=self.org, role='Editor')
+        TeamMember.objects.create(organization=self.org, user=self.editor, role='editor')
+
+        self.ig = SocialAccount.objects.create(
+            organization=self.org,
+            platform='instagram',
+            account_id='ig_fac_1',
+            external_id='ig_fac_1',
+            username='@factory_ig',
+            access_token='EAAG_TOK',
+            token_expires_at=timezone.now() + timedelta(days=30),
+            timezone='Asia/Kolkata',
+            status='active',
+            is_active=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+
+    def test_trend_scoring_and_source_link_rule(self):
+        score_high, bd = calculate_trend_score(story_count=5, recent_6h_count=4, site_count=4, tech_points=250, age_hours=1.5)
+        score_low, _ = calculate_trend_score(story_count=1, recent_6h_count=0, site_count=1, tech_points=0, age_hours=20.0)
+        self.assertGreater(score_high, 80)
+        self.assertLess(score_low, 30)
+        self.assertIn('velocity_multiplier', bd)
+
+        rss_payload = (
+            b'<?xml version="1.0"?><rss version="2.0"><channel><title>News</title>'
+            b'<item><title>AI Agents Replace Manual QA Workflows</title><link>https://example.com/ai-qa</link><description>Big shift</description></item>'
+            b'<item><title>No Link Topic Should Drop</title><description>Missing URL</description></item>'
+            b'</channel></rss>'
+        )
+        with patch('apps.factory.trend_service.requests.get') as mget:
+            mget.return_value = _mock_resp(content=rss_payload, status_code=200)
+            mget.return_value.json.return_value = []
+            created = refresh_trends_for_org(self.org, limit=5)
+
+        self.assertTrue(len(created) >= 1)
+        self.assertTrue(all(t.source_url.startswith('http') for t in created))
+        # Promote top trend
+        res = self.client.post(f'/api/factory/trends/{created[0].id}/promote/', {'target_format': 'reel'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data['source_url'], created[0].source_url)
+
+    def test_script_studio_generates_short_hooks_and_uses_voice_samples_and_lessons(self):
+        BrandVoiceSettings.objects.create(
+            organization=self.org,
+            tone='Direct & Builder-first',
+            sample_scripts=['Stop wasting hours on manual edits. Here is the 3-step pipeline I run daily.'],
+        )
+        ContentLesson.objects.create(
+            organization=self.org,
+            lesson_text='Always put the concrete result in the first 3 seconds.',
+            metric_focus='hook_3s',
+            evidence_count=3,
+            is_active=True,
+        )
+        item = ContentPipelineItem.objects.create(
+            organization=self.org,
+            created_by=self.admin,
+            title='Open Source Video Pipeline Launch',
+            source_url='https://example.com/pipeline',
+            target_format='reel',
+        )
+        with patch('apps.factory.script_service._gemini_configured', return_value=False):
+            res = self.client.post(f'/api/factory/items/{item.id}/generate-script/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data['hooks']), 3)
+        for h in res.data['hooks']:
+            self.assertLess(len(h['text'].split()), 12)
+        self.assertIn('[WHAT THE VIEWER SEES]', res.data['body_script'])
+        self.assertTrue(len(res.data['lessons_applied']) >= 1)
+
+    def test_google_photos_picker_raw_import_and_attach_to_pipeline(self):
+        GooglePhotosConnection.objects.create(
+            organization=self.org,
+            user=self.admin,
+            google_email='creator@gmail.com',
+            access_token='ya29.test-token',
+            refresh_token='1//refresh-token',
+            token_expires_at=timezone.now() + timedelta(hours=1),
+            status='connected',
+        )
+        item = ContentPipelineItem.objects.create(
+            organization=self.org,
+            created_by=self.admin,
+            title='Morning Demo Clip',
+            target_format='reel',
+        )
+        with patch('apps.content.google_photos_service.requests.post') as mpost:
+            mpost.return_value = _mock_resp({'id': 'sess_123', 'pickerUri': 'https://photos.google.com/picker/sess_123'})
+            sres = self.client.post('/api/content/google-photos/sessions/', {}, format='json')
+        self.assertEqual(sres.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(sres.data['session_id'], 'sess_123')
+
+        with patch('apps.content.google_photos_service.requests.get') as mget, \
+             patch('apps.content.google_photos_service.requests.delete') as mdel, \
+             patch('apps.content.google_photos_service.process_video_file', return_value={
+                 'width': 1080, 'height': 1920, 'duration_seconds': 32.5, 'duration': '0:32',
+                 'thumbnail_bytes': b'thumb', 'frames_bytes': [],
+             }):
+            mget.side_effect = [
+                _mock_resp({'mediaItems': [{
+                    'id': 'gp_item_1',
+                    'type': 'VIDEO',
+                    'mediaFile': {
+                        'filename': 'raw_clip.mp4',
+                        'mimeType': 'video/mp4',
+                        'baseUrl': 'https://lh3.googleusercontent.com/raw1',
+                    },
+                }]}),
+                _mock_resp(content=b'FAKE_MP4_BYTES_012345', status_code=200),
+            ]
+            mdel.return_value = _mock_resp({}, status_code=200)
+            ires = self.client.post('/api/content/google-photos/sessions/sess_123/import/', {
+                'pipeline_item_id': item.id,
+            }, format='json')
+
+        self.assertEqual(ires.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(ires.data['imported_count'], 1)
+        self.assertEqual(ires.data['assets'][0]['source'], 'google_photos')
+        self.assertTrue(ires.data['assets'][0]['is_raw'])
+        # Verified =dv downloaded with Bearer token
+        download_call = mget.call_args_list[1]
+        self.assertTrue(download_call.args[0].endswith('=dv'))
+        self.assertEqual(download_call.kwargs['headers']['Authorization'], 'Bearer ya29.test-token')
+        item.refresh_from_db()
+        self.assertEqual(item.status, 'footage')
+        self.assertIsNotNone(item.raw_media)
+
+    def test_keep_segments_protects_word_edges(self):
+        segs = _compute_keep_segments(10.0, [(2.0, 4.0), (7.0, 8.5)], pad=0.12)
+        self.assertEqual(len(segs), 3)
+        self.assertEqual(segs[0], (0.0, 2.12))
+        self.assertEqual(segs[1], (3.88, 7.12))
+        self.assertEqual(segs[2], (8.38, 10.0))
+
+    def test_in_app_approval_sha256_lock_pause_daily_cap_and_quiet_hours(self):
+        asset = MediaAsset.objects.create(
+            organization=self.org, uploaded_by=self.admin, filename='ok.mp4', file_type='video',
+            external_url='https://cdn.example.com/ok.mp4',
+        )
+        # 1. Pipeline submit -> enters pending_approval
+        item = ContentPipelineItem.objects.create(
+            organization=self.org, created_by=self.admin, title='Safe Post',
+            caption='Original caption', edited_media=asset, target_account_ids=[self.ig.id],
+        )
+        sres = self.client.post(f'/api/factory/items/{item.id}/submit-approval/', {
+            'account_ids': [self.ig.id],
+            'scheduled_time': (timezone.now() + timedelta(days=1)).isoformat(),
+        }, format='json')
+        self.assertEqual(sres.status_code, status.HTTP_200_OK)
+        post = Post.objects.get(pk=sres.data['post']['post_id'])
+        self.assertEqual(post.status, 'pending_approval')
+
+        # 2. Non-admin cannot approve
+        self.client.force_authenticate(user=self.editor)
+        unauth = self.client.post(f'/api/posts/{post.id}/approve/', {}, format='json')
+        self.assertEqual(unauth.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 3. Admin approves -> SHA-256 lock stamped
+        self.client.force_authenticate(user=self.admin)
+        ares = self.client.post(f'/api/posts/{post.id}/approve/', {}, format='json')
+        self.assertEqual(ares.status_code, status.HTTP_200_OK)
+        post.refresh_from_db()
+        self.assertEqual(post.status, 'scheduled')
+        self.assertEqual(post.approval_hash, compute_post_approval_hash(post))
+
+        # 4. Tampering / editing caption invalidates lock back to pending_approval
+        pres = self.client.patch(f'/api/posts/{post.id}/', {'caption': 'Edited after OK!'}, format='json')
+        self.assertEqual(pres.status_code, status.HTTP_200_OK)
+        post.refresh_from_db()
+        self.assertEqual(post.status, 'pending_approval')
+        self.assertEqual(post.approval_hash, '')
+
+        # Re-approve & test Global Pause Kill Switch
+        approve_post(post, self.admin)
+        self.client.patch('/api/auth/safety/', {'publishing_paused': True}, format='json')
+        self.org.refresh_from_db()
+        allowed, reason, defer_dt = check_publish_guardrails(post, self.ig, self.org)
+        self.assertFalse(allowed)
+        self.assertIn('paused', reason.lower())
+        self.assertIsNotNone(defer_dt)
+
+        # Unpause and test Daily Cap = 2
+        self.org.publishing_paused = False
+        self.org.max_posts_per_day = 2
+        self.org.save()
+        for idx in range(2):
+            p_done = Post.objects.create(organization=self.org, title=f'Done {idx}', caption_text='x', status='published')
+            PostTarget.objects.create(
+                organization=self.org, post=p_done, account=self.ig,
+                status='published', published_at=timezone.now(),
+            )
+        allowed2, reason2, defer2 = check_publish_guardrails(post, self.ig, self.org, is_manual_now=False)
+        self.assertFalse(allowed2)
+        self.assertIn('Daily cap', reason2)
+        self.assertIsNotNone(defer2)
+
+    def test_weekly_learning_loop_and_3_reels_lesson_promotion(self):
+        # Create 3 Strong posts (>1.5x reach) + 1 low post so avg is ~1000 and strong posts >= 1500
+        reaches = [2000, 1900, 1800, 200, 300, 400]
+        for idx, reach_val in enumerate(reaches):
+            p = Post.objects.create(
+                organization=self.org, title=f'Reel {idx}', caption_text='c', post_type='reel',
+                status='published', scheduled_at=timezone.now() - timedelta(days=3 + idx),
+            )
+            pt = PostTarget.objects.create(
+                organization=self.org, post=p, account=self.ig, status='published',
+                published_at=timezone.now() - timedelta(days=3 + idx),
+            )
+            PostInsightSnapshot.objects.create(
+                organization=self.org, account=self.ig, post=p, post_target=pt,
+                snapshot_date=(timezone.now() - timedelta(days=2)).date(),
+                reach=reach_val, impressions=reach_val, likes=reach_val // 20, saves=10, shares=5,
+            )
+
+        res = self.client.post('/api/factory/weekly-loop/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        live = res.data['live']
+        self.assertEqual(live['reels_analyzed'], 6)
+        self.assertIsNotNone(live['promoted_lesson'])
+        self.assertTrue(live['promoted_lesson']['is_active'])
+        self.assertTrue(ContentLesson.objects.filter(organization=self.org, is_active=True).exists())

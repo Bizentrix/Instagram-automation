@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     'apps.reports.apps.ReportsConfig',
     'apps.notifications.apps.NotificationsConfig',
     'apps.ai_images.apps.AiImagesConfig',
+    'apps.factory.apps.FactoryConfig',
 ]
 
 MIDDLEWARE = [
@@ -307,6 +308,11 @@ AUTOMATION_ACCOUNT_MAX_ACTIONS_PER_HOUR = int(os.getenv('AUTOMATION_ACCOUNT_MAX_
 # Optional: Instagram Login with Instagram API (uses https://www.instagram.com/oauth/authorize)
 INSTAGRAM_APP_ID = os.getenv('INSTAGRAM_APP_ID', '')
 INSTAGRAM_APP_SECRET = os.getenv('INSTAGRAM_APP_SECRET', '')
+
+# Google Photos Picker API (RAW footage & photos selection)
+GOOGLE_PHOTOS_CLIENT_ID = os.getenv('GOOGLE_PHOTOS_CLIENT_ID', '')
+GOOGLE_PHOTOS_CLIENT_SECRET = os.getenv('GOOGLE_PHOTOS_CLIENT_SECRET', '')
+GOOGLE_PHOTOS_REDIRECT_URI = os.getenv('GOOGLE_PHOTOS_REDIRECT_URI', '')
 
 CELERY_BEAT_SCHEDULE = {
     'process-due-scheduled-jobs': {

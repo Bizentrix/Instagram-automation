@@ -415,6 +415,9 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
     scheduled_time_str = data.get('scheduled_time') or data.get('scheduled_at')
     mode, dispatch_type = normalize_dispatch_mode(raw_mode, raw_dispatch, scheduled_time_str)
 
+    if mode == 'now' and getattr(org, 'publishing_paused', False):
+        return {'error': 'Workspace publishing is paused (Global Pause Switch is active). Save as draft or resume publishing first.'}, 400
+
     post_id = data.get('post_id')
     caption = (data.get('caption') or data.get('caption_text') or '').strip()
     title = (data.get('title') or '').strip() or (caption.split('\n')[0][:60] if caption else 'SocialSync Post')
@@ -601,12 +604,29 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
             )
             created_jobs.append(job)
 
+    from apps.content.approval_service import compute_post_approval_hash, submit_post_for_approval
+    needs_approval = bool(data.get('submit_for_approval')) or (
+        mode == 'schedule'
+        and getattr(org, 'require_post_approval', False)
+        and not bool(data.get('bypass_approval'))
+    )
+    if mode != 'draft':
+        if needs_approval:
+            submit_post_for_approval(post, actor=user, notify_admins=True)
+        elif mode == 'schedule':
+            # Stamp approval hash when scheduled without explicit gate (or admin bypass) so edits can still be detected.
+            if data.get('auto_approve_hash') or getattr(org, 'require_post_approval', False):
+                post.approval_hash = compute_post_approval_hash(post)
+                post.approved_by = user if user and getattr(user, 'is_authenticated', False) else None
+                post.approved_at = timezone.now()
+                post.save(update_fields=['approval_hash', 'approved_by', 'approved_at', 'updated_at'])
+
     results = []
-    if mode == 'now':
+    if mode == 'now' and not needs_approval:
         results = execute_scheduled_dispatch(schedule, media_url=resolved_media_url)
         schedule.refresh_from_db()
         post.refresh_from_db()
-    elif not getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False):
+    elif mode != 'now' and not needs_approval and not getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False):
         try:
             task = publish_scheduled_post_task.apply_async((schedule.id,), eta=scheduled_dt)
             schedule.celery_task_id = task.id
@@ -621,11 +641,13 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
     payload.update({
         'mode': mode,
         'post_id': post.id,
+        'post_status': post.status,
+        'pending_approval': post.status == 'pending_approval',
         'schedule_id': schedule.id,
         'confirmation': confirmation,
         'scheduled_job_ids': [j.id for j in created_jobs],
     })
-    if mode == 'now':
+    if mode == 'now' and not needs_approval:
         payload['results'] = results
         any_ok = any(r.get('success') for r in results)
         payload['success'] = any_ok

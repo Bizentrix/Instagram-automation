@@ -401,13 +401,17 @@ def run_autopilot(kit: BrandKit, force: bool = False) -> dict:
     if not force and not autopilot_due(kit):
         return {'skipped': True}
     org = kit.organization
+    if getattr(org, 'publishing_paused', False):
+        return {'skipped': True, 'reason': 'Workspace publishing is paused (Global Pause Switch is active).'}
     user = kit.autopilot_user
     kit.autopilot_last_run = timezone.now()
+    require_ok = bool(getattr(kit, 'autopilot_require_approval', False) or getattr(org, 'require_post_approval', False))
     try:
         gset = generate(org, user, {'mode': kit.autopilot_mode, 'source': 'news', 'takeaways': 1,
                                     'include_outro': True, 'size': kit.default_size, 'auto': True})
-        payload, code = create_post_and_dispatch(org, user, {
-            'mode': 'now',
+        dispatch_payload = {
+            'mode': 'schedule' if require_ok else 'now',
+            'submit_for_approval': require_ok,
             'title': gset.title[:60],
             'caption': gset.caption,
             'media_id': gset.media_ids[0],
@@ -415,13 +419,16 @@ def run_autopilot(kit: BrandKit, force: bool = False) -> dict:
             'account_ids': list(kit.autopilot_account_ids),
             'format_type': 'feed',
             'timezone': org.timezone or 'UTC',
-        })
+        }
+        payload, code = create_post_and_dispatch(org, user, dispatch_payload)
         if code >= 400:
             raise GenerateError(payload.get('error') or 'Posting failed.')
         gset.post_id = payload.get('post_id') or payload.get('id')
         gset.save(update_fields=['post_id'])
-        kit.autopilot_last_status = f'Posted "{gset.title[:120]}"'
-        result = {'ok': True, 'set_id': gset.id, 'title': gset.title}
+        kit.autopilot_last_status = (
+            f'Queued for Approval "{gset.title[:110]}"' if require_ok else f'Posted "{gset.title[:120]}"'
+        )
+        result = {'ok': True, 'set_id': gset.id, 'title': gset.title, 'pending_approval': require_ok}
     except Exception as exc:  # noqa: BLE001
         logger.warning('AI Image auto-post failed for org %s: %s', org.pk, exc)
         kit.autopilot_last_status = f'Failed: {str(exc)[:250]}'

@@ -29,6 +29,8 @@ class MediaAssetSerializer(serializers.ModelSerializer):
             'duration_seconds',
             'storage_backend',
             'external_url',
+            'source',
+            'is_raw',
             'tags',
             'uploaded_by',
             'created_at',
@@ -77,7 +79,21 @@ class PostTargetSerializer(serializers.ModelSerializer):
 class PostSerializer(serializers.ModelSerializer):
     media_items = PostMediaSerializer(many=True, read_only=True)
     targets = PostTargetSerializer(many=True, read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+    is_approval_valid = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
         fields = '__all__'
+
+    def get_approved_by_name(self, obj):
+        if not obj.approved_by_id:
+            return ''
+        u = obj.approved_by
+        return f"{u.first_name} {u.last_name}".strip() or u.username
+
+    def get_is_approval_valid(self, obj):
+        if not obj.approval_hash:
+            return False
+        from .approval_service import compute_post_approval_hash
+        return obj.approval_hash == compute_post_approval_hash(obj)

@@ -47,6 +47,8 @@ class MediaAsset(models.Model):
     frames = models.JSONField(default=list, blank=True)
     storage_backend = models.CharField(max_length=32, choices=STORAGE_CHOICES, default='local')
     external_url = models.URLField(max_length=1000, blank=True, default='')
+    source = models.CharField(max_length=32, blank=True, default='upload')
+    is_raw = models.BooleanField(default=False)
     tags = models.JSONField(default=list)
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -69,6 +71,8 @@ class Post(models.Model):
     objects = PostScopedManager()
     STATUS_CHOICES = (
         ('draft', 'Draft'),
+        ('pending_approval', 'Pending Approval'),
+        ('rejected', 'Rejected'),
         ('scheduled', 'Scheduled'),
         ('publishing', 'Publishing'),
         ('published', 'Published'),
@@ -85,6 +89,17 @@ class Post(models.Model):
     caption_text = models.TextField()
     post_type = models.CharField(max_length=20, choices=POST_TYPE_CHOICES, default='feed')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', db_index=True)
+    approval_hash = models.CharField(max_length=64, blank=True, default='')
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_posts',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    submitted_for_approval_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True, default='')
     location = models.CharField(max_length=255, blank=True)
     # Posted automatically as the first comment right after the post goes live (e.g. hashtags, a link)
     first_comment = models.TextField(blank=True, default='')
@@ -231,3 +246,57 @@ class Hashtag(models.Model):
 
     def __str__(self):
         return f"#{self.name}"
+
+
+class GooglePhotosConnection(models.Model):
+    """Per-user / workspace OAuth connection to the Google Photos Picker API."""
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name='google_photos_connections',
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='google_photos_connections',
+    )
+    google_email = models.EmailField(blank=True, default='')
+    access_token = models.TextField(blank=True, default='')
+    refresh_token = models.TextField(blank=True, default='')
+    token_expires_at = models.DateTimeField(null=True, blank=True)
+    scopes = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=32, default='connected')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('organization', 'user')
+        indexes = [
+            models.Index(fields=['organization', 'status']),
+        ]
+
+    def set_tokens(self, access_token: str = '', refresh_token: str = ''):
+        from apps.social_accounts.crypto import encrypt_token
+        if access_token is not None and access_token != '':
+            self.access_token = encrypt_token(access_token)
+        if refresh_token is not None and refresh_token != '':
+            self.refresh_token = encrypt_token(refresh_token)
+
+    def get_access_token(self) -> str:
+        from apps.social_accounts.crypto import decrypt_token
+        return decrypt_token(self.access_token) if self.access_token else ''
+
+    def get_refresh_token(self) -> str:
+        from apps.social_accounts.crypto import decrypt_token
+        return decrypt_token(self.refresh_token) if self.refresh_token else ''
+
+    def save(self, *args, **kwargs):
+        from apps.social_accounts.crypto import encrypt_token
+        if self.access_token and not self.access_token.startswith('enc::'):
+            self.access_token = encrypt_token(self.access_token)
+        if self.refresh_token and not self.refresh_token.startswith('enc::'):
+            self.refresh_token = encrypt_token(self.refresh_token)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"GooglePhotos({self.google_email or self.user_id})"

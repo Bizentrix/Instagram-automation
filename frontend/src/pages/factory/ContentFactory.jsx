@@ -1,0 +1,1015 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import api from '../../services/api';
+import factoryService from '../../services/factoryService';
+import { useSocialAccounts } from '../../context/SocialAccountsContext';
+import { useToast } from '../../context/ToastContext';
+import GooglePhotosPickerModal from '../../components/factory/GooglePhotosPickerModal';
+
+const STAGES = [
+  { id: 'idea', label: '1. Idea & Script', statuses: ['idea', 'script'] },
+  { id: 'footage', label: '2. RAW & Edit Bay', statuses: ['footage', 'edited'] },
+  { id: 'qc', label: '3. QC Ready', statuses: ['qc_ready'] },
+  { id: 'ok', label: '4. Waiting OK / Locked', statuses: ['pending_approval', 'approved'] },
+  { id: 'live', label: '5. Scheduled & Posted', statuses: ['scheduled', 'posted', 'learned'] },
+];
+
+export default function ContentFactory() {
+  const { showToast } = useToast();
+  const { accounts, homeSummary, refreshSummary } = useSocialAccounts();
+  const [tab, setTab] = useState('pipeline');
+
+  // Pipeline state
+  const [items, setItems] = useState([]);
+  const [loadingItems, setLoadingItems] = useState(true);
+  const [newTitle, setNewTitle] = useState('');
+  const [newSource, setNewSource] = useState('');
+  const [newFormat, setNewFormat] = useState('reel');
+  const [activeItem, setActiveItem] = useState(null);
+  const [gpOpen, setGpOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
+  const [safeZone, setSafeZone] = useState(true);
+  const [schedDate, setSchedDate] = useState('');
+  const [selectedAccounts, setSelectedAccounts] = useState([]);
+
+  // Trend Radar state
+  const [trends, setTrends] = useState([]);
+  const [trendQuery, setTrendQuery] = useState('');
+  const [scanningTrends, setScanningTrends] = useState(false);
+
+  // Brand Voice sample scripts
+  const [voiceSamples, setVoiceSamples] = useState(['', '', '']);
+  const [voiceTone, setVoiceTone] = useState('');
+  const [voiceAudience, setVoiceAudience] = useState('');
+  const [voiceCta, setVoiceCta] = useState('');
+  const [savingVoice, setSavingVoice] = useState(false);
+
+  // Weekly Learning Loop
+  const [weeklyData, setWeeklyData] = useState(null);
+  const [runningWeekly, setRunningWeekly] = useState(false);
+  const [newLessonText, setNewLessonText] = useState('');
+
+  const loadPipeline = async () => {
+    setLoadingItems(true);
+    try {
+      const res = await factoryService.getPipelineItems('all');
+      setItems(res.items || []);
+      if (activeItem) {
+        const refreshed = (res.items || []).find((x) => x.id === activeItem.id);
+        if (refreshed) setActiveItem(refreshed);
+      }
+    } catch {
+      showToast('Could not load pipeline items.', 'error');
+    } finally {
+      setLoadingItems(false);
+    }
+  };
+
+  const loadTrends = async () => {
+    try {
+      const res = await factoryService.getTrends('new');
+      setTrends(res.trends || []);
+    } catch {}
+  };
+
+  const loadVoice = async () => {
+    try {
+      const res = await factoryService.getVoiceSamples();
+      const arr = res.sample_scripts || [];
+      setVoiceSamples([arr[0] || '', arr[1] || '', arr[2] || '']);
+      setVoiceTone(res.tone || '');
+      setVoiceAudience(res.target_audience || '');
+      setVoiceCta(res.cta_style || '');
+    } catch {}
+  };
+
+  const loadWeekly = async () => {
+    try {
+      const res = await factoryService.getWeeklyLoop();
+      setWeeklyData(res);
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadPipeline();
+    loadTrends();
+    loadVoice();
+    loadWeekly();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!activeItem) return;
+    setSelectedAccounts(
+      (activeItem.target_account_ids && activeItem.target_account_ids.length)
+        ? activeItem.target_account_ids
+        : accounts.slice(0, 2).map((a) => a.id)
+    );
+  }, [activeItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleCreateIdea = async (e) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    try {
+      const created = await factoryService.createPipelineItem({
+        title: newTitle.trim(),
+        source_url: newSource.trim(),
+        target_format: newFormat,
+      });
+      setNewTitle('');
+      setNewSource('');
+      setItems((prev) => [created, ...prev]);
+      setActiveItem(created);
+      showToast('Added card to Content Pipeline.', 'success');
+    } catch (err) {
+      showToast(err?.response?.data?.error || 'Could not create idea.', 'error');
+    }
+  };
+
+  const handleScanTrends = async () => {
+    setScanningTrends(true);
+    try {
+      const res = await factoryService.refreshTrends(trendQuery, 12);
+      setTrends(res.trends || []);
+      showToast(`Found ${res.added_count || 0} fresh verified trend(s).`, 'success');
+    } catch {
+      showToast('Could not fetch trends right now.', 'error');
+    } finally {
+      setScanningTrends(false);
+    }
+  };
+
+  const handlePromoteTrend = async (trendId) => {
+    try {
+      const created = await factoryService.promoteTrend(trendId, 'reel');
+      setTrends((prev) => prev.filter((t) => t.id !== trendId));
+      setItems((prev) => [created, ...prev]);
+      setTab('pipeline');
+      setActiveItem(created);
+      showToast('Promoted to Content Pipeline — ready to write script.', 'success');
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'Could not promote trend.', 'error');
+    }
+  };
+
+  const handleGenerateScript = async (item) => {
+    setBusyAction('script');
+    try {
+      const updated = await factoryService.generateScript(item.id);
+      setActiveItem(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      showToast('Generated 3 <12-word hooks + script + [CHECK] items.', 'success');
+    } catch {
+      showToast('Script generation failed.', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleDirectUploadRaw = async (item, file) => {
+    if (!file) return;
+    setBusyAction('upload');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const up = await api.post('/api/content/media/', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const updated = await factoryService.updatePipelineItem(item.id, { raw_media_id: up.data.id });
+      setActiveItem(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      showToast('RAW video/photo uploaded & attached.', 'success');
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'Upload failed.', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleRunEditBay = async (item) => {
+    setBusyAction('edit');
+    try {
+      let updated = await factoryService.runEditBay(item.id, {
+        edit_options: item.edit_options || {
+          trim_silence: true,
+          noise_clean: true,
+          normalize_audio: true,
+          fit_reels_9x16: true,
+        },
+      });
+      setActiveItem(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (updated.edit_job_status === 'queued' || updated.edit_job_status === 'processing') {
+        showToast('Edit Bay started (silence cut + noise clean + 9:16 fit)...', 'info');
+        for (let i = 0; i < 45; i += 1) {
+          await new Promise((ok) => setTimeout(ok, 3000));
+          const latest = await api.get(`/api/factory/items/${item.id}/`).then((r) => r.data);
+          setActiveItem(latest);
+          setItems((prev) => prev.map((x) => (x.id === latest.id ? latest : x)));
+          if (latest.edit_job_status === 'completed' || latest.edit_job_status === 'failed') {
+            updated = latest;
+            break;
+          }
+        }
+      }
+      if (updated.edit_job_status === 'completed') {
+        showToast('Edited draft ready in S3!', 'success');
+      } else if (updated.edit_job_status === 'failed') {
+        showToast(updated.edit_job_error || 'Edit Bay failed.', 'error');
+      }
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'Could not start Edit Bay.', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleRunQc = async (item) => {
+    setBusyAction('qc');
+    try {
+      const updated = await factoryService.runQcAudit(item.id);
+      setActiveItem(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      showToast(`QC completed: ${updated.qc_status}`, updated.qc_status === 'passed' ? 'success' : 'info');
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'QC check failed.', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSaveDraftEdits = async (item) => {
+    setBusyAction('save');
+    try {
+      const updated = await factoryService.updatePipelineItem(item.id, {
+        hooks: item.hooks,
+        selected_hook_index: item.selected_hook_index,
+        body_script: item.body_script,
+        caption: item.caption,
+        fact_checks: item.fact_checks,
+        edit_options: item.edit_options,
+      });
+      setActiveItem(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      showToast('Pipeline card saved.', 'success');
+    } catch {
+      showToast('Could not save changes.', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSubmitForApproval = async (item) => {
+    if (!selectedAccounts.length) {
+      showToast('Pick at least one target account.', 'error');
+      return;
+    }
+    setBusyAction('submit');
+    try {
+      const res = await factoryService.submitItemForApproval(item.id, {
+        account_ids: selectedAccounts,
+        scheduled_time: schedDate || undefined,
+      });
+      const updated = res.item;
+      setActiveItem(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (refreshSummary) refreshSummary();
+      showToast('Submitted to In-App Approval Queue (Needs Your OK).', 'success');
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'Could not submit for approval.', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSaveVoice = async () => {
+    setSavingVoice(true);
+    try {
+      await factoryService.saveVoiceSamples({
+        sample_scripts: voiceSamples.filter((s) => s.trim()),
+        tone: voiceTone,
+        target_audience: voiceAudience,
+        cta_style: voiceCta,
+      });
+      showToast('Brand Voice & sample scripts saved.', 'success');
+    } catch {
+      showToast('Could not save voice settings.', 'error');
+    } finally {
+      setSavingVoice(false);
+    }
+  };
+
+  const handleRunWeekly = async () => {
+    setRunningWeekly(true);
+    try {
+      const res = await factoryService.runWeeklyLoop();
+      setWeeklyData(res);
+      showToast('Weekly Self-Learning analysis updated.', 'success');
+    } catch {
+      showToast('Could not run weekly loop.', 'error');
+    } finally {
+      setRunningWeekly(false);
+    }
+  };
+
+  const handleAddLesson = async (e) => {
+    e.preventDefault();
+    if (!newLessonText.trim()) return;
+    try {
+      await factoryService.addLesson({ lesson_text: newLessonText.trim(), is_active: true });
+      setNewLessonText('');
+      await loadWeekly();
+      showToast('Lesson saved to Script Writer memory.', 'success');
+    } catch {
+      showToast('Could not add lesson.', 'error');
+    }
+  };
+
+  return (
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-on-surface flex items-center gap-2">
+            <span className="material-symbols-outlined text-primary">precision_manufacturing</span>
+            AI Content Factory
+          </h1>
+          <p className="text-sm text-on-surface-variant">
+            Trend Radar → 3-Hook Script → Google Photos RAW → FFmpeg Edit Bay &amp; QC → In-App Approval Lock → Weekly Learning Loop
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setGpOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-surface-container-lowest border border-outline-variant/40 text-xs font-bold text-on-surface hover:bg-surface-container flex items-center gap-1.5 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px] text-primary">photo_camera_back</span>
+            Google Photos RAW
+          </button>
+          <Link
+            to="/approvals"
+            className="px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-[18px]">verified_user</span>
+            Approvals ({homeSummary?.pending_approvals_count || 0})
+          </Link>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-outline-variant/30 pb-2">
+        {[
+          { id: 'pipeline', label: 'Pipeline Kanban', icon: 'view_kanban' },
+          { id: 'trends', label: 'Room 1: Trend Radar', icon: 'trending_up' },
+          { id: 'voice', label: 'Voice & Sample Scripts', icon: 'record_voice_over' },
+          { id: 'weekly', label: 'Room 7: Weekly Learning Loop', icon: 'psychology' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              tab === t.id
+                ? 'bg-primary text-on-primary'
+                : 'bg-surface-container-lowest text-on-surface-variant hover:text-on-surface border border-outline-variant/30'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[17px]">{t.icon}</span>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: PIPELINE KANBAN */}
+      {tab === 'pipeline' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateIdea} className="p-3.5 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 flex flex-wrap gap-2 items-center">
+            <input
+              type="text"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="New Reel/Post idea title..."
+              className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-surface-container text-sm border border-outline-variant/30"
+            />
+            <input
+              type="url"
+              value={newSource}
+              onChange={(e) => setNewSource(e.target.value)}
+              placeholder="Source link https://... (recommended)"
+              className="flex-1 min-w-[220px] px-3 py-2 rounded-xl bg-surface-container text-sm border border-outline-variant/30"
+            />
+            <select
+              value={newFormat}
+              onChange={(e) => setNewFormat(e.target.value)}
+              className="px-3 py-2 rounded-xl bg-surface-container text-sm border border-outline-variant/30"
+            >
+              <option value="reel">Reel</option>
+              <option value="feed">Feed</option>
+              <option value="carousel">Carousel</option>
+            </select>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-primary text-on-primary text-sm font-bold cursor-pointer"
+            >
+              + Add Card
+            </button>
+          </form>
+
+          {loadingItems ? (
+            <p className="text-sm text-on-surface-variant p-6 text-center">Loading pipeline...</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+              {STAGES.map((stage) => {
+                const cards = items.filter((it) => stage.statuses.includes(it.status));
+                return (
+                  <div key={stage.id} className="p-3 rounded-2xl bg-surface-container/50 border border-outline-variant/30 space-y-2.5 min-h-[260px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-on-surface">{stage.label}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-surface-container-highest text-[11px] font-bold">
+                        {cards.length}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {cards.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setActiveItem(c)}
+                          className={`w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1.5 ${
+                            activeItem?.id === c.id
+                              ? 'bg-primary/10 border-primary'
+                              : 'bg-surface-container-lowest border-outline-variant/30 hover:border-primary/50'
+                          }`}
+                        >
+                          <p className="text-[13px] font-bold text-on-surface line-clamp-2">{c.title}</p>
+                          <div className="flex flex-wrap gap-1">
+                            <span className="px-1.5 py-0.5 rounded bg-surface-container text-[10px] font-semibold uppercase">
+                              {c.target_format}
+                            </span>
+                            {c.raw_media_detail && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                                RAW
+                              </span>
+                            )}
+                            {c.edited_media_detail && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 text-[10px] font-semibold">
+                                Edited
+                              </span>
+                            )}
+                            {c.qc_status !== 'pending' && (
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                c.qc_status === 'passed' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-amber-500/15 text-amber-700'
+                              }`}>
+                                QC: {c.qc_status}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Selected Card Workstation */}
+          {activeItem && (
+            <div className="p-5 rounded-2xl bg-surface-container-lowest border border-primary/30 shadow-md space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/20 pb-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase text-primary">Room Workstation · {activeItem.status}</span>
+                  <h2 className="text-lg font-bold text-on-surface">{activeItem.title}</h2>
+                  {activeItem.source_url && (
+                    <a href={activeItem.source_url} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">
+                      Verified Source: {activeItem.source_url}
+                    </a>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveDraftEdits(activeItem)}
+                    disabled={busyAction === 'save'}
+                    className="px-3 py-1.5 rounded-xl bg-surface-container text-xs font-bold cursor-pointer"
+                  >
+                    Save Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveItem(null)}
+                    className="px-2.5 py-1.5 rounded-xl text-xs text-on-surface-variant hover:bg-surface-container cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Left Column: Room 1b Script Studio */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-on-surface">Room 1b · Script Studio (3 Hooks &lt;12w + Body + [CHECK])</h3>
+                    <button
+                      type="button"
+                      disabled={busyAction === 'script'}
+                      onClick={() => handleGenerateScript(activeItem)}
+                      className="px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {busyAction === 'script' ? 'Writing...' : 'Generate Script'}
+                    </button>
+                  </div>
+
+                  {activeItem.hooks?.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold text-on-surface-variant">Pick Hook (&lt;12 words):</p>
+                      {activeItem.hooks.map((h, idx) => (
+                        <label
+                          key={idx}
+                          className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs cursor-pointer ${
+                            activeItem.selected_hook_index === idx ? 'border-primary bg-primary/5' : 'border-outline-variant/30'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="radio"
+                              checked={activeItem.selected_hook_index === idx}
+                              onChange={() => setActiveItem({ ...activeItem, selected_hook_index: idx })}
+                            />
+                            <span className="font-bold uppercase text-[10px] text-primary">{h.type}</span>
+                            <span>{h.text}</span>
+                          </div>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            (h.words || h.text?.split(' ').length || 0) < 12 ? 'bg-emerald-500/15 text-emerald-700' : 'bg-error/15 text-error'
+                          }`}>
+                            {h.words || h.text?.split(' ').length || 0}w
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Spoken Script + [WHAT THE VIEWER SEES]</label>
+                    <textarea
+                      rows={7}
+                      value={activeItem.body_script || ''}
+                      onChange={(e) => setActiveItem({ ...activeItem, body_script: e.target.value })}
+                      className="w-full mt-1 p-3 rounded-xl bg-surface-container text-xs font-mono border border-outline-variant/30"
+                      placeholder="Click Generate Script or write your 35-60s script..."
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Caption &amp; Hashtags</label>
+                    <textarea
+                      rows={4}
+                      value={activeItem.caption || ''}
+                      onChange={(e) => setActiveItem({ ...activeItem, caption: e.target.value })}
+                      className="w-full mt-1 p-3 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                    />
+                  </div>
+
+                  {activeItem.fact_checks?.length > 0 && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+                      <p className="text-xs font-bold text-amber-800 dark:text-amber-300">Fact Checks ([CHECK])</p>
+                      {activeItem.fact_checks.map((fc, idx) => (
+                        <label key={idx} className="flex items-start gap-2 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={fc.status === 'verified'}
+                            onChange={(e) => {
+                              const next = [...activeItem.fact_checks];
+                              next[idx] = { ...fc, status: e.target.checked ? 'verified' : 'pending' };
+                              setActiveItem({ ...activeItem, fact_checks: next });
+                            }}
+                          />
+                          <span className={fc.status === 'verified' ? 'line-through opacity-70' : ''}>{fc.claim}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column: Rooms 2-5 RAW Google Photos + Edit Bay + QC + Submit OK */}
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-surface-container/60 border border-outline-variant/30 space-y-2.5">
+                    <h3 className="text-sm font-bold text-on-surface">Room 2 · RAW Footage In</h3>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setGpOpen(true)}
+                        className="px-3 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[17px]">photo_camera_back</span>
+                        Select Photos &amp; Videos (Google Photos RAW)
+                      </button>
+                      <label className="px-3 py-2 rounded-xl bg-surface-container-lowest border border-outline-variant/40 text-xs font-bold cursor-pointer hover:bg-surface-container">
+                        {busyAction === 'upload' ? 'Uploading...' : 'Upload Local Clip'}
+                        <input
+                          type="file"
+                          accept="video/*,image/*"
+                          className="hidden"
+                          onChange={(e) => handleDirectUploadRaw(activeItem, e.target.files?.[0])}
+                        />
+                      </label>
+                    </div>
+                    {activeItem.raw_media_detail && (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+                        RAW Attached: {activeItem.raw_media_detail.filename} ({activeItem.raw_media_detail.duration || activeItem.raw_media_detail.dimensions})
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Rooms 3 & 4: Edit Bay + Sound Booth */}
+                  <div className="p-3.5 rounded-xl bg-surface-container/60 border border-outline-variant/30 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-on-surface">Rooms 3 &amp; 4 · FFmpeg Edit Bay &amp; Sound Booth</h3>
+                      <button
+                        type="button"
+                        disabled={!activeItem.raw_media_detail || busyAction === 'edit'}
+                        onClick={() => handleRunEditBay(activeItem)}
+                        className="px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {busyAction === 'edit' ? 'Editing...' : 'Auto-Edit Video'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-xs">
+                      {[
+                        ['trim_silence', 'Auto-cut dead silence'],
+                        ['noise_clean', 'Room noise & pop clean'],
+                        ['normalize_audio', 'Loudness level (-14 LUFS)'],
+                        ['fit_reels_9x16', 'Fit 9:16 Reels (1080x1920)'],
+                      ].map(([k, lbl]) => {
+                        const opts = activeItem.edit_options || {};
+                        const checked = opts[k] !== undefined ? opts[k] : true;
+                        return (
+                          <label key={k} className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setActiveItem({
+                                  ...activeItem,
+                                  edit_options: { ...opts, [k]: e.target.checked },
+                                })
+                              }
+                            />
+                            <span>{lbl}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {(activeItem.edited_media_detail || activeItem.raw_media_detail) && (
+                      <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-64 mx-auto">
+                        <video
+                          src={(activeItem.edited_media_detail || activeItem.raw_media_detail).file_url}
+                          controls
+                          className="w-full h-full object-contain"
+                        />
+                        {safeZone && (
+                          <div className="pointer-events-none absolute inset-0 border border-dashed border-amber-400/70">
+                            <div className="absolute right-1 bottom-14 w-9 h-32 rounded bg-red-500/30 border border-red-400 text-[8px] text-white flex items-center justify-center text-center">
+                              IG UI
+                            </div>
+                            <div className="absolute left-2 right-12 bottom-2 h-12 rounded bg-red-500/30 border border-red-400 text-[9px] text-white flex items-center justify-center">
+                              Caption Zone
+                            </div>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSafeZone((s) => !s)}
+                          className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] cursor-pointer"
+                        >
+                          {safeZone ? 'Hide Safe Zone' : 'Show Safe Zone'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Room 3 QC Audit */}
+                  <div className="p-3.5 rounded-xl bg-surface-container/60 border border-outline-variant/30 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-on-surface">Room 3 · Listen &amp; Look QC Gate</h3>
+                      <button
+                        type="button"
+                        disabled={(!activeItem.raw_media_detail && !activeItem.edited_media_detail) || busyAction === 'qc'}
+                        onClick={() => handleRunQc(activeItem)}
+                        className="px-3 py-1.5 rounded-xl bg-surface-container-lowest border border-outline-variant/40 text-xs font-bold cursor-pointer"
+                      >
+                        {busyAction === 'qc' ? 'Auditing...' : 'Run Pre-Flight QC'}
+                      </button>
+                    </div>
+                    {activeItem.qc_report && (activeItem.qc_report.look || activeItem.qc_report.listen) && (
+                      <div className="space-y-1 text-[11.5px]">
+                        {[...(activeItem.qc_report.look || []), ...(activeItem.qc_report.listen || [])].map((c, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2">
+                            <span className="font-medium">{c.name}: <span className="text-on-surface-variant font-normal">{c.detail}</span></span>
+                            <span className={`px-1.5 py-0.5 rounded font-bold uppercase text-[10px] ${
+                              c.status === 'pass' ? 'bg-emerald-500/15 text-emerald-700' : c.status === 'warn' ? 'bg-amber-500/15 text-amber-700' : 'bg-error/15 text-error'
+                            }`}>{c.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Room 5 Submit for In-App OK */}
+                  <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/25 space-y-2.5">
+                    <h3 className="text-sm font-bold text-on-surface">Room 5 · Submit for In-App OK</h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {accounts.map((acc) => {
+                        const checked = selectedAccounts.includes(acc.id);
+                        return (
+                          <button
+                            key={acc.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedAccounts((prev) =>
+                                checked ? prev.filter((x) => x !== acc.id) : [...prev, acc.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer border ${
+                              checked ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-lowest border-outline-variant/40'
+                            }`}
+                          >
+                            {acc.platform}: @{String(acc.username || '').replace(/^@/, '')}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap gap-2 items-center">
+                      <input
+                        type="datetime-local"
+                        value={schedDate}
+                        onChange={(e) => setSchedDate(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyAction === 'submit'}
+                        onClick={() => handleSubmitForApproval(activeItem)}
+                        className="flex-1 py-2 px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                      >
+                        {busyAction === 'submit' ? 'Submitting...' : 'Submit for In-App Approval'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: TREND RADAR */}
+      {tab === 'trends' && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 flex flex-wrap gap-2 items-center">
+            <input
+              type="text"
+              value={trendQuery}
+              onChange={(e) => setTrendQuery(e.target.value)}
+              placeholder="Optional niche keyword (e.g. AI Agents, SaaS, Fintech)..."
+              className="flex-1 min-w-[240px] px-3 py-2 rounded-xl bg-surface-container text-sm border border-outline-variant/30"
+            />
+            <button
+              type="button"
+              disabled={scanningTrends}
+              onClick={handleScanTrends}
+              className="px-4 py-2 rounded-xl bg-primary text-on-primary text-sm font-bold cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[18px]">radar</span>
+              {scanningTrends ? 'Scanning Google News + HN...' : 'Scan Trends Now'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {trends.map((t) => (
+              <div key={t.id} className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-2.5 flex flex-col justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-primary/15 text-primary text-xs font-bold">
+                      Score {t.score}/100 · {t.score_breakdown?.velocity_multiplier || '1.0x'}
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant">{t.source_name} · {t.site_count} site(s)</span>
+                  </div>
+                  <h3 className="text-[15px] font-bold text-on-surface">{t.title}</h3>
+                  {t.summary && <p className="text-xs text-on-surface-variant line-clamp-2">{t.summary}</p>}
+                  <a href={t.source_url} target="_blank" rel="noreferrer" className="text-[11.5px] text-primary hover:underline block truncate">
+                    {t.source_url}
+                  </a>
+                </div>
+                <div className="flex items-center gap-2 pt-2 border-t border-outline-variant/20">
+                  <button
+                    type="button"
+                    onClick={() => handlePromoteTrend(t.id)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+                  >
+                    Draft Reel Idea
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await factoryService.dismissTrend(t.id);
+                      setTrends((prev) => prev.filter((x) => x.id !== t.id));
+                    }}
+                    className="py-2 px-3 rounded-xl bg-surface-container text-xs font-semibold cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: BRAND VOICE & SAMPLE SCRIPTS */}
+      {tab === 'voice' && (
+        <div className="max-w-3xl p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-4">
+          <div>
+            <h2 className="text-lg font-bold text-on-surface">Creator Voice Cloning (2–3 Past Scripts)</h2>
+            <p className="text-xs text-on-surface-variant">
+              Paste 2 or 3 of your real scripts below. Room 1b uses them alongside your Brand Voice and Room 7 Lessons so every new script sounds like you.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={voiceTone}
+              onChange={(e) => setVoiceTone(e.target.value)}
+              placeholder="Tone (e.g. Direct & practical)"
+              className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+            />
+            <input
+              type="text"
+              value={voiceAudience}
+              onChange={(e) => setVoiceAudience(e.target.value)}
+              placeholder="Target audience"
+              className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+            />
+            <input
+              type="text"
+              value={voiceCta}
+              onChange={(e) => setVoiceCta(e.target.value)}
+              placeholder="CTA style (e.g. Save & DM)"
+              className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+            />
+          </div>
+          {voiceSamples.map((val, idx) => (
+            <div key={idx}>
+              <label className="text-xs font-semibold text-on-surface-variant">Past Script Sample #{idx + 1}</label>
+              <textarea
+                rows={4}
+                value={val}
+                onChange={(e) => {
+                  const next = [...voiceSamples];
+                  next[idx] = e.target.value;
+                  setVoiceSamples(next);
+                }}
+                placeholder="Paste a real Reel script you performed well on..."
+                className="w-full mt-1 p-3 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+              />
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={savingVoice}
+            onClick={handleSaveVoice}
+            className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-sm font-bold cursor-pointer"
+          >
+            {savingVoice ? 'Saving...' : 'Save Voice & Sample Scripts'}
+          </button>
+        </div>
+      )}
+
+      {/* TAB 4: WEEKLY SELF-LEARNING LOOP */}
+      {tab === 'weekly' && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-on-surface">Weekly Self-Learning Loop (Times Your Average)</h2>
+              <p className="text-xs text-on-surface-variant">
+                Benchmarks Reels against your own baseline (Strong &gt;= 1.5x). Lessons activate automatically in Script Studio after &gt;= 3 supporting posts.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={runningWeekly}
+              onClick={handleRunWeekly}
+              className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+            >
+              {runningWeekly ? 'Analyzing...' : 'Run Weekly Learning Check'}
+            </button>
+          </div>
+
+          {weeklyData?.live && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30">
+                <p className="text-xs text-on-surface-variant font-bold">Your Baseline Reach</p>
+                <p className="text-2xl font-bold text-on-surface mt-1">{weeklyData.live.baseline_avg_reach}</p>
+                <p className="text-[11px] text-on-surface-variant">{weeklyData.live.reels_analyzed} post(s) analyzed</p>
+              </div>
+              <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30">
+                <p className="text-xs text-on-surface-variant font-bold">Baseline Engagement</p>
+                <p className="text-2xl font-bold text-on-surface mt-1">{weeklyData.live.baseline_avg_engagement}</p>
+              </div>
+              <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30">
+                <p className="text-xs text-on-surface-variant font-bold">Personal Best Posting Slot</p>
+                <p className="text-base font-bold text-on-surface mt-1">
+                  {weeklyData.live.best_time_recommendation
+                    ? `${weeklyData.live.best_time_recommendation.weekday} ${weeklyData.live.best_time_recommendation.time}`
+                    : 'Need more post history'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Lessons Memory */}
+          <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-3">
+            <h3 className="text-sm font-bold text-on-surface">Proven Lessons Memory (Fed Into Script Writer)</h3>
+            <form onSubmit={handleAddLesson} className="flex gap-2">
+              <input
+                type="text"
+                value={newLessonText}
+                onChange={(e) => setNewLessonText(e.target.value)}
+                placeholder="Add manual rule (e.g. Open with screen recording result in first 2s)..."
+                className="flex-1 px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+              />
+              <button type="submit" className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer">
+                Add Lesson
+              </button>
+            </form>
+            <div className="space-y-2">
+              {(weeklyData?.lessons || []).map((ls) => (
+                <div key={ls.id} className="p-3 rounded-xl bg-surface-container/60 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-on-surface">{ls.lesson_text}</p>
+                    <p className="text-[11px] text-on-surface-variant">
+                      Focus: {ls.metric_focus} · Evidence: {ls.evidence_count} Reel(s) {ls.threshold_met ? '(>=3 threshold met)' : '(<3 waiting)'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await factoryService.toggleLesson(ls.id, !ls.is_active);
+                      await loadWeekly();
+                    }}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      ls.is_active ? 'bg-emerald-600 text-white' : 'bg-surface-container-highest text-on-surface-variant'
+                    }`}
+                  >
+                    {ls.is_active ? 'Active in Prompts' : 'Paused'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {weeklyData?.live?.posts?.length > 0 && (
+            <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="border-b border-outline-variant/30 text-on-surface-variant">
+                    <th className="py-2 pr-3">Post</th>
+                    <th className="py-2 pr-3">Reach</th>
+                    <th className="py-2 pr-3">Multiplier</th>
+                    <th className="py-2 pr-3">Verdict</th>
+                    <th className="py-2">Action Map</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {weeklyData.live.posts.map((p) => (
+                    <tr key={p.post_id} className="border-b border-outline-variant/20">
+                      <td className="py-2 pr-3 font-semibold">{p.title}</td>
+                      <td className="py-2 pr-3">{p.reach}</td>
+                      <td className="py-2 pr-3 font-bold">{p.multiplier}x</td>
+                      <td className="py-2 pr-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          p.verdict === 'Strong' ? 'bg-emerald-500/15 text-emerald-700' : p.verdict === 'Needs Work' ? 'bg-error/15 text-error' : 'bg-surface-container'
+                        }`}>{p.verdict}</span>
+                      </td>
+                      <td className="py-2 text-on-surface-variant">{p.action_tip}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      <GooglePhotosPickerModal
+        isOpen={gpOpen}
+        onClose={() => setGpOpen(false)}
+        pipelineItemId={activeItem?.id || null}
+        onImported={() => {
+          loadPipeline();
+        }}
+      />
+    </div>
+  );
+}

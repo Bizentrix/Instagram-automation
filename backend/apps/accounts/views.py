@@ -444,3 +444,59 @@ class TeamMemberListView(views.APIView):
 
         member.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WorkspaceSafetyView(views.APIView):
+    """GET/PATCH /api/auth/safety/ - Global Pause Kill Switch, Approval Gate, Daily Cap & Quiet Hours."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _payload(self, org, user):
+        from apps.content.models import Post
+        return {
+            'publishing_paused': bool(getattr(org, 'publishing_paused', False)),
+            'require_post_approval': bool(getattr(org, 'require_post_approval', False)),
+            'max_posts_per_day': int(getattr(org, 'max_posts_per_day', 2) or 2),
+            'quiet_hours_start': int(getattr(org, 'quiet_hours_start', 23) or 23),
+            'quiet_hours_end': int(getattr(org, 'quiet_hours_end', 7) or 7),
+            'pending_approvals_count': Post.objects.filter(organization=org, status='pending_approval').count(),
+            'can_edit': is_workspace_admin(user),
+        }
+
+    def get(self, request):
+        org = _resolve_organization(request)
+        return Response(self._payload(org, request.user))
+
+    def patch(self, request):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can change safety settings.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        org = _resolve_organization(request)
+        d = request.data
+        updated = []
+        if 'publishing_paused' in d:
+            org.publishing_paused = bool(d.get('publishing_paused'))
+            updated.append('publishing_paused')
+        if 'require_post_approval' in d:
+            org.require_post_approval = bool(d.get('require_post_approval'))
+            updated.append('require_post_approval')
+        if 'max_posts_per_day' in d:
+            try:
+                org.max_posts_per_day = max(0, min(int(d.get('max_posts_per_day')), 20))
+                updated.append('max_posts_per_day')
+            except (TypeError, ValueError):
+                pass
+        if 'quiet_hours_start' in d:
+            try:
+                org.quiet_hours_start = max(0, min(int(d.get('quiet_hours_start')), 23))
+                updated.append('quiet_hours_start')
+            except (TypeError, ValueError):
+                pass
+        if 'quiet_hours_end' in d:
+            try:
+                org.quiet_hours_end = max(0, min(int(d.get('quiet_hours_end')), 23))
+                updated.append('quiet_hours_end')
+            except (TypeError, ValueError):
+                pass
+        if updated:
+            org.save(update_fields=updated + ['updated_at'])
+        return Response(self._payload(org, request.user))

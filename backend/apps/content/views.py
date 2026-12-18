@@ -7,7 +7,7 @@ from django.db.models import Q
 from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
-from apps.accounts.permissions import resolve_user_organization
+from apps.accounts.permissions import is_workspace_admin, resolve_user_organization
 from .media_processing import (
     process_image_file,
     process_video_file,
@@ -408,6 +408,10 @@ class PostDetailView(views.APIView):
 
         action = request.data.get('action')
         if action == 'share_now' and schedule:
+            if post.status in ('pending_approval', 'rejected'):
+                return Response({'error': 'Approve this post first before sharing now.'}, status=status.HTTP_400_BAD_REQUEST)
+            if getattr(org, 'publishing_paused', False):
+                return Response({'error': 'Workspace publishing is paused.'}, status=status.HTTP_400_BAD_REQUEST)
             results = execute_scheduled_dispatch(schedule)
             post.refresh_from_db()
             return Response({**PostSerializer(post).data, 'results': results})
@@ -431,6 +435,9 @@ class PostDetailView(views.APIView):
         if 'first_comment' in request.data:
             post.first_comment = (request.data.get('first_comment') or '').strip()[:2200]
         post.save()
+
+        from .approval_service import invalidate_approval_if_changed
+        invalidate_approval_if_changed(post, actor=request.user)
 
         sched_str = request.data.get('scheduled_at') or request.data.get('scheduled_time')
         tz_hint = (request.data.get('timezone') or post.timezone or 'UTC').strip()
@@ -479,3 +486,86 @@ class PostDetailView(views.APIView):
             return Response({'error': 'Post not found.'}, status=status.HTTP_404_NOT_FOUND)
         post.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PostApprovalQueueView(views.APIView):
+    """GET /api/posts/approvals/ - list posts awaiting review, rejected, or locked-approved."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        status_filter = (request.query_params.get('status') or 'pending_approval').strip()
+        qs = (
+            Post.objects.filter(organization=org)
+            .prefetch_related('media_items__media_file', 'targets__account', 'approved_by')
+            .order_by('-submitted_for_approval_at', '-updated_at')
+        )
+        if status_filter == 'all':
+            qs = qs.filter(status__in=('pending_approval', 'rejected', 'scheduled', 'published'))
+        else:
+            qs = qs.filter(status=status_filter)
+
+        pending_count = Post.objects.filter(organization=org, status='pending_approval').count()
+        return Response({
+            'posts': PostSerializer(qs[:60], many=True).data,
+            'pending_count': pending_count,
+            'safety': {
+                'publishing_paused': bool(getattr(org, 'publishing_paused', False)),
+                'require_post_approval': bool(getattr(org, 'require_post_approval', False)),
+                'max_posts_per_day': int(getattr(org, 'max_posts_per_day', 2) or 2),
+                'quiet_hours_start': int(getattr(org, 'quiet_hours_start', 23) or 23),
+                'quiet_hours_end': int(getattr(org, 'quiet_hours_end', 7) or 7),
+            },
+            'can_approve': is_workspace_admin(request.user),
+        })
+
+
+class PostSubmitApprovalView(views.APIView):
+    """POST /api/posts/<pk>/submit-approval/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        from .approval_service import submit_post_for_approval
+        org = resolve_user_organization(request.user)
+        post = Post.objects.filter(pk=pk, organization=org).first()
+        if not post:
+            return Response({'error': 'Post not found.'}, status=status.HTTP_404_NOT_FOUND)
+        submit_post_for_approval(post, actor=request.user, notify_admins=True)
+        return Response(PostSerializer(post).data)
+
+
+class PostApproveView(views.APIView):
+    """POST /api/posts/<pk>/approve/ - workspace admin gives explicit in-app OK + SHA-256 lock."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can approve posts.'}, status=status.HTTP_403_FORBIDDEN)
+        from .approval_service import approve_post
+        org = resolve_user_organization(request.user)
+        post = Post.objects.filter(pk=pk, organization=org).first()
+        if not post:
+            return Response({'error': 'Post not found.'}, status=status.HTTP_404_NOT_FOUND)
+        dispatch_now = bool(request.data.get('dispatch_now'))
+        if dispatch_now and getattr(org, 'publishing_paused', False):
+            return Response({'error': 'Workspace publishing is paused. Unpause before dispatching now.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        res = approve_post(post, request.user, dispatch_now=dispatch_now)
+        return Response({**PostSerializer(res['post']).data, 'results': res['results']})
+
+
+class PostRejectView(views.APIView):
+    """POST /api/posts/<pk>/reject/ - workspace admin sends post back with reason."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can reject posts.'}, status=status.HTTP_403_FORBIDDEN)
+        from .approval_service import reject_post
+        org = resolve_user_organization(request.user)
+        post = Post.objects.filter(pk=pk, organization=org).first()
+        if not post:
+            return Response({'error': 'Post not found.'}, status=status.HTTP_404_NOT_FOUND)
+        reason = str(request.data.get('reason') or '').strip()
+        reject_post(post, request.user, reason=reason)
+        return Response(PostSerializer(post).data)

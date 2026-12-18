@@ -13,6 +13,8 @@ import StreakMenuButton from './StreakMenuButton';
 const PRIMARY_NAV_ITEMS = [
   { path: '/dashboard', label: 'Home', icon: 'space_dashboard', tile: '16 185 129', matchPaths: ['/dashboard'] },
   { path: '/social-accounts', label: 'Manage All Accounts', icon: 'group', tile: '59 130 246', showAccountBadge: true },
+  { path: '/factory', label: 'Content Factory', icon: 'precision_manufacturing', tile: '244 63 94', matchPaths: ['/factory'], isNew: true },
+  { path: '/approvals', label: 'Approvals', icon: 'verified_user', tile: '16 185 129', showApprovalBadge: true, matchPaths: ['/approvals'] },
   { path: '/create-post', label: 'Create Post', icon: 'add_photo_alternate', tile: '236 72 153', matchPaths: ['/create-post', '/ai-caption-generator'] },
   { path: '/ai-images', label: 'AI Image', icon: 'auto_awesome', tile: '168 85 247', matchPaths: ['/ai-images'] },
   { path: '/content-library', label: 'Content Library', icon: 'photo_library', tile: '245 158 11', matchPaths: ['/content-library'] },
@@ -94,6 +96,7 @@ export default function Sidebar({ isOpen, onToggle }) {
   const totalQueued =
     homeSummary?.queued_posts_count ??
     accounts.reduce((sum, a) => sum + (a.queued_count || 0), 0);
+  const pendingApprovals = homeSummary?.pending_approvals_count ?? 0;
   const unreadNotifications = homeSummary?.unread_notifications_count ?? 0;
   const streakCount = homeSummary?.last_streak ?? 0;
 
@@ -286,6 +289,7 @@ export default function Sidebar({ isOpen, onToggle }) {
                 const isActive = isNavItemActive(item);
                 const badgeDot =
                   (item.showQueueBadge && totalQueued > 0) ||
+                  (item.showApprovalBadge && pendingApprovals > 0) ||
                   (item.showAccountBadge && uniqueAccountsCount > 0);
                 return (
                   <NavLink
@@ -332,9 +336,11 @@ export default function Sidebar({ isOpen, onToggle }) {
                 const isActive = isNavItemActive(item);
                 const countBadge = item.showQueueBadge
                   ? totalQueued
-                  : item.showAccountBadge
-                    ? uniqueAccountsCount
-                    : null;
+                  : item.showApprovalBadge
+                    ? pendingApprovals
+                    : item.showAccountBadge
+                      ? uniqueAccountsCount
+                      : null;
                 return (
                   <NavLink
                     key={item.path}

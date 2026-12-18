@@ -31,6 +31,7 @@ class BrandKit(models.Model):
     autopilot_mode = models.CharField(max_length=10, default='carousel')
     autopilot_account_ids = models.JSONField(default=list, blank=True)
     autopilot_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    autopilot_require_approval = models.BooleanField(default=False)
     autopilot_last_run = models.DateTimeField(null=True, blank=True)
     autopilot_last_status = models.CharField(max_length=300, blank=True, default='')
 

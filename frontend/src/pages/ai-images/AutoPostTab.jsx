@@ -11,6 +11,7 @@ export default function AutoPostTab({ brand, accounts, onSaved, onOpenBrand }) {
   const [hours, setHours] = useState(4);
   const [mode, setMode] = useState('carousel');
   const [ids, setIds] = useState([]);
+  const [requireApproval, setRequireApproval] = useState(false);
   const [startNow, setStartNow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
@@ -22,6 +23,7 @@ export default function AutoPostTab({ brand, accounts, onSaved, onOpenBrand }) {
     setHours(a.every_hours || 4);
     setMode(a.mode || 'carousel');
     setIds(a.account_ids || []);
+    setRequireApproval(!!a.require_approval);
   }, [brand]);
 
   if (!brand) return <p className="text-sm text-on-surface-variant">Loading…</p>;
@@ -32,7 +34,7 @@ export default function AutoPostTab({ brand, accounts, onSaved, onOpenBrand }) {
     if (nextEnabled && ids.length === 0) { showToast('Pick at least one account.', 'error'); return; }
     setSaving(true);
     try {
-      const data = await aiImageService.saveAutopilot({ enabled: nextEnabled, every_hours: hours, mode, account_ids: ids, start_now: startNow });
+      const data = await aiImageService.saveAutopilot({ enabled: nextEnabled, every_hours: hours, mode, account_ids: ids, require_approval: requireApproval, start_now: startNow });
       onSaved(data);
       showToast(nextEnabled ? `Auto-post is on: a news ${mode === 'single' ? 'image' : 'carousel'} every ${hours} h.` : 'Auto-post is off.', 'success');
     } catch (e) {
@@ -127,6 +129,10 @@ export default function AutoPostTab({ brand, accounts, onSaved, onOpenBrand }) {
           <span className="text-[12.5px] font-semibold text-on-surface">Post to</span>
           <AccountPicker accounts={accounts} selected={ids} onChange={canEdit ? setIds : () => {}} />
         </div>
+        <label className="flex items-center gap-2 text-[12.5px] text-on-surface cursor-pointer">
+          <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} disabled={!canEdit} />
+          Require in-app approval (send to Approvals Queue instead of posting automatically)
+        </label>
         {!a.enabled && (
           <label className="flex items-center gap-2 text-[12.5px] text-on-surface cursor-pointer">
             <input type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} disabled={!canEdit} />

@@ -9,6 +9,11 @@ class Organization(models.Model):
     brand_voice = models.TextField(blank=True, default='')
     weekly_posting_goal = models.PositiveIntegerField(default=3)
     timezone = models.CharField(max_length=64, default='UTC')
+    publishing_paused = models.BooleanField(default=False)
+    require_post_approval = models.BooleanField(default=False)
+    max_posts_per_day = models.PositiveIntegerField(default=2)
+    quiet_hours_start = models.PositiveSmallIntegerField(default=23)
+    quiet_hours_end = models.PositiveSmallIntegerField(default=7)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -82,6 +87,7 @@ class BrandVoiceSettings(models.Model):
     emoji_usage = models.CharField(max_length=50, default='moderate')
     banned_words = models.JSONField(default=list, blank=True)
     default_hashtags = models.JSONField(default=list, blank=True)
+    sample_scripts = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

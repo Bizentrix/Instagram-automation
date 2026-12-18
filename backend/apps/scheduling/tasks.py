@@ -158,6 +158,45 @@ def execute_scheduled_job(
         job.save(update_fields=['status', 'last_error', 'updated_at'])
         return {'success': False, 'job_id': job.id, 'error': job.last_error}
 
+    from apps.content.approval_service import check_publish_guardrails
+    is_manual_now = bool(schedule and schedule.dispatch_type == 'now')
+    allowed, block_reason, defer_dt = check_publish_guardrails(
+        post,
+        account,
+        job.organization,
+        is_manual_now=is_manual_now,
+        scheduled_at=job.scheduled_at,
+    )
+    if not allowed:
+        if defer_dt is not None:
+            job.next_retry_at = defer_dt
+            job.last_error = block_reason
+            job.status = 'queued'
+            job.save(update_fields=['status', 'next_retry_at', 'last_error', 'updated_at'])
+            return {
+                'success': False,
+                'deferred': True,
+                'next_retry_at': defer_dt.isoformat(),
+                'job_id': job.id,
+                'account_id': account.id,
+                'error': block_reason,
+            }
+        job.last_error = block_reason
+        if post and post.status == 'pending_approval':
+            job.status = 'queued'
+            job.next_retry_at = now + timedelta(minutes=5)
+            job.save(update_fields=['status', 'next_retry_at', 'last_error', 'updated_at'])
+        else:
+            job.status = 'failed'
+            job.save(update_fields=['status', 'last_error', 'updated_at'])
+        return {
+            'success': False,
+            'blocked': True,
+            'job_id': job.id,
+            'account_id': account.id,
+            'error': block_reason,
+        }
+
     target = job.post_target
     if target is None and post:
         target, _ = PostTarget.objects.get_or_create(

@@ -1,0 +1,445 @@
+import sys
+import threading
+
+from django.conf import settings
+from django.db import close_old_connections
+from rest_framework import permissions, status, views
+from rest_framework.response import Response
+
+from apps.accounts.models import BrandVoiceSettings
+from apps.accounts.permissions import is_workspace_admin, resolve_user_organization
+from apps.content.approval_service import submit_post_for_approval
+from apps.content.models import MediaAsset
+from apps.scheduling.services import create_post_and_dispatch
+
+from .learning_service import run_weekly_learning_loop
+from .models import ContentLesson, ContentPipelineItem, TrendTopic, WeeklyPerformanceSnapshot
+from .script_service import generate_reel_script
+from .serializers import (
+    ContentLessonSerializer,
+    ContentPipelineItemSerializer,
+    TrendTopicSerializer,
+    WeeklyPerformanceSnapshotSerializer,
+)
+from .trend_service import _is_valid_http_url, refresh_trends_for_org
+from .video_pipeline import run_edit_pipeline, run_video_qc
+
+
+def _run_inline() -> bool:
+    return bool(getattr(settings, 'AI_IMAGE_INLINE', False) or ('test' in sys.argv))
+
+
+class TrendRadarView(views.APIView):
+    """GET: list scored trends. POST: fetch & score fresh trends from Google News, HN & RSS."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        status_f = (request.query_params.get('status') or 'new').strip()
+        qs = TrendTopic.objects.filter(organization=org)
+        if status_f != 'all':
+            qs = qs.filter(status=status_f)
+        return Response({'trends': TrendTopicSerializer(qs[:40], many=True).data})
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        query = str(request.data.get('query') or '').strip()
+        try:
+            limit = max(3, min(int(request.data.get('limit') or 12), 25))
+        except (TypeError, ValueError):
+            limit = 12
+        created = refresh_trends_for_org(org, query=query, limit=limit)
+        qs = TrendTopic.objects.filter(organization=org, status='new')[:40]
+        return Response({
+            'added_count': len(created),
+            'trends': TrendTopicSerializer(qs, many=True).data,
+        })
+
+
+class TrendTopicActionView(views.APIView):
+    """POST /api/factory/trends/<pk>/<action>/ (promote | dismiss)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk, action):
+        org = resolve_user_organization(request.user)
+        topic = TrendTopic.objects.filter(pk=pk, organization=org).first()
+        if not topic:
+            return Response({'error': 'Trend topic not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if action == 'dismiss':
+            topic.status = 'dismissed'
+            topic.save(update_fields=['status'])
+            return Response({'status': 'dismissed', 'id': topic.id})
+
+        if action == 'promote':
+            if not _is_valid_http_url(topic.source_url):
+                return Response({'error': 'Cannot promote a topic without a verified source link.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            topic.status = 'promoted'
+            topic.save(update_fields=['status'])
+            item = ContentPipelineItem.objects.create(
+                organization=org,
+                created_by=request.user,
+                topic=topic,
+                title=topic.title[:255],
+                source_url=topic.source_url,
+                target_format=(request.data.get('target_format') or 'reel'),
+                status='idea',
+            )
+            return Response(ContentPipelineItemSerializer(item, context={'request': request}).data,
+                            status=status.HTTP_201_CREATED)
+
+        return Response({'error': 'Unknown action.'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class PipelineItemListView(views.APIView):
+    """GET / POST /api/factory/items/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        qs = (
+            ContentPipelineItem.objects.filter(organization=org)
+            .select_related('raw_media', 'edited_media', 'linked_post', 'topic')
+            .order_by('-updated_at')
+        )
+        status_f = (request.query_params.get('status') or '').strip()
+        if status_f and status_f != 'all':
+            qs = qs.filter(status=status_f)
+        return Response({'items': ContentPipelineItemSerializer(qs[:100], many=True, context={'request': request}).data})
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        d = request.data
+        title = str(d.get('title') or '').strip()
+        if not title:
+            return Response({'error': 'Title is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        source_url = str(d.get('source_url') or '').strip()
+        if source_url and not _is_valid_http_url(source_url):
+            return Response({'error': 'Source URL must be a valid http(s):// link.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        fmt = (d.get('target_format') or 'reel').strip().lower()
+        if fmt not in ('reel', 'feed', 'carousel'):
+            fmt = 'reel'
+        item = ContentPipelineItem.objects.create(
+            organization=org,
+            created_by=request.user,
+            title=title[:255],
+            source_url=source_url[:1000],
+            target_format=fmt,
+            caption=str(d.get('caption') or ''),
+            body_script=str(d.get('body_script') or ''),
+            status='idea',
+            target_account_ids=[int(x) for x in (d.get('target_account_ids') or []) if str(x).isdigit()],
+        )
+        return Response(ContentPipelineItemSerializer(item, context={'request': request}).data,
+                        status=status.HTTP_201_CREATED)
+
+
+class PipelineItemDetailView(views.APIView):
+    """GET / PATCH / DELETE /api/factory/items/<pk>/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _get(self, request, pk):
+        org = resolve_user_organization(request.user)
+        return ContentPipelineItem.objects.filter(pk=pk, organization=org).first()
+
+    def get(self, request, pk):
+        item = self._get(request, pk)
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(ContentPipelineItemSerializer(item, context={'request': request}).data)
+
+    def patch(self, request, pk):
+        item = self._get(request, pk)
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        d = request.data
+        for field in ('title', 'source_url', 'target_format', 'status', 'body_script', 'caption', 'background_audio_path'):
+            if field in d:
+                setattr(item, field, d[field])
+        for jfield in ('hooks', 'visual_cues', 'fact_checks', 'edit_options', 'target_account_ids'):
+            if jfield in d:
+                setattr(item, jfield, d[jfield])
+        if 'selected_hook_index' in d:
+            item.selected_hook_index = int(d.get('selected_hook_index') or 0)
+        if 'raw_media_id' in d:
+            mid = d.get('raw_media_id')
+            asset = MediaAsset.objects.filter(pk=mid, organization=item.organization).first() if mid else None
+            item.raw_media = asset
+            if asset and item.status in ('idea', 'script'):
+                item.status = 'footage'
+        item.save()
+        return Response(ContentPipelineItemSerializer(item, context={'request': request}).data)
+
+    def delete(self, request, pk):
+        item = self._get(request, pk)
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PipelineGenerateScriptView(views.APIView):
+    """POST /api/factory/items/<pk>/generate-script/ (Room 1b)"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        org = resolve_user_organization(request.user)
+        item = ContentPipelineItem.objects.select_related('topic').filter(pk=pk, organization=org).first()
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        summary = str(request.data.get('summary') or (item.topic.summary if item.topic else '') or '')
+        out = generate_reel_script(
+            org,
+            title=item.title,
+            summary=summary,
+            source_url=item.source_url,
+            target_format=item.target_format,
+        )
+        item.hooks = out['hooks']
+        item.visual_cues = out['visual_cues']
+        item.body_script = out['body_script']
+        item.caption = out['caption']
+        item.fact_checks = out['fact_checks']
+        item.lessons_applied = out['lessons_applied']
+        if item.status == 'idea':
+            item.status = 'script'
+        item.save()
+        return Response(ContentPipelineItemSerializer(item, context={'request': request}).data)
+
+
+def _execute_edit_job(item_id: int, user_id: int | None):
+    from django.contrib.auth.models import User
+    close_old_connections()
+    try:
+        item = ContentPipelineItem.objects.select_related('organization', 'raw_media', 'created_by').get(pk=item_id)
+        user = User.objects.filter(pk=user_id).first() if user_id else None
+        item.edit_job_status = 'processing'
+        item.edit_job_error = ''
+        item.save(update_fields=['edit_job_status', 'edit_job_error'])
+        edited = run_edit_pipeline(item, user=user)
+        item.edited_media = edited
+        item.edit_job_status = 'completed'
+        item.status = 'edited'
+        item.save(update_fields=['edited_media', 'edit_job_status', 'status', 'updated_at'])
+    except Exception as exc:  # noqa: BLE001
+        ContentPipelineItem.objects.filter(pk=item_id).update(
+            edit_job_status='failed',
+            edit_job_error=str(exc)[:1000],
+        )
+    finally:
+        close_old_connections()
+
+
+class PipelineEditVideoView(views.APIView):
+    """POST /api/factory/items/<pk>/edit/ (Rooms 3 & 4 FFmpeg Edit Bay + Sound Booth)"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        org = resolve_user_organization(request.user)
+        item = ContentPipelineItem.objects.filter(pk=pk, organization=org).first()
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if not item.raw_media_id:
+            return Response({'error': 'Select RAW footage from Google Photos or upload a clip first.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        if isinstance(request.data.get('edit_options'), dict):
+            item.edit_options = {**(item.edit_options or {}), **request.data['edit_options']}
+        if 'background_audio_path' in request.data:
+            item.background_audio_path = str(request.data.get('background_audio_path') or '')
+        item.edit_job_status = 'queued'
+        item.edit_job_error = ''
+        item.save(update_fields=['edit_options', 'background_audio_path', 'edit_job_status', 'edit_job_error', 'updated_at'])
+
+        if _run_inline():
+            _execute_edit_job(item.id, request.user.id)
+            item.refresh_from_db()
+            return Response(ContentPipelineItemSerializer(item, context={'request': request}).data)
+
+        threading.Thread(target=_execute_edit_job, args=(item.id, request.user.id), daemon=True).start()
+        return Response(ContentPipelineItemSerializer(item, context={'request': request}).data,
+                        status=status.HTTP_202_ACCEPTED)
+
+
+class PipelineQCView(views.APIView):
+    """POST /api/factory/items/<pk>/qc/ (Room 3 Look + Listen + Transcript Audit)"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        org = resolve_user_organization(request.user)
+        item = ContentPipelineItem.objects.select_related('raw_media', 'edited_media').filter(pk=pk, organization=org).first()
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            qc_status, report = run_video_qc(item)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        item.qc_status = qc_status
+        item.qc_report = report
+        if qc_status in ('passed', 'warnings') and item.status in ('footage', 'edited'):
+            item.status = 'qc_ready'
+        item.save(update_fields=['qc_status', 'qc_report', 'status', 'updated_at'])
+        return Response(ContentPipelineItemSerializer(item, context={'request': request}).data)
+
+
+class PipelineSubmitApprovalView(views.APIView):
+    """POST /api/factory/items/<pk>/submit-approval/ (Room 5 -> In-App OK Queue)"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        org = resolve_user_organization(request.user)
+        item = ContentPipelineItem.objects.select_related('edited_media', 'raw_media', 'linked_post').filter(pk=pk, organization=org).first()
+        if not item:
+            return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        media = item.edited_media or item.raw_media
+        if not media:
+            return Response({'error': 'Attach raw or edited media before submitting for approval.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        acct_ids = request.data.get('account_ids') or item.target_account_ids or []
+        if not acct_ids:
+            return Response({'error': 'Select at least one destination account.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        sched_time = request.data.get('scheduled_time') or (item.scheduled_at.isoformat() if item.scheduled_at else None)
+        dispatch_type = request.data.get('dispatch_type') or ('custom' if sched_time else 'queue')
+        payload, code = create_post_and_dispatch(org, request.user, {
+            'mode': 'schedule',
+            'dispatch_type': dispatch_type,
+            'scheduled_time': sched_time,
+            'submit_for_approval': True,
+            'post_id': item.linked_post_id,
+            'title': item.title[:255],
+            'caption': item.caption or item.body_script or item.title,
+            'format_type': 'reel' if media.file_type == 'video' else item.target_format,
+            'media_id': media.id,
+            'account_ids': acct_ids,
+            'timezone': request.data.get('timezone') or org.timezone or 'UTC',
+        })
+        if code >= 400:
+            return Response(payload, status=code)
+
+        item.linked_post_id = payload.get('post_id')
+        item.target_account_ids = acct_ids
+        item.status = 'pending_approval'
+        if sched_time:
+            from apps.content.models import Post
+            lp = Post.objects.filter(pk=item.linked_post_id).first()
+            if lp and lp.scheduled_at:
+                item.scheduled_at = lp.scheduled_at
+        item.save(update_fields=['linked_post', 'target_account_ids', 'status', 'scheduled_at', 'updated_at'])
+        return Response({
+            'item': ContentPipelineItemSerializer(item, context={'request': request}).data,
+            'post': payload,
+        })
+
+
+class ContentLessonsView(views.APIView):
+    """GET / POST /api/factory/lessons/ (Room 7 Lessons Memory)"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        lessons = ContentLesson.objects.filter(organization=org)
+        return Response({'lessons': ContentLessonSerializer(lessons, many=True).data})
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        txt = str(request.data.get('lesson_text') or '').strip()
+        if not txt:
+            return Response({'error': 'lesson_text is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        lesson = ContentLesson.objects.create(
+            organization=org,
+            lesson_text=txt,
+            metric_focus=request.data.get('metric_focus') or 'general',
+            evidence_count=int(request.data.get('evidence_count') or 3),
+            is_active=bool(request.data.get('is_active', True)),
+            source='manual',
+        )
+        return Response(ContentLessonSerializer(lesson).data, status=status.HTTP_201_CREATED)
+
+
+class ContentLessonDetailView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, pk):
+        org = resolve_user_organization(request.user)
+        lesson = ContentLesson.objects.filter(pk=pk, organization=org).first()
+        if not lesson:
+            return Response({'error': 'Lesson not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if 'is_active' in request.data:
+            lesson.is_active = bool(request.data['is_active'])
+        if 'lesson_text' in request.data and str(request.data['lesson_text']).strip():
+            lesson.lesson_text = str(request.data['lesson_text']).strip()
+        lesson.save()
+        return Response(ContentLessonSerializer(lesson).data)
+
+    def delete(self, request, pk):
+        org = resolve_user_organization(request.user)
+        lesson = ContentLesson.objects.filter(pk=pk, organization=org).first()
+        if not lesson:
+            return Response({'error': 'Lesson not found.'}, status=status.HTTP_404_NOT_FOUND)
+        lesson.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WeeklyLearningLoopView(views.APIView):
+    """GET: live preview + saved snapshots. POST: compute & save Weekly Report + extract 1 lesson."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        live = run_weekly_learning_loop(org, persist=False)
+        snapshots = WeeklyPerformanceSnapshot.objects.filter(organization=org)[:8]
+        return Response({
+            'live': live,
+            'snapshots': WeeklyPerformanceSnapshotSerializer(snapshots, many=True).data,
+            'lessons': ContentLessonSerializer(ContentLesson.objects.filter(organization=org), many=True).data,
+        })
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        live = run_weekly_learning_loop(org, persist=True)
+        snapshots = WeeklyPerformanceSnapshot.objects.filter(organization=org)[:8]
+        return Response({
+            'live': live,
+            'snapshots': WeeklyPerformanceSnapshotSerializer(snapshots, many=True).data,
+            'lessons': ContentLessonSerializer(ContentLesson.objects.filter(organization=org), many=True).data,
+        })
+
+
+class VoiceSampleScriptsView(views.APIView):
+    """GET/PUT /api/factory/voice-samples/ - store 2-3 user scripts for Room 1b voice cloning."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        voice, _ = BrandVoiceSettings.objects.get_or_create(organization=org)
+        return Response({
+            'sample_scripts': voice.sample_scripts or [],
+            'tone': voice.tone,
+            'target_audience': voice.target_audience,
+            'cta_style': voice.cta_style,
+            'can_edit': is_workspace_admin(request.user),
+        })
+
+    def put(self, request):
+        org = resolve_user_organization(request.user)
+        voice, _ = BrandVoiceSettings.objects.get_or_create(organization=org)
+        scripts = [str(s).strip() for s in (request.data.get('sample_scripts') or []) if str(s).strip()][:5]
+        voice.sample_scripts = scripts
+        if 'tone' in request.data and str(request.data['tone']).strip():
+            voice.tone = str(request.data['tone']).strip()[:100]
+        if 'target_audience' in request.data:
+            voice.target_audience = str(request.data.get('target_audience') or '').strip()[:255]
+        if 'cta_style' in request.data:
+            voice.cta_style = str(request.data.get('cta_style') or '').strip()[:150]
+        voice.save()
+        return Response({
+            'sample_scripts': voice.sample_scripts,
+            'tone': voice.tone,
+            'target_audience': voice.target_audience,
+            'cta_style': voice.cta_style,
+        })

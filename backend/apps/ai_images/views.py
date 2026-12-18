@@ -42,6 +42,7 @@ def kit_payload(request, kit):
             'every_hours': kit.autopilot_every_hours,
             'mode': kit.autopilot_mode,
             'account_ids': kit.autopilot_account_ids or [],
+            'require_approval': bool(getattr(kit, 'autopilot_require_approval', False)),
             'last_run': kit.autopilot_last_run.isoformat() if kit.autopilot_last_run else None,
             'last_status': kit.autopilot_last_status,
         },
@@ -189,6 +190,8 @@ class AutopilotView(views.APIView):
         kit.autopilot_every_hours = max(1, min(hours, 168))
         kit.autopilot_mode = 'single' if d.get('mode') == 'single' else 'carousel'
         kit.autopilot_account_ids = valid
+        if 'require_approval' in d:
+            kit.autopilot_require_approval = bool(d.get('require_approval'))
         kit.autopilot_user = request.user
         if enabled and kit.autopilot_last_run is None and not d.get('start_now'):
             from django.utils import timezone
