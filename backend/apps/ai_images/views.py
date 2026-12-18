@@ -320,6 +320,26 @@ class MarkPostedView(views.APIView):
         if not gset:
             return Response({'error': 'Not found.'}, status=404)
         pid = request.data.get('post_id')
-        gset.post_id = int(pid) if str(pid).isdigit() else gset.post_id
+        gset.post_id = int(pid) if str(pid or '').isdigit() else None
         gset.save(update_fields=['post_id'])
         return Response(set_payload(request, gset))
+
+
+class MakeVideoView(views.APIView):
+    """POST /api/ai-images/sets/<pk>/make-video/ -> renders an MP4 Reel video from the AI slides."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        org = resolve_user_organization(request.user)
+        gset = GeneratedSet.objects.filter(organization=org, pk=pk).first()
+        if not gset:
+            return Response({'error': 'Not found.'}, status=404)
+        try:
+            sec = float(request.data.get('seconds_each') or 4.0)
+        except (TypeError, ValueError):
+            sec = 4.0
+        try:
+            asset = services.make_video_from_set(gset, request.user, seconds_each=max(2.0, min(sec, 10.0)))
+        except Exception as exc:  # noqa: BLE001
+            return Response({'error': str(exc)}, status=400)
+        return Response({'asset': MediaAssetSerializer(asset, context={'request': request}).data}, status=201)

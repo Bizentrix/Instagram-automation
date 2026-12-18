@@ -470,6 +470,8 @@ function ResultPanel({ result, setResult, accounts, showToast, onOpenCreatePost,
   const [edits, setEdits] = useState(() => result.slides.map((s) => ({ ...s, keep: true })));
   const [caption, setCaption] = useState(result.caption || '');
   const [saving, setSaving] = useState(false);
+  const [reelAsset, setReelAsset] = useState(null);
+  const [makingVideo, setMakingVideo] = useState(false);
   const [selected, setSelected] = useState(() => (accounts[0] ? [accounts[0].id] : []));
   const [posting, setPosting] = useState('');
   const [showSchedule, setShowSchedule] = useState(false);
@@ -510,16 +512,17 @@ function ResultPanel({ result, setResult, accounts, showToast, onOpenCreatePost,
     try {
       if (caption !== result.caption) await aiImageService.updateSet(result.id, { caption });
       const ids = result.media_ids;
+      const postAsReel = !!reelAsset;
       const res = await schedulingService.createPost({
         mode: kind === 'now' ? 'now' : 'schedule',
         dispatch_type: kind,
         scheduled_time: scheduled,
         title: (result.title || 'AI Image post').slice(0, 60),
         caption,
-        media_id: ids[0],
-        media_ids: ids.length > 1 ? ids : undefined,
+        media_id: postAsReel ? reelAsset.id : ids[0],
+        media_ids: postAsReel ? undefined : (ids.length > 1 ? ids : undefined),
         account_ids: selected,
-        format_type: 'feed',
+        format_type: postAsReel ? 'reel' : 'feed',
         timezone: tz,
       });
       const postId = res?.post_id || res?.id;
@@ -619,7 +622,40 @@ function ResultPanel({ result, setResult, accounts, showToast, onOpenCreatePost,
             className="h-10 px-3 rounded-lg text-[12.5px] font-semibold text-on-surface-variant hover:text-primary inline-flex items-center gap-1 cursor-pointer">
             More options<span className="material-symbols-outlined text-[16px]">open_in_new</span>
           </button>
+          <button
+            type="button"
+            disabled={makingVideo || !!posting}
+            onClick={async () => {
+              setMakingVideo(true);
+              try {
+                const res = await aiImageService.makeVideo(result.id, 4);
+                setReelAsset(res.asset);
+                showToast('MP4 Reel video ready! Click "Post now" to publish as an Instagram Reel.', 'success');
+              } catch (e) {
+                showToast(err(e, 'Could not build Reel video.'), 'error');
+              } finally {
+                setMakingVideo(false);
+              }
+            }}
+            className="h-10 px-3.5 rounded-lg bg-gradient-to-r from-fuchsia-600 to-rose-500 text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <span className={`material-symbols-outlined text-[17px] ${makingVideo ? 'animate-spin' : ''}`}>{makingVideo ? 'progress_activity' : 'movie'}</span>
+            {makingVideo ? 'Rendering MP4…' : reelAsset ? 'Rebuild Video' : 'Make Video Reel'}
+          </button>
         </div>
+        {reelAsset && (
+          <div className="p-3 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold text-on-surface">
+              <span>MP4 Reel Ready ({reelAsset.duration || 'video'}) — clicking &ldquo;Post now&rdquo; will publish as a Reel</span>
+              <button type="button" onClick={() => setReelAsset(null)} className="text-on-surface-variant hover:text-error cursor-pointer">
+                Use images instead
+              </button>
+            </div>
+            {reelAsset.file_url && (
+              <video src={reelAsset.file_url} controls className="w-full max-h-56 rounded-lg bg-black object-contain" />
+            )}
+          </div>
+        )}
         {showSchedule && (
           <div className="p-3 rounded-xl border border-primary/30 bg-primary/5 grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
             <label className="text-[11.5px] font-semibold text-on-surface">Date

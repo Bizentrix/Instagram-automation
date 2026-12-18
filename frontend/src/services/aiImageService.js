@@ -21,6 +21,8 @@ const aiImageService = {
   updateSet: async (id, body) => (await api.patch(`/api/ai-images/sets/${id}/`, body, { timeout: 120000 })).data,
   deleteSet: async (id) => api.delete(`/api/ai-images/sets/${id}/`),
   markPosted: async (id, postId) => (await api.post(`/api/ai-images/sets/${id}/posted/`, { post_id: postId })).data,
+  makeVideo: async (id, secondsEach = 4) =>
+    (await api.post(`/api/ai-images/sets/${id}/make-video/`, { seconds_each: secondsEach }, { timeout: 180000 })).data,
 };
 
 export default aiImageService;

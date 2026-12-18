@@ -230,9 +230,32 @@ def _post_media_assets(post) -> list:
 def _asset_local_path(mf):
     try:
         path = mf.file.path if mf.file else ''
+        if path and os.path.exists(path):
+            return path
     except (NotImplementedError, ValueError):
-        path = ''
-    return path if path and os.path.exists(path) else ''
+        pass
+    if mf and mf.file and getattr(mf.file, 'name', ''):
+        try:
+            import hashlib
+            import tempfile
+            from django.core.files.storage import default_storage
+            ext = os.path.splitext(mf.file.name)[1] or ('.mp4' if mf.file_type == 'video' else '.jpg')
+            key = hashlib.sha256(mf.file.name.encode('utf-8')).hexdigest()[:16]
+            tmp_dir = os.path.join(tempfile.gettempdir(), 'socialsync_media_cache')
+            os.makedirs(tmp_dir, exist_ok=True)
+            cached = os.path.join(tmp_dir, f'{key}{ext}')
+            if os.path.exists(cached) and os.path.getsize(cached) > 0:
+                return cached
+            with default_storage.open(mf.file.name, 'rb') as src, open(cached, 'wb') as out:
+                while True:
+                    chunk = src.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            return cached if os.path.exists(cached) else ''
+        except Exception:
+            return ''
+    return ''
 
 
 def _public_base():

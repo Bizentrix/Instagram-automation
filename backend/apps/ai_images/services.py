@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -382,6 +383,66 @@ def delete_set(gset: GeneratedSet):
             except Exception:  # noqa: BLE001
                 pass
     gset.delete()
+
+
+def make_video_from_set(gset: GeneratedSet, user, *, seconds_each: float = 4.0) -> MediaAsset:
+    """Turn an AI Image set (single or carousel slides) into a real MP4 Reel video via FFmpeg."""
+    import tempfile
+    from django.conf import settings
+    from apps.content.media_processing import process_video_file
+    from apps.social_accounts.publish_service import _asset_local_path, build_photo_slideshow
+
+    assets = list(MediaAsset._base_manager.filter(pk__in=gset.media_ids or [], organization=gset.organization))
+    by_id = {a.id: a for a in assets}
+    ordered = [by_id[mid] for mid in (gset.media_ids or []) if mid in by_id]
+    image_paths = [_asset_local_path(a) for a in ordered if a.file_type != 'video']
+    image_paths = [p for p in image_paths if p]
+    if not image_paths:
+        raise GenerateError('No slide images found for this set.')
+
+    sec = float(seconds_each or 4.0)
+    if len(image_paths) == 1:
+        sec = max(sec, 8.0)
+
+    with tempfile.TemporaryDirectory(prefix='ai_reel_') as tmpdir:
+        out_mp4 = os.path.join(tmpdir, f'set_{gset.pk}.mp4')
+        build_photo_slideshow(image_paths, out_mp4, seconds_each=sec, silent_track=True)
+        with open(out_mp4, 'rb') as fp:
+            mp4_bytes = fp.read()
+
+    key = uuid.uuid4().hex
+    saved_rel = default_storage.save(f'content_library/ai_reels/{key}.mp4', ContentFile(mp4_bytes))
+    vmeta = process_video_file(mp4_bytes, ext='.mp4', frame_count=4)
+    thumb_rel = None
+    if vmeta.get('thumbnail_bytes'):
+        thumb_rel = default_storage.save(f'thumbnails/{key}_thumb.jpg', ContentFile(vmeta['thumbnail_bytes']))
+    frames_urls = [
+        default_storage.url(default_storage.save(f'frames/{key}_{idx}.jpg', ContentFile(fb)))
+        for idx, fb in enumerate(vmeta.get('frames_bytes') or [])
+    ]
+
+    storage_name = 's3' if getattr(settings, 'USE_S3_MEDIA', False) else 'local'
+    slug = re.sub(r'[^A-Za-z0-9_-]+', '_', (gset.title or 'ai_reel')[:36]).strip('_') or 'ai_reel'
+    return MediaAsset.objects.create(
+        organization=gset.organization,
+        uploaded_by=user,
+        file=saved_rel,
+        thumbnail=thumb_rel,
+        filename=f'{slug}_reel.mp4',
+        file_type='video',
+        mime_type='video/mp4',
+        file_size=len(mp4_bytes),
+        dimensions=f"{vmeta.get('width')}x{vmeta.get('height')}" if vmeta.get('width') else '',
+        width=vmeta.get('width'),
+        height=vmeta.get('height'),
+        duration=vmeta.get('duration') or '',
+        duration_seconds=vmeta.get('duration_seconds'),
+        frames=frames_urls,
+        storage_backend=storage_name,
+        source='ai_reel',
+        is_raw=False,
+        tags=['#AIReel', '#Video'],
+    )
 
 
 # --------------------------------------------------------------------------- auto-post

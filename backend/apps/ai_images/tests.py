@@ -252,3 +252,14 @@ class GenerateApiTests(APITestCase):
         self.assertEqual((sent['mode'], sent['account_ids'], len(sent['media_ids'])), ('now', [self.acc.id], 3))
         self.assertEqual(GeneratedSet.objects.get(pk=res.data['set_id']).post_id, 77)
         self.assertIn('Posted', res.data['brand']['autopilot']['last_status'])
+
+    def test_make_video_from_ai_image_set(self):
+        res = self._run(lambda: self.client.post('/api/ai-images/generate/', {
+            'mode': 'carousel', 'source': 'topic', 'takeaways': 1, 'takeaway_background': 'brand',
+            'topic': {'headline': 'AI Video Test', 'points': ['Step one fast'], 'background': 'brand'}}, format='json'))
+        self.assertEqual(res.status_code, 201, res.data)
+        sid = res.data['id']
+        vres = self.client.post(f'/api/ai-images/sets/{sid}/make-video/', {'seconds_each': 2}, format='json')
+        self.assertEqual(vres.status_code, 201, vres.data)
+        self.assertEqual(vres.data['asset']['file_type'], 'video')
+        self.assertTrue(vres.data['asset']['filename'].endswith('_reel.mp4'))

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import (AutopilotView, BrandKitView, GenerateView, MarkPostedView, NewsListView,
+from .views import (AutopilotView, BrandKitView, GenerateView, MakeVideoView, MarkPostedView, NewsListView,
                     SetDetailView, SetListView)
 
 urlpatterns = [
@@ -11,4 +11,5 @@ urlpatterns = [
     path('sets/', SetListView.as_view(), name='ai_images_sets'),
     path('sets/<int:pk>/', SetDetailView.as_view(), name='ai_images_set_detail'),
     path('sets/<int:pk>/posted/', MarkPostedView.as_view(), name='ai_images_set_posted'),
+    path('sets/<int:pk>/make-video/', MakeVideoView.as_view(), name='ai_images_set_make_video'),
 ]
