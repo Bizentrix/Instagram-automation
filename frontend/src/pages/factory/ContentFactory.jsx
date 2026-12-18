@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import factoryService from '../../services/factoryService';
@@ -18,6 +18,11 @@ export default function ContentFactory() {
   const { showToast } = useToast();
   const { accounts, homeSummary, refreshSummary } = useSocialAccounts();
   const [tab, setTab] = useState('pipeline');
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // Pipeline state
   const [items, setItems] = useState([]);
@@ -230,12 +235,18 @@ export default function ContentFactory() {
         showToast('Edit Bay started (silence cut + noise clean + 9:16 fit)...', 'info');
         for (let i = 0; i < 45; i += 1) {
           await new Promise((ok) => setTimeout(ok, 3000));
-          const latest = await api.get(`/api/factory/items/${item.id}/`).then((r) => r.data);
-          setActiveItem(latest);
-          setItems((prev) => prev.map((x) => (x.id === latest.id ? latest : x)));
-          if (latest.edit_job_status === 'completed' || latest.edit_job_status === 'failed') {
-            updated = latest;
-            break;
+          if (!mountedRef.current) return;
+          try {
+            const latest = await api.get(`/api/factory/items/${item.id}/`).then((r) => r.data);
+            if (!mountedRef.current) return;
+            setActiveItem(latest);
+            setItems((prev) => prev.map((x) => (x.id === latest.id ? latest : x)));
+            if (latest.edit_job_status === 'completed' || latest.edit_job_status === 'failed') {
+              updated = latest;
+              break;
+            }
+          } catch {
+            // tolerate transient poll errors
           }
         }
       }
@@ -1042,7 +1053,7 @@ export default function ContentFactory() {
                   60-Second Narrated AI Reel Studio
                 </h2>
                 <p className="text-xs text-on-surface-variant mt-0.5">
-                  Writes a 7-scene ~60s script, records natural AI voiceover + word-timed subtitles, and builds 1080×1920 motion scenes using Hugging Face, Pexels HD B-Roll, or built-in Motion AI.
+                  Writes an 8-scene storyboard + character consistency bible via Gemini / Hugging Face / Pollinations Open-Source LLMs, records neural voiceover + word-highlighted karaoke subtitles, and renders 1080×1920 scenes with smooth crossfades and evolving ambient score.
                 </p>
               </div>
 
@@ -1066,22 +1077,31 @@ export default function ContentFactory() {
                       onChange={(e) => setProStyle(e.target.value)}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
-                      <option value="pixar_story">3D Pixar Storytelling (Sample-Abaa)</option>
-                      <option value="tech_modern">Tech &amp; Business Documentary</option>
+                      {(providersInfo?.styles || [
+                        { id: 'pixar_story', label: '3D Pixar Storytelling (Sample-Abaa)' },
+                        { id: 'cinematic_doc', label: '35mm IMAX Cinematic Documentary' },
+                        { id: 'anime_studio', label: 'Makoto Shinkai / Ghibli Anime Cinema' },
+                        { id: 'tech_modern', label: 'Futuristic Tech & AI Documentary' },
+                      ]).map((st) => (
+                        <option key={st.id} value={st.id}>{st.label}</option>
+                      ))}
                     </select>
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-on-surface-variant">Visual Source</label>
+                    <label className="text-xs font-semibold text-on-surface-variant">Open-Source AI Engine</label>
                     <select
                       value={proProvider}
                       onChange={(e) => setProProvider(e.target.value)}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.providers || [
-                        { id: 'auto', label: 'Auto Best (HF -> Gemini Imagen -> Pexels)' },
-                        { id: 'huggingface', label: 'Hugging Face (FLUX + Wan2.2 I2V)' },
-                        { id: 'pexels', label: 'Pexels HD Vertical Stock' },
-                        { id: 'motion_ai', label: 'Gemini Imagen + Motion AI' },
+                        { id: 'auto', label: 'Auto Multi-Engine (HF Wan2.2 / Flux / AI Horde / Wikimedia)' },
+                        { id: 'pollinations_flux', label: 'Free Open-Source Flux + Cinema Motion (No Key)' },
+                        { id: 'ai_horde', label: 'AI Horde Community GPUs (Free SDXL / Flux)' },
+                        { id: 'wikimedia', label: 'Wikimedia Commons Open CC Video (No Key)' },
+                        { id: 'huggingface', label: 'Hugging Face (Wan2.2, LTX-Video, CogVideoX, Mochi)' },
+                        { id: 'pexels', label: 'Pexels & Pixabay HD Stock' },
+                        { id: 'motion_ai', label: 'Cinema Gradient + Voice + Karaoke Subtitles' },
                       ]).map((p) => (
                         <option key={p.id} value={p.id}>{p.label}</option>
                       ))}
@@ -1138,10 +1158,17 @@ export default function ContentFactory() {
                       for (let i = 0; i < 80; i += 1) {
                         if (job.status === 'completed' || job.status === 'failed') break;
                         await new Promise((ok) => setTimeout(ok, 3000));
-                        job = await factoryService.getProVideo(job.id);
-                        setActiveProJob(job);
-                        setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
+                        if (!mountedRef.current) return;
+                        try {
+                          job = await factoryService.getProVideo(job.id);
+                          if (!mountedRef.current) return;
+                          setActiveProJob(job);
+                          setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
+                        } catch {
+                          // tolerate transient network poll error
+                        }
                       }
+                      if (!mountedRef.current) return;
                       if (job.status === 'completed') {
                         showToast('60s Reel MP4 ready! Review preview before posting.', 'success');
                       } else if (job.status === 'failed') {

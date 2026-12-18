@@ -2,7 +2,7 @@ from django.db import models
 from rest_framework import views, status, permissions
 from rest_framework.response import Response
 
-from apps.accounts.permissions import resolve_user_organization
+from apps.accounts.permissions import is_workspace_admin, member_account_ids, resolve_user_organization
 from .models import Notification
 from .serializers import NotificationSerializer
 
@@ -13,8 +13,13 @@ def _get_scoped_notifications(request):
     if user and user.is_authenticated:
         org = resolve_user_organization(user)
         if org:
+            if is_workspace_admin(user):
+                return Notification.objects.filter(
+                    models.Q(organization=org) | models.Q(user=user)
+                ).select_related('account', 'organization', 'user')
+            allowed_ids = member_account_ids(user) or []
             return Notification.objects.filter(
-                models.Q(organization=org) | models.Q(user=user)
+                models.Q(user=user) | models.Q(organization=org, account_id__in=allowed_ids)
             ).select_related('account', 'organization', 'user')
         return Notification.objects.filter(user=user).select_related('account', 'organization', 'user')
 
@@ -83,6 +88,8 @@ class NotificationDetailView(views.APIView):
         noti = qs.filter(pk=pk).first()
         if not noti:
             return Response({'detail': 'Notification not found'}, status=status.HTTP_404_NOT_FOUND)
+        if noti.user_id != request.user.id and not is_workspace_admin(request.user):
+            return Response({'detail': 'Only the recipient or a workspace admin can modify this notification.'}, status=status.HTTP_403_FORBIDDEN)
 
         is_read = request.data.get('is_read')
         if is_read is not None:
@@ -97,6 +104,8 @@ class NotificationDetailView(views.APIView):
         noti = qs.filter(pk=pk).first()
         if not noti:
             return Response({'detail': 'Notification not found'}, status=status.HTTP_404_NOT_FOUND)
+        if noti.user_id != request.user.id and not is_workspace_admin(request.user):
+            return Response({'detail': 'Only the recipient or a workspace admin can modify this notification.'}, status=status.HTTP_403_FORBIDDEN)
 
         noti.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -110,6 +119,8 @@ class MarkNotificationReadView(views.APIView):
         noti = qs.filter(pk=pk).first()
         if not noti:
             return Response({'detail': 'Notification not found'}, status=status.HTTP_404_NOT_FOUND)
+        if noti.user_id != request.user.id and not is_workspace_admin(request.user):
+            return Response({'detail': 'Only the recipient or a workspace admin can modify this notification.'}, status=status.HTTP_403_FORBIDDEN)
 
         noti.is_read = True
         noti.status = 'read'

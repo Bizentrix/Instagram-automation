@@ -14,6 +14,7 @@ from django.core.files.storage import default_storage
 from django.utils import timezone
 from PIL import Image
 
+from apps.accounts.security_utils import is_s3_storage_active
 from apps.content.media_processing import process_image_file
 from apps.content.models import MediaAsset, PostMedia
 
@@ -310,6 +311,12 @@ def start_generate(org, user, data: dict) -> GeneratedSet:
         _run_job(gset.pk, org.pk, getattr(user, 'pk', None), data, inline=True)
         gset.refresh_from_db()
         return gset
+    # Reclaim any orphaned 'working' jobs older than 15 minutes left behind by worker restarts
+    GeneratedSet.objects.filter(
+        organization=org,
+        status='working',
+        created_at__lt=timezone.now() - timedelta(minutes=15),
+    ).update(status='failed', error='Generation timed out after a server restart. Please retry.')
     import threading
     threading.Thread(target=_run_job, args=(gset.pk, org.pk, getattr(user, 'pk', None), data), daemon=True).start()
     return gset
@@ -421,7 +428,7 @@ def make_video_from_set(gset: GeneratedSet, user, *, seconds_each: float = 4.0) 
         for idx, fb in enumerate(vmeta.get('frames_bytes') or [])
     ]
 
-    storage_name = 's3' if getattr(settings, 'USE_S3_MEDIA', False) else 'local'
+    storage_name = 's3' if is_s3_storage_active() else 'local'
     slug = re.sub(r'[^A-Za-z0-9_-]+', '_', (gset.title or 'ai_reel')[:36]).strip('_') or 'ai_reel'
     return MediaAsset.objects.create(
         organization=gset.organization,
@@ -459,19 +466,36 @@ def run_autopilot(kit: BrandKit, force: bool = False) -> dict:
     """Make one news post and publish it to the chosen accounts."""
     from apps.scheduling.services import create_post_and_dispatch
 
+    from django.db.models import Q
     if not force and not autopilot_due(kit):
         return {'skipped': True}
     org = kit.organization
     if getattr(org, 'publishing_paused', False):
         return {'skipped': True, 'reason': 'Workspace publishing is paused (Global Pause Switch is active).'}
+
+    now = timezone.now()
+    if not force:
+        every = max(1, int(kit.autopilot_every_hours or 4))
+        cutoff = now - timedelta(hours=every)
+        claimed = (
+            BrandKit.objects.filter(pk=kit.pk, autopilot_enabled=True)
+            .filter(Q(autopilot_last_run__isnull=True) | Q(autopilot_last_run__lte=cutoff))
+            .update(autopilot_last_run=now)
+        )
+        if not claimed:
+            return {'skipped': True}
+    else:
+        BrandKit.objects.filter(pk=kit.pk).update(autopilot_last_run=now)
+
     user = kit.autopilot_user
-    kit.autopilot_last_run = timezone.now()
+    kit.autopilot_last_run = now
     require_ok = bool(getattr(kit, 'autopilot_require_approval', False) or getattr(org, 'require_post_approval', False))
     try:
         gset = generate(org, user, {'mode': kit.autopilot_mode, 'source': 'news', 'takeaways': 1,
                                     'include_outro': True, 'size': kit.default_size, 'auto': True})
         dispatch_payload = {
             'mode': 'schedule' if require_ok else 'now',
+            'dispatch_type': 'queue' if require_ok else 'now',
             'submit_for_approval': require_ok,
             'title': gset.title[:60],
             'caption': gset.caption,

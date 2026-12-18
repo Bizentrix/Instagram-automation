@@ -310,8 +310,10 @@ def exchange_code_for_token(code, redirect_uri=None):
     long_resp = requests.get(exchange_url, params=exchange_params, timeout=12)
     long_data = long_resp.json()
     if "error" in long_data:
-        # System-user tokens (Unified login) never expire and can't be exchanged
-        return short_token, int(data.get("expires_in") or 315360000)
+        err_msg = str((long_data.get("error") or {}).get("message") or "").lower()
+        if "system user" in err_msg or "cannot be exchanged" in err_msg:
+            return short_token, int(data.get("expires_in") or 315360000)
+        return short_token, int(data.get("expires_in") or 5184000)
 
     long_token = long_data.get("access_token", short_token)
     expires_in = int(long_data.get("expires_in") or 5184000)

@@ -9,7 +9,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load .env file
 dotenv.load_dotenv(BASE_DIR / '.env', override=True)
 
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+DEBUG = _env_bool('DEBUG', True)
 SECRET_KEY = os.getenv('SECRET_KEY', '')
 if not SECRET_KEY:
     if not DEBUG:
@@ -114,7 +121,7 @@ DATABASES = {
 }
 
 # Local fallback: set USE_SQLITE=True in backend/.env to run without PostgreSQL
-if os.getenv('USE_SQLITE', 'False') == 'True':
+if _env_bool('USE_SQLITE', False):
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
@@ -222,7 +229,7 @@ if FRONTEND_URL and FRONTEND_URL not in CSRF_TRUSTED_ORIGINS:
 # Built React app (frontend/dist) served by Django in production: one server for app + API
 FRONTEND_DIST_DIR = Path(os.getenv('FRONTEND_DIST_DIR', BASE_DIR.parent / 'frontend' / 'dist'))
 # Serve uploaded media from Django when no web server / cloud storage does it (local storage in production)
-SERVE_MEDIA = os.getenv('SERVE_MEDIA', 'True') == 'True'
+SERVE_MEDIA = _env_bool('SERVE_MEDIA', True)
 if FRONTEND_DIST_DIR.is_dir():
     WHITENOISE_ROOT = FRONTEND_DIST_DIR  # /assets/*, /logo.png ... with long-lived cache headers
 
@@ -263,10 +270,10 @@ CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = 'UTC'
-CELERY_TASK_ALWAYS_EAGER = os.getenv('CELERY_ALWAYS_EAGER', 'True') == 'True'
+CELERY_TASK_ALWAYS_EAGER = _env_bool('CELERY_ALWAYS_EAGER', True)
 # Without a Celery worker, run the periodic jobs (publish due posts, sync comments...) inside the web server.
-LOCAL_SCHEDULER_ENABLED = os.getenv('LOCAL_SCHEDULER', 'auto').lower() in ('1', 'true', 'yes') or (
-    os.getenv('LOCAL_SCHEDULER', 'auto').lower() == 'auto' and CELERY_TASK_ALWAYS_EAGER
+LOCAL_SCHEDULER_ENABLED = _env_bool('LOCAL_SCHEDULER', False) or (
+    os.getenv('LOCAL_SCHEDULER', 'auto').strip().lower() == 'auto' and CELERY_TASK_ALWAYS_EAGER
 )
 
 # Google Gemini API Settings
@@ -299,7 +306,7 @@ if not _RUNNING_TESTS and not DEBUG and not PUBLIC_BASE_URL:
         if _parsed.scheme == 'https' and _host and _host not in ('localhost', '127.0.0.1', '::1'):
             PUBLIC_BASE_URL = f"{_parsed.scheme}://{_parsed.netloc}"
             break
-AI_LOCAL_FALLBACK = (not _RUNNING_TESTS) and os.getenv('AI_LOCAL_FALLBACK', 'True') == 'True'
+AI_LOCAL_FALLBACK = (not _RUNNING_TESTS) and _env_bool('AI_LOCAL_FALLBACK', True)
 if _RUNNING_TESTS:
     REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {'auth': '100000/min'}
     DEMO_MODE = 'False'

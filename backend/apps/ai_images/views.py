@@ -3,6 +3,7 @@ from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
 from apps.accounts.permissions import is_workspace_admin, resolve_user_organization
+from apps.accounts.security_utils import parse_bool
 from apps.content.models import MediaAsset
 from apps.content.serializers import MediaAssetSerializer
 from apps.social_accounts.models import SocialAccount
@@ -52,18 +53,25 @@ def kit_payload(request, kit):
 
 
 def set_payload(request, gset):
-    assets = {a.id: a for a in MediaAsset._base_manager.filter(pk__in=gset.media_ids or [])}
-    media = [MediaAssetSerializer(assets[i], context={'request': request}).data for i in gset.media_ids if i in assets]
+    raw_ids = list(gset.media_ids or [])
+    assets = {a.id: a for a in MediaAsset._base_manager.filter(pk__in=raw_ids)}
+    serialized_by_id = {
+        mid: MediaAssetSerializer(assets[mid], context={'request': request}).data
+        for mid in raw_ids if mid in assets
+    }
+    media = [serialized_by_id[mid] for mid in raw_ids if mid in serialized_by_id]
     slides = []
     for i, s in enumerate(gset.slides or []):
+        mid = raw_ids[i] if i < len(raw_ids) else None
+        asset_data = serialized_by_id.get(mid)
         slides.append({
             'index': i,
             'kind': s.get('kind'),
             'text': s.get('text', ''),
             'tag': s.get('tag', ''),
             'highlight': s.get('highlight', ''),
-            'image_url': media[i]['file_url'] if i < len(media) else '',
-            'media_id': media[i]['id'] if i < len(media) else None,
+            'image_url': asset_data['file_url'] if asset_data else '',
+            'media_id': asset_data['id'] if asset_data else None,
         })
     return {
         'id': gset.id,
@@ -177,7 +185,7 @@ class AutopilotView(views.APIView):
         d = request.data
         ids = [int(x) for x in (d.get('account_ids') or []) if str(x).isdigit()]
         valid = list(SocialAccount.objects.filter(organization=org, pk__in=ids, is_active=True).values_list('pk', flat=True))
-        enabled = bool(d.get('enabled'))
+        enabled = parse_bool(d.get('enabled'), default=False)
         if enabled and not valid:
             return Response({'error': 'Pick at least one account for auto-post.'}, status=400)
         try:
@@ -191,7 +199,7 @@ class AutopilotView(views.APIView):
         kit.autopilot_mode = 'single' if d.get('mode') == 'single' else 'carousel'
         kit.autopilot_account_ids = valid
         if 'require_approval' in d:
-            kit.autopilot_require_approval = bool(d.get('require_approval'))
+            kit.autopilot_require_approval = parse_bool(d.get('require_approval'), default=False)
         kit.autopilot_user = request.user
         if enabled and kit.autopilot_last_run is None and not d.get('start_now'):
             from django.utils import timezone

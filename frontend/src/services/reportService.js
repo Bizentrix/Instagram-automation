@@ -40,7 +40,7 @@ export const reportService = {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
+    setTimeout(() => window.URL.revokeObjectURL(url), 15000);
   },
 
   downloadInstantExport: async (format = 'pdf', title = 'SocialSync Performance Report', params = {}) => {
@@ -67,7 +67,7 @@ export const reportService = {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
+    setTimeout(() => window.URL.revokeObjectURL(url), 15000);
   },
 };
 

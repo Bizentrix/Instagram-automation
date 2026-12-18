@@ -175,25 +175,31 @@ def poll_account(account, post_ids, include_recent):
     return status
 
 
+_STATUS_FILE_LOCK = __import__('threading').Lock()
+
+
 def _write_status_file(account, status):
     """backend/dm_poll_status.txt - what the checker saw last (for troubleshooting; no tokens)."""
     import json
     from pathlib import Path
     from django.conf import settings
     path = Path(settings.BASE_DIR) / 'dm_poll_status.txt'
-    try:
-        data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-    except (ValueError, OSError):
-        data = {}
-    data['_last_run'] = timezone.now().isoformat()
-    if account is not None:
-        data[f'@{account.username}'] = status
-    else:
-        data['_note'] = status.get('note', '')
-    try:
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding='utf-8')
-    except OSError:
-        pass
+    with _STATUS_FILE_LOCK:
+        try:
+            data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        except (ValueError, OSError):
+            data = {}
+        data['_last_run'] = timezone.now().isoformat()
+        if account is not None:
+            data[f'@{account.username}#{account.pk}'] = status
+        else:
+            data['_note'] = status.get('note', '')
+        try:
+            tmp_path = path.with_suffix('.tmp')
+            tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding='utf-8')
+            tmp_path.replace(path)
+        except OSError:
+            pass
 
 
 def poll_dm_flow_comments(rule_ids=None):

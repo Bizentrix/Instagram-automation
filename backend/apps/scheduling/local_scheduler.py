@@ -21,6 +21,9 @@ from django.db import close_old_connections
 
 logger = logging.getLogger(__name__)
 _started = False
+_START_LOCK = threading.Lock()
+_HEARTBEAT_LOCK = threading.Lock()
+_SCHEDULER_LOCK_FH = None
 
 JOBS = [
     # (name, every_seconds, dotted path)
@@ -49,7 +52,10 @@ def _heartbeat(**fields):
     try:
         path = Path(settings.BASE_DIR) / 'dm_poll_heartbeat.txt'
         data = {'pid': os.getpid(), 'at': time.strftime('%Y-%m-%d %H:%M:%S'), **fields}
-        path.write_text(json.dumps(data, indent=2, default=str), encoding='utf-8')
+        tmp_path = path.with_suffix('.tmp')
+        with _HEARTBEAT_LOCK:
+            tmp_path.write_text(json.dumps(data, indent=2, default=str), encoding='utf-8')
+            tmp_path.replace(path)
     except Exception:  # noqa: BLE001
         pass
 
@@ -108,11 +114,34 @@ def should_start() -> bool:
     return any(s in argv for s in ('gunicorn', 'uvicorn', 'daphne', 'waitress'))
 
 
+def _acquire_leader_lock() -> bool:
+    """Ensure only ONE Gunicorn worker process spawns the background scheduler/poller threads."""
+    global _SCHEDULER_LOCK_FH
+    try:
+        import fcntl
+        import tempfile
+        lock_path = os.path.join(tempfile.gettempdir(), 'socialsync_local_scheduler.lock')
+        fh = open(lock_path, 'w')
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fh.write(str(os.getpid()))
+        fh.flush()
+        _SCHEDULER_LOCK_FH = fh
+        return True
+    except ImportError:
+        return True
+    except OSError:
+        return False
+
+
 def start():
     global _started
-    if _started or not should_start():
-        return
-    _started = True
+    with _START_LOCK:
+        if _started or not should_start():
+            return
+        if not _acquire_leader_lock():
+            logger.info('SocialSync local scheduler already active in another worker (pid %s skipping).', os.getpid())
+            return
+        _started = True
     threading.Thread(target=_loop, name='socialsync-local-scheduler', daemon=True).start()
     threading.Thread(target=_fast_loop, name='socialsync-auto-dm-checker', daemon=True).start()
-    logger.warning('SocialSync local scheduler started (no Celery worker needed): publishes due posts every minute.')
+    logger.warning('SocialSync local scheduler started in leader pid %s (publishes due posts every minute).', os.getpid())

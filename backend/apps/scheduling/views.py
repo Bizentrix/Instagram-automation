@@ -3,7 +3,7 @@ from django.utils import timezone
 from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
-from apps.accounts.permissions import resolve_user_organization
+from apps.accounts.permissions import IsWorkspaceAdmin, is_workspace_admin, resolve_user_organization
 from apps.analytics.best_time_service import compute_best_times_for_account
 from apps.content.models import Post
 from apps.social_accounts.models import ChannelScheduleSlot, SocialAccount
@@ -61,6 +61,10 @@ class ScheduledPostDetailView(views.APIView):
 
         action = request.data.get('action')
         if action == 'share_now':
+            if schedule.post and schedule.post.status in ('pending_approval', 'rejected'):
+                return Response({'error': 'Approve this post first before sharing now.'}, status=status.HTTP_400_BAD_REQUEST)
+            if getattr(org, 'publishing_paused', False):
+                return Response({'error': 'Workspace publishing is paused.'}, status=status.HTTP_400_BAD_REQUEST)
             results = execute_scheduled_dispatch(schedule)
             schedule.refresh_from_db()
             data = ScheduledPostSerializer(schedule).data
@@ -96,8 +100,15 @@ class ScheduledPostDetailView(views.APIView):
             return Response(data, status=status.HTTP_200_OK)
 
         if 'status' in request.data:
-            schedule.status = request.data['status']
+            new_st = str(request.data['status'] or '').strip()
+            if new_st not in dict(ScheduledPost.STATUS_CHOICES):
+                return Response({'error': 'Invalid schedule status.'}, status=status.HTTP_400_BAD_REQUEST)
+            schedule.status = new_st
             schedule.save(update_fields=['status', 'updated_at'])
+
+        if schedule.post:
+            from apps.content.approval_service import invalidate_approval_if_changed
+            invalidate_approval_if_changed(schedule.post, actor=request.user)
 
         return Response(ScheduledPostSerializer(schedule).data, status=status.HTTP_200_OK)
 
@@ -106,14 +117,20 @@ class ScheduledPostDetailView(views.APIView):
         schedule = ScheduledPost.objects.filter(pk=pk, organization=org).first()
         if not schedule:
             return Response({'error': 'Scheduled item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        post = schedule.post
         ScheduledJob.objects.filter(scheduled_post=schedule).delete()
         schedule.delete()
+        if post and not post.schedules.filter(status__in=('queued', 'publishing')).exists() and post.status == 'scheduled':
+            post.status = 'draft'
+            post.scheduled_at = None
+            post.save(update_fields=['status', 'scheduled_at', 'updated_at'])
+            post.targets.filter(status='queued').update(status='draft', scheduled_at=None)
         return Response({'success': True, 'detail': 'Removed from queue.'}, status=status.HTTP_200_OK)
 
 
 def _apply_recommended_slots_for_goal(account, goal_count):
     count = max(1, min(21, int(goal_count)))
-    if account.organization:
+    if account.organization and not account.organization.weekly_posting_goal:
         account.organization.weekly_posting_goal = count
         account.organization.save(update_fields=['weekly_posting_goal', 'updated_at'])
 
@@ -176,6 +193,8 @@ class ChannelScheduleSlotView(views.APIView):
         })
 
     def post(self, request, account_id):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can modify schedule slots.'}, status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         account = SocialAccount.objects.filter(pk=account_id, organization=org).first()
         if not account:
@@ -228,13 +247,21 @@ class ChannelScheduleSlotView(views.APIView):
         }, status=status.HTTP_201_CREATED)
 
     def patch(self, request, account_id):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can modify schedule slots.'}, status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         account = SocialAccount.objects.filter(pk=account_id, organization=org).first()
         if not account:
             return Response({'error': 'Social account not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         if 'timezone' in request.data and request.data['timezone']:
-            account.timezone = request.data['timezone'].strip()
+            from zoneinfo import ZoneInfo
+            tz_val = str(request.data['timezone']).strip()
+            try:
+                ZoneInfo(tz_val)
+            except Exception:
+                return Response({'error': 'Invalid IANA timezone name.'}, status=status.HTTP_400_BAD_REQUEST)
+            account.timezone = tz_val
             account.save(update_fields=['timezone'])
 
         slot_id = request.data.get('slot_id')
@@ -254,6 +281,8 @@ class ChannelScheduleSlotView(views.APIView):
         })
 
     def delete(self, request, account_id):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can delete schedule slots.'}, status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         account = SocialAccount.objects.filter(pk=account_id, organization=org).first()
         if not account:

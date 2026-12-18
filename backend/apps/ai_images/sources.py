@@ -24,6 +24,7 @@ from urllib.parse import quote, urljoin, urlparse
 from xml.etree import ElementTree as ET
 
 import requests
+from apps.accounts.security_utils import validate_public_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ DEFAULT_FEEDS = [
 _CACHE: dict[str, tuple[float, list]] = {}
 _CACHE_LOCK = threading.Lock()
 CACHE_SECONDS = 600
+MAX_CACHE_ENTRIES = 80
 
 
 class SourceError(Exception):
@@ -94,8 +96,11 @@ def _first_img_in_html(text: str) -> str:
 
 
 def parse_feed(xml_bytes: bytes, feed_url: str = '') -> tuple[str, list[dict]]:
-    """Parse RSS 2.0 or Atom into simple dicts."""
+    """Parse RSS 2.0 or Atom into simple dicts (rejecting DTD/XXE declarations)."""
     try:
+        head = (xml_bytes or b'')[:4096]
+        if b'<!DOCTYPE' in head.upper() or b'<!ENTITY' in head.upper():
+            return '', []
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         return '', []
@@ -182,6 +187,10 @@ def source_label(feed_title: str, feed_url: str) -> str:
 
 
 def fetch_feed(url: str) -> list[dict]:
+    try:
+        url = validate_public_http_url(url)
+    except ValueError:
+        return []
     now = time.time()
     with _CACHE_LOCK:
         hit = _CACHE.get(url)
@@ -190,6 +199,7 @@ def fetch_feed(url: str) -> list[dict]:
     try:
         r = requests.get(url, timeout=12, headers={'User-Agent': UA, 'Accept': 'application/rss+xml, application/xml, text/xml, */*'})
         r.raise_for_status()
+        validate_public_http_url(r.url)
         title, items = parse_feed(r.content, url)
     except Exception as exc:  # noqa: BLE001
         logger.info('Feed failed %s: %s', url, exc)
@@ -200,6 +210,12 @@ def fetch_feed(url: str) -> list[dict]:
         it['feed'] = url
     if items:   # don't remember a failed or empty feed, so Refresh can try again right away
         with _CACHE_LOCK:
+            expired = [k for k, (ts, _) in _CACHE.items() if now - ts >= CACHE_SECONDS]
+            for k in expired:
+                _CACHE.pop(k, None)
+            while len(_CACHE) >= MAX_CACHE_ENTRIES:
+                oldest_k = min(_CACHE, key=lambda k: _CACHE[k][0])
+                _CACHE.pop(oldest_k, None)
             _CACHE[url] = (now, items)
     return items
 
@@ -239,11 +255,18 @@ def _meta(html_text: str, *names) -> str:
 
 def fetch_link(url: str) -> dict:
     url = (url or '').strip()
-    if not re.match(r'^https?://', url):
-        raise SourceError('Please paste a full link that starts with http:// or https://')
+    try:
+        url = validate_public_http_url(url)
+    except ValueError as exc:
+        raise SourceError(str(exc))
     try:
         r = requests.get(url, timeout=15, headers={'User-Agent': UA, 'Accept': 'text/html,*/*'})
         r.raise_for_status()
+        validate_public_http_url(r.url)
+    except SourceError:
+        raise
+    except ValueError as exc:
+        raise SourceError(str(exc))
     except Exception:  # noqa: BLE001
         raise SourceError('Could not open that link. Check it opens in your browser, or use "Your own topic".')
     page = r.text[:600000]

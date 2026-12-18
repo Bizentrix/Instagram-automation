@@ -69,7 +69,12 @@ export default function ConnectChannelModal({
       setHandleInput('');
       setDisplayNameInput('');
       setAvatarFile(null);
-      setAvatarPreviewUrl('');
+      setAvatarPreviewUrl((prev) => {
+        if (prev && prev.startsWith('blob:')) {
+          try { URL.revokeObjectURL(prev); } catch {}
+        }
+        return '';
+      });
       setIgLookupResults([]);
       setIgSelectedIds([]);
       setGoalSetupAccount(null);
@@ -157,7 +162,12 @@ export default function ConnectChannelModal({
     }
     setErrorMsg('');
     setAvatarFile(file);
-    setAvatarPreviewUrl(URL.createObjectURL(file));
+    setAvatarPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev); } catch {}
+      }
+      return URL.createObjectURL(file);
+    });
   };
 
   const handleReminderConnect = async (e, platformOverride = null, tierOverride = null) => {

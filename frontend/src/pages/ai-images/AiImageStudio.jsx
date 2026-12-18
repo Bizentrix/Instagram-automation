@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
@@ -37,6 +37,15 @@ export default function AiImageStudio() {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const { accounts } = useSocialAccounts();
+  const mountedRef = useRef(true);
+  const scrollTimerRef = useRef(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
 
   const [brand, setBrand] = useState(null);
   const loadBrand = useCallback(async () => {
@@ -123,15 +132,22 @@ export default function AiImageStudio() {
       // images are made in the background; check every 2 s (max ~4 minutes)
       for (let i = 0; data.status === 'working' && i < 120; i += 1) {
         await new Promise((ok) => setTimeout(ok, 2000));
-        data = await aiImageService.getSet(data.id);
+        if (!mountedRef.current) return;
+        try {
+          data = await aiImageService.getSet(data.id);
+        } catch {
+          // tolerate transient network blip
+        }
       }
+      if (!mountedRef.current) return;
       if (data.status === 'failed') throw { response: { data: { error: data.error || 'Could not make the images. Please try again.' } } };
       if (data.status === 'working') throw { response: { data: { error: 'This is taking too long. Check My images in a minute.' } } };
       setResult(data);
       setShowForm(false);
       showToast(data.slides.length === 1 ? 'Your image is ready! Check it, then post or schedule.' : `${data.slides.length} images ready! Check them, then post or schedule.`, 'success');
       if (source === 'news') setNews((prev) => prev.map((n) => (n.guid === data.guid || n.link === data.link ? { ...n, used: true } : n)));
-      setTimeout(() => document.getElementById('ai-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = setTimeout(() => document.getElementById('ai-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
     } catch (e) {
       showToast(err(e, 'Could not make the images. Please try again.'), 'error');
     } finally {

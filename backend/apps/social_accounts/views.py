@@ -304,6 +304,7 @@ class MetaCallbackView(views.APIView):
     and persist each as a SocialAccount scoped to the user's Organization.
     """
     permission_classes = [permissions.AllowAny]
+    authentication_classes = []
 
     def get(self, request):
         return self._handle(request)
@@ -325,6 +326,10 @@ class MetaCallbackView(views.APIView):
                 is_ig_direct = True
             sess = MetaOAuthSession.objects.filter(session_id=session_id).select_related('organization').first()
             if sess and sess.organization:
+                if sess.expires_at and sess.expires_at <= timezone.now():
+                    return None, state_platform, session_id, is_ig_direct, 'OAuth session expired. Please restart connection.'
+                if (not sess.expires_at) and sess.created_at and (timezone.now() - sess.created_at) > timedelta(minutes=30):
+                    return None, state_platform, session_id, is_ig_direct, 'OAuth session expired. Please restart connection.'
                 if user_org and user_org.id != sess.organization_id:
                     return None, state_platform, session_id, is_ig_direct, 'OAuth session belongs to a different organization.'
                 return sess.organization, state_platform, session_id, is_ig_direct, None
@@ -621,6 +626,7 @@ class ConnectCallbackView(views.APIView):
     Delegates cleanly to MetaCallbackView for compatibility with /api/social/connect/callback/.
     """
     permission_classes = [permissions.AllowAny]
+    authentication_classes = []
 
     def get(self, request):
         return MetaCallbackView()._handle(request)

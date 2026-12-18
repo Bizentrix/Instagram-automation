@@ -117,6 +117,9 @@ def resolve_queue_slot_and_shift(account_ids, dispatch_type='queue', custom_time
                     q.scheduled_time = new_time
                     q.save(update_fields=['scheduled_time', 'updated_at'])
                     q.jobs.filter(status='queued').update(scheduled_at=new_time)
+                    if q.post_id:
+                        Post.objects.filter(pk=q.post_id, status='scheduled').update(scheduled_at=new_time)
+                        PostTarget.objects.filter(post_id=q.post_id, status='queued').update(scheduled_at=new_time)
                     updated_occupied.append(new_time)
             else:
                 updated_occupied.append(q.scheduled_time)
@@ -471,7 +474,11 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
         post = Post.objects.filter(pk=post_id, organization=org).first() if post_id else None
         if post:
             post.title = title or post.title
-            if caption:
+            if 'caption' in data:
+                post.caption_text = str(data.get('caption') or '').strip()
+            elif 'caption_text' in data:
+                post.caption_text = str(data.get('caption_text') or '').strip()
+            elif caption:
                 post.caption_text = caption
             post.post_type = format_type
             post.location = location or post.location
@@ -563,12 +570,22 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
         has_auto = any(acc.publishing_mode == 'automatic' for acc in target_accounts)
         overall_mode = 'automatic' if has_auto else 'notification'
 
+        needs_approval_early = bool(data.get('submit_for_approval')) or (
+            mode == 'schedule'
+            and getattr(org, 'require_post_approval', False)
+            and not bool(data.get('bypass_approval'))
+        )
+        if post_id and mode != 'draft':
+            # Cancel any previous queued schedules/jobs for this post so editing never double-publishes
+            ScheduledPost.objects.filter(post=post, status='queued').update(status='cancelled')
+            ScheduledJob.objects.filter(post=post, status='queued').update(status='cancelled')
+
         schedule = ScheduledPost.objects.create(
             organization=org,
             post=post,
             scheduled_time=scheduled_dt,
             timezone=primary_tz,
-            status='queued' if mode != 'now' else 'publishing',
+            status='queued' if (mode != 'now' or needs_approval_early) else 'publishing',
             publishing_mode=overall_mode,
             dispatch_type=dispatch_type if mode != 'now' else 'now',
             per_channel_captions=per_channel_captions,
@@ -585,7 +602,7 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
                 defaults={
                     'organization': org,
                     'custom_caption': per_channel_captions.get(str(acc.id)) or '',
-                    'status': 'queued' if mode != 'now' else 'publishing',
+                    'status': 'queued' if (mode != 'now' or needs_approval_early) else 'publishing',
                     'scheduled_at': scheduled_dt,
                     'idempotency_key': idem_key,
                     'error_message': '',

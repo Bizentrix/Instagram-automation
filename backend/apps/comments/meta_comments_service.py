@@ -70,7 +70,13 @@ def _parse_dt_safe(raw_ts):
     if not raw_ts:
         return timezone.now()
     if isinstance(raw_ts, (int, float)):
-        return datetime.fromtimestamp(float(raw_ts), tz=timezone.get_current_timezone())
+        try:
+            ts_val = float(raw_ts)
+            if ts_val > 1e11:
+                ts_val /= 1000.0
+            return datetime.fromtimestamp(ts_val, tz=timezone.get_current_timezone())
+        except (ValueError, OSError, OverflowError):
+            return timezone.now()
     try:
         dt = parse_dt(str(raw_ts))
         if timezone.is_naive(dt):

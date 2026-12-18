@@ -17,7 +17,8 @@ class PostScopedManager(_scoping.AccountScopedManager):
 
 class MediaAssetScopedManager(_scoping.AccountScopedManager):
     def scope_q(self, scope):
-        return _scoping.Q(uploaded_by_id=scope.user_id)
+        allowed_posts = PostTarget._base_manager.filter(account_id__in=scope.account_ids).values('post_id')
+        return _scoping.Q(uploaded_by_id=scope.user_id) | _scoping.Q(postmedia__post_id__in=allowed_posts)
 
 
 class MediaAsset(models.Model):

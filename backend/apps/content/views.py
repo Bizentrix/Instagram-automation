@@ -8,6 +8,7 @@ from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
 from apps.accounts.permissions import is_workspace_admin, resolve_user_organization
+from apps.accounts.security_utils import parse_bool, storage_file_to_temp_path
 from .media_processing import (
     process_image_file,
     process_video_file,
@@ -42,6 +43,9 @@ class MediaAssetListView(views.APIView):
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         file_bytes = uploaded.read()
+        max_allowed = int(getattr(settings, 'MEDIA_MAX_VIDEO_BYTES', 100 * 1024 * 1024))
+        if len(file_bytes) > max_allowed:
+            return Response({'error': 'Uploaded media exceeds server size limit.'}, status=status.HTTP_400_BAD_REQUEST)
         asset_uuid = uuid.uuid4().hex
         width = None
         height = None
@@ -122,9 +126,32 @@ class MediaAssetListView(views.APIView):
         in_use = _media_in_use_message(item)
         if in_use:
             return Response({'error': in_use}, status=status.HTTP_409_CONFLICT)
+        _delete_media_blobs(item)
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+
+
+def _delete_media_blobs(item):
+    """Delete MediaAsset file, thumbnail, and extracted frame blobs from disk/S3 cleanly."""
+    from django.core.files.storage import default_storage
+    from urllib.parse import urlparse
+    for ffield in (item.file, item.thumbnail):
+        if ffield and ffield.name:
+            try:
+                ffield.delete(save=False)
+            except Exception:
+                pass
+    for furl in (item.frames or []):
+        if isinstance(furl, str) and furl:
+            rel = urlparse(furl).path.lstrip('/')
+            if rel.startswith('media/'):
+                rel = rel[len('media/'):]
+            if rel.startswith('frames/'):
+                try:
+                    default_storage.delete(rel)
+                except Exception:
+                    pass
 
 
 def _media_in_use_message(item):
@@ -159,6 +186,7 @@ class MediaAssetDetailView(views.APIView):
         in_use = _media_in_use_message(item)
         if in_use:
             return Response({'error': in_use}, status=status.HTTP_409_CONFLICT)
+        _delete_media_blobs(item)
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -276,10 +304,8 @@ class AudioUploadView(views.APIView):
             return Response({'error': 'Audio files must be smaller than 25 MB.'}, status=status.HTTP_400_BAD_REQUEST)
         key = uuid.uuid4().hex
         name = default_storage.save(f'audio/{key}{ext}', f)
-        try:
-            dur = audio_duration_ms(default_storage.path(name))
-        except NotImplementedError:   # remote storage: no local path
-            dur = 0
+        with storage_file_to_temp_path(name, suffix=ext) as local_audio_path:
+            dur = audio_duration_ms(local_audio_path) if local_audio_path else 0
         title = os.path.splitext(os.path.basename(f.name))[0][:120] or 'My audio'
         return Response({
             'id': f'own_{key}', 'kind': 'own', 'title': title, 'artist': 'Your audio',
@@ -321,10 +347,8 @@ class InstagramSongPartView(views.APIView):
         ext = '.mp3' if 'mpeg' in ctype or url.lower().split('?')[0].endswith('.mp3') else '.m4a'
         key = uuid.uuid4().hex
         name = default_storage.save(f'audio/{key}{ext}', ContentFile(bytes(data)))
-        try:
-            dur = audio_duration_ms(default_storage.path(name))
-        except NotImplementedError:
-            dur = 0
+        with storage_file_to_temp_path(name, suffix=ext) as local_audio_path:
+            dur = audio_duration_ms(local_audio_path) if local_audio_path else 0
         if not dur:
             default_storage.delete(name)
             return Response({'error': 'Instagram sent something that is not a playable song.'},
@@ -397,10 +421,6 @@ class PostDetailView(views.APIView):
             if schedule and not post:
                 post = schedule.post
         if not post:
-            schedule = ScheduledPost.objects.filter(pk=pk, organization=org).first()
-            if schedule:
-                post = schedule.post
-        if not post:
             return Response({'error': 'Post not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         if schedule is None:
@@ -428,8 +448,10 @@ class PostDetailView(views.APIView):
 
         if 'title' in request.data and str(request.data['title']).strip():
             post.title = str(request.data['title']).strip()
-        if 'caption' in request.data or 'caption_text' in request.data:
-            post.caption_text = (request.data.get('caption') or request.data.get('caption_text') or '').strip()
+        if 'caption' in request.data:
+            post.caption_text = str(request.data.get('caption') or '').strip()
+        elif 'caption_text' in request.data:
+            post.caption_text = str(request.data.get('caption_text') or '').strip()
         if 'location' in request.data:
             post.location = (request.data.get('location') or '').strip()
         if 'first_comment' in request.data:
@@ -506,15 +528,18 @@ class PostApprovalQueueView(views.APIView):
             qs = qs.filter(status=status_filter)
 
         pending_count = Post.objects.filter(organization=org, status='pending_approval').count()
+        raw_max = getattr(org, 'max_posts_per_day', None)
+        raw_qs = getattr(org, 'quiet_hours_start', None)
+        raw_qe = getattr(org, 'quiet_hours_end', None)
         return Response({
             'posts': PostSerializer(qs[:60], many=True).data,
             'pending_count': pending_count,
             'safety': {
                 'publishing_paused': bool(getattr(org, 'publishing_paused', False)),
                 'require_post_approval': bool(getattr(org, 'require_post_approval', False)),
-                'max_posts_per_day': int(getattr(org, 'max_posts_per_day', 2) or 2),
-                'quiet_hours_start': int(getattr(org, 'quiet_hours_start', 23) or 23),
-                'quiet_hours_end': int(getattr(org, 'quiet_hours_end', 7) or 7),
+                'max_posts_per_day': int(raw_max) if raw_max is not None else 2,
+                'quiet_hours_start': int(raw_qs) if raw_qs is not None else 23,
+                'quiet_hours_end': int(raw_qe) if raw_qe is not None else 7,
             },
             'can_approve': is_workspace_admin(request.user),
         })
@@ -546,7 +571,7 @@ class PostApproveView(views.APIView):
         post = Post.objects.filter(pk=pk, organization=org).first()
         if not post:
             return Response({'error': 'Post not found.'}, status=status.HTTP_404_NOT_FOUND)
-        dispatch_now = bool(request.data.get('dispatch_now'))
+        dispatch_now = parse_bool(request.data.get('dispatch_now'), default=False)
         if dispatch_now and getattr(org, 'publishing_paused', False):
             return Response({'error': 'Workspace publishing is paused. Unpause before dispatching now.'},
                             status=status.HTTP_400_BAD_REQUEST)

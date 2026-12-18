@@ -7,6 +7,7 @@ from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
 from apps.accounts.permissions import resolve_user_organization
+from apps.accounts.security_utils import sanitize_spreadsheet_cell
 from apps.content.models import Post
 from apps.scheduling.models import ScheduledPost
 from apps.social_accounts.models import SocialAccount
@@ -241,30 +242,33 @@ def build_analytics_export_bytes(org, filters: dict, file_format: str = 'csv'):
     fmt = (file_format or 'csv').strip().lower()
     fmeta = payload['filters']
 
+    def _row(cells):
+        return [sanitize_spreadsheet_cell(v) for v in cells]
+
     if fmt in ('xlsx', 'excel'):
         wb = Workbook()
         ws_sum = wb.active
         ws_sum.title = 'Summary'
-        ws_sum.append(['SocialSync Analytics Export'])
-        ws_sum.append(['Organization', org.name])
-        ws_sum.append(['Range', fmeta['range_label']])
-        ws_sum.append(['Start Date', fmeta['start_date']])
-        ws_sum.append(['End Date', fmeta['end_date']])
-        ws_sum.append(['Channel Filter', fmeta['account']])
-        ws_sum.append(['Tag Filter', fmeta['tag'] or 'All Tags'])
+        ws_sum.append(_row(['SocialSync Analytics Export']))
+        ws_sum.append(_row(['Organization', org.name]))
+        ws_sum.append(_row(['Range', fmeta['range_label']]))
+        ws_sum.append(_row(['Start Date', fmeta['start_date']]))
+        ws_sum.append(_row(['End Date', fmeta['end_date']]))
+        ws_sum.append(_row(['Channel Filter', fmeta['account']]))
+        ws_sum.append(_row(['Tag Filter', fmeta['tag'] or 'All Tags']))
         ws_sum.append([])
         ws_sum.append(['Metric', 'Current Value', 'Previous Value', '% Change'])
         for c in payload['summary_cards']:
-            ws_sum.append([c['label'], c.get('display_value', c['value']), c.get('previous', 0), c['delta']])
+            ws_sum.append(_row([c['label'], c.get('display_value', c['value']), c.get('previous', 0), c['delta']]))
 
         ws_posts = wb.create_sheet('Top Posts')
         ws_posts.append(['Handle', 'Platform', 'Title', 'Type', 'Date', 'Reach', 'Impressions', 'Likes', 'Comments', 'Saves', 'Shares', 'Video Views', 'Eng Rate'])
         for p in payload['leaderboard']:
-            ws_posts.append([
+            ws_posts.append(_row([
                 p['account_handle'], p['platform'], p['title'], p['post_type'], p['date'],
                 p['reach'], p['impressions'], p['likes'], p['comments'], p['saves'],
                 p['shares'], p['video_views'], p['rate'],
-            ])
+            ]))
 
         ws_growth = wb.create_sheet('Audience Growth')
         ws_growth.append(['Date', 'Followers', 'Followers Delta', 'Profile Visits'])
@@ -281,24 +285,24 @@ def build_analytics_export_bytes(org, filters: dict, file_format: str = 'csv'):
 
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(['SocialSync Analytics Export'])
-    writer.writerow(['Organization', org.name])
-    writer.writerow(['Date Range', f"{fmeta['range_label']} ({fmeta['start_date']} to {fmeta['end_date']})"])
-    writer.writerow(['Channel Filter', fmeta['account']])
-    writer.writerow(['Tag Filter', fmeta['tag'] or 'All Tags'])
+    writer.writerow(_row(['SocialSync Analytics Export']))
+    writer.writerow(_row(['Organization', org.name]))
+    writer.writerow(_row(['Date Range', f"{fmeta['range_label']} ({fmeta['start_date']} to {fmeta['end_date']})"]))
+    writer.writerow(_row(['Channel Filter', fmeta['account']]))
+    writer.writerow(_row(['Tag Filter', fmeta['tag'] or 'All Tags']))
     writer.writerow([])
     writer.writerow(['Summary Metric', 'Current Value', 'Previous Period', '% Change'])
     for c in payload['summary_cards']:
-        writer.writerow([c['label'], c.get('display_value', c['value']), c.get('previous', 0), c['delta']])
+        writer.writerow(_row([c['label'], c.get('display_value', c['value']), c.get('previous', 0), c['delta']]))
     writer.writerow([])
     writer.writerow(['Top Posts'])
     writer.writerow(['Handle', 'Platform', 'Title', 'Date', 'Reach', 'Impressions', 'Likes', 'Comments', 'Saves', 'Shares', 'Eng Rate'])
     for p in payload['leaderboard']:
-        writer.writerow([
+        writer.writerow(_row([
             p['account_handle'], p['platform'], p['title'], p['date'],
             p['reach'], p['impressions'], p['likes'], p['comments'],
             p['saves'], p['shares'], p['rate'],
-        ])
+        ]))
     writer.writerow([])
     writer.writerow(['Audience Growth'])
     writer.writerow(['Date', 'Followers', 'Net Change', 'Profile Visits'])

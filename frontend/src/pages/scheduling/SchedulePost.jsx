@@ -186,10 +186,23 @@ export default function SchedulePost({ embedded = false }) {
   const liveGoLivePreviewX = useMemo(() => {
     if (dispatchMode === 'now') return '';
     if (dispatchMode === 'custom') {
-      const dt = new Date(`${selectedDate}T${selectedTime || '09:30'}:00`);
-      return Number.isNaN(dt.getTime())
-        ? `${selectedDate} ${selectedTime}`
-        : formatScheduleTimeX(dt.toISOString(), timezone);
+      // Parse in UTC reference so browser OS offset never shifts wall-clock date/time selected for channel timezone
+      const parts = String(selectedDate || '').split('-').map(Number);
+      const tparts = String(selectedTime || '09:30').split(':').map(Number);
+      if (parts.length === 3 && tparts.length >= 2 && !parts.some(Number.isNaN) && !tparts.some(Number.isNaN)) {
+        const refUtc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], tparts[0], tparts[1], 0));
+        if (!Number.isNaN(refUtc.getTime())) {
+          return new Intl.DateTimeFormat('en-US', {
+            timeZone: 'UTC',
+            month: 'short',
+            day: '2-digit',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          }).format(refUtc);
+        }
+      }
+      return `${selectedDate} ${selectedTime}`;
     }
     if (nextAvailableSlot) {
       return formatScheduleTimeX(nextAvailableSlot, timezone);

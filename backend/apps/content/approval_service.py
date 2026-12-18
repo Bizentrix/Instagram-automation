@@ -34,6 +34,14 @@ def compute_post_approval_hash(post, account_ids=None) -> str:
         if pm.media_file_id
     ]
 
+    per_channel = {}
+    try:
+        latest_sched = post.schedules.order_by('-created_at').first()
+        if latest_sched and isinstance(latest_sched.per_channel_captions, dict):
+            per_channel = {str(k): v for k, v in latest_sched.per_channel_captions.items() if str(k) != '_media_url'}
+    except Exception:
+        per_channel = {}
+
     payload = {
         'title': post.title or '',
         'caption_text': post.caption_text or '',
@@ -41,6 +49,9 @@ def compute_post_approval_hash(post, account_ids=None) -> str:
         'location': post.location or '',
         'first_comment': post.first_comment or '',
         'audio': post.audio or {},
+        'user_tags': getattr(post, 'user_tags', []) or [],
+        'collaborators': getattr(post, 'collaborators', []) or [],
+        'per_channel_captions': per_channel,
         'media': media_sig,
         'account_ids': acct_ids,
     }
@@ -124,7 +135,7 @@ def approve_post(post, approver, *, dispatch_now: bool = False) -> dict:
     post.rejection_reason = ''
 
     has_schedule = post.scheduled_at is not None or post.schedules.filter(status='queued').exists()
-    post.status = 'publishing' if dispatch_now else ('scheduled' if has_schedule else 'scheduled')
+    post.status = 'publishing' if dispatch_now else ('scheduled' if has_schedule else 'draft')
     post.save(update_fields=[
         'approval_hash',
         'approved_by',
@@ -146,8 +157,23 @@ def approve_post(post, approver, *, dispatch_now: bool = False) -> dict:
     if dispatch_now:
         from apps.scheduling.tasks import execute_scheduled_dispatch
         schedule = post.schedules.filter(status__in=('queued', 'publishing')).order_by('-scheduled_time').first()
+        if not schedule and post.targets.exists():
+            from apps.scheduling.models import ScheduledPost
+            schedule = ScheduledPost.objects.create(
+                organization=post.organization,
+                post=post,
+                scheduled_time=now,
+                timezone=post.timezone or 'UTC',
+                status='queued',
+                publishing_mode='automatic',
+                dispatch_type='now',
+            )
+            schedule.social_accounts.set([t.account for t in post.targets.select_related('account').all() if t.account])
         if schedule:
             results = execute_scheduled_dispatch(schedule)
+        else:
+            post.status = 'scheduled' if has_schedule else 'draft'
+            post.save(update_fields=['status', 'updated_at'])
     elif post.author_id and post.organization_id and post.author_id != getattr(approver, 'id', None):
         from apps.notifications.models import Notification
         Notification.objects.create(
@@ -252,9 +278,10 @@ def check_publish_guardrails(post, account, organization, *, is_manual_now: bool
             or post.status == 'pending_approval'
             or has_pipeline
         )
-        if require_gate and not is_manual_now:
-            if post.status == 'pending_approval':
-                return False, 'Waiting for in-app admin OK approval.', now + timedelta(minutes=5)
+        # Never bypass an explicit pending_approval state or approval lock even for dispatch_type='now'.
+        if post.status == 'pending_approval':
+            return False, 'Waiting for in-app admin OK approval.', now + timedelta(minutes=5)
+        if require_gate and (not is_manual_now or bool(post.approval_hash) or getattr(organization, 'require_post_approval', False)):
             expected_hash = compute_post_approval_hash(post)
             if not post.approval_hash or post.approval_hash != expected_hash:
                 invalidate_approval_if_changed(post)
@@ -265,8 +292,10 @@ def check_publish_guardrails(post, account, organization, *, is_manual_now: bool
         local_now = now.astimezone(tz)
 
         # Quiet hours check ONLY when a slot was missed by > 2 hours (never fail immediate tests)
-        q_start = int(getattr(organization, 'quiet_hours_start', 23) or 23)
-        q_end = int(getattr(organization, 'quiet_hours_end', 7) or 7)
+        raw_qstart = getattr(organization, 'quiet_hours_start', None)
+        raw_qend = getattr(organization, 'quiet_hours_end', None)
+        q_start = int(raw_qstart) if raw_qstart is not None else 23
+        q_end = int(raw_qend) if raw_qend is not None else 7
         if scheduled_at and (now - scheduled_at) > timedelta(hours=2):
             if _in_quiet_hours(local_now.hour, q_start, q_end):
                 next_dt = _next_daytime_utc(now, tz, q_end)
@@ -277,7 +306,8 @@ def check_publish_guardrails(post, account, organization, *, is_manual_now: bool
                 )
 
         # Daily per-account cap
-        max_per_day = int(getattr(organization, 'max_posts_per_day', 2) or 0)
+        raw_max = getattr(organization, 'max_posts_per_day', None)
+        max_per_day = int(raw_max) if raw_max is not None else 2
         if max_per_day > 0:
             from apps.content.models import PostTarget
             day_start_local = datetime.combine(local_now.date(), dt_time(0, 0), tzinfo=tz)

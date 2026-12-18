@@ -4,6 +4,7 @@ from rest_framework import permissions, status, views
 from rest_framework.response import Response
 
 from apps.accounts.permissions import resolve_user_organization
+from apps.accounts.security_utils import parse_bool, validate_public_http_url
 from apps.social_accounts.models import SocialAccount
 from .models import AutomationLog, AutomationRule
 from .serializers import AutomationLogSerializer, AutomationRuleSerializer
@@ -327,7 +328,7 @@ class DMFlowListView(views.APIView):
             organization=org, name='Comment to DM', category='Comment to DM',
             trigger_type='keyword_match', action_type='dm_flow', action_payload='',
             rate_limit_per_hour=int(request.data.get('rate_limit_per_hour') or 60),
-            is_active=bool(request.data.get('is_active', True)),
+            is_active=parse_bool(request.data.get('is_active', True), default=True),
         )
         rule.status = 'active' if rule.is_active else 'paused'
         errors = _apply_flow_data(rule, request.data, org)
@@ -361,7 +362,7 @@ class DMFlowDetailView(views.APIView):
         if not rule:
             return Response({'error': 'Flow not found.'}, status=status.HTTP_404_NOT_FOUND)
         if 'is_active' in request.data and len(request.data) == 1:
-            rule.is_active = bool(request.data['is_active'])
+            rule.is_active = parse_bool(request.data['is_active'], default=rule.is_active)
             rule.status = 'active' if rule.is_active else 'paused'
             AutomationRule.objects.filter(pk=rule.pk).update(is_active=rule.is_active, status=rule.status)
             return Response(_flow_payload(rule))
@@ -369,7 +370,7 @@ class DMFlowDetailView(views.APIView):
         if errors:
             return Response({'error': errors[0], 'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
         if 'is_active' in request.data:
-            rule.is_active = bool(request.data['is_active'])
+            rule.is_active = parse_bool(request.data['is_active'], default=rule.is_active)
             rule.status = 'active' if rule.is_active else 'paused'
         rule.save()
         return Response(_flow_payload(rule))
@@ -534,12 +535,15 @@ class DMFlowSetupView(views.APIView):
             'public_address_temporary': bool(getattr(_settings, 'PUBLIC_BASE_URL_IS_TEMPORARY', False)),
             'webhook_url': f'{base}/api/comments/webhook/meta/' if base else '',
             'webhook_state': hook.get('state'),
-            'webhook_results': hook.get('results') or {},
-            # The status is global; only show this workspace's own accounts.
+            # Filter global results dict strictly to this workspace's own accounts/keys.
             'webhook_accounts': {
                 k: v for k, v in (hook.get('accounts') or {}).items()
                 if k in {a.username or str(a.id) for a in accounts}
             },
+            'webhook_results': {
+                k: v for k, v in (hook.get('results') or {}).items()
+                if k in {a.username or str(a.id) for a in accounts} or k in {'instagram', 'facebook'}
+            } if is_workspace_admin(request.user) else {},
             'last_error': last_error,
             'dm_ok': dm_ok,
             # Button taps arrive only by webhook; without it, the link must go in the first DM.
@@ -556,7 +560,11 @@ class DMFlowLinkRedirectView(views.APIView):
         run = DMFlowRun.objects.filter(token=token).select_related('rule').first()
         if not run:
             return HttpResponseNotFound('Link not found')
-        url = merged_flow(run.rule)['link_dm'].get('url') or '/'
+        raw_url = (merged_flow(run.rule)['link_dm'].get('url') or '/').strip()
+        try:
+            url = validate_public_http_url(raw_url, allow_relative=True) or '/'
+        except ValueError:
+            url = '/'
         if not run.link_opened_at:
             DMFlowRun.objects.filter(pk=run.pk).update(link_opened_at=_tz.now(), stage='link_opened')
         return HttpResponseRedirect(url)

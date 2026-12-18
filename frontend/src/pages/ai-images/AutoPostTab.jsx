@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useToast } from '../../context/ToastContext';
 import aiImageService from '../../services/aiImageService';
 import { AccountPicker, timeAgo } from './parts';
@@ -15,6 +15,11 @@ export default function AutoPostTab({ brand, accounts, onSaved, onOpenBrand }) {
   const [startNow, setStartNow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     const a = brand?.autopilot;
@@ -53,16 +58,25 @@ export default function AutoPostTab({ brand, accounts, onSaved, onOpenBrand }) {
       if (data.started) {
         showToast('Making and posting a news post now. The result shows here in about a minute.', 'info');
         const before = data.brand?.autopilot?.last_run;
+        const beforeStatus = data.brand?.autopilot?.last_status;
         for (let i = 0; i < 60; i += 1) {
           await new Promise((ok) => setTimeout(ok, 4000));
-          const b = await aiImageService.getBrand();
-          if (b.autopilot?.last_run && b.autopilot.last_run !== before) {
-            onSaved(b);
-            const st = b.autopilot.last_status || '';
-            showToast(st || 'Done.', st.startsWith('Failed') ? 'error' : 'success');
-            break;
+          if (!mountedRef.current) return;
+          try {
+            const b = await aiImageService.getBrand();
+            if (!mountedRef.current) return;
+            if ((b.autopilot?.last_run && b.autopilot.last_run !== before) || (b.autopilot?.last_status && b.autopilot.last_status !== beforeStatus)) {
+              onSaved(b);
+              const st = b.autopilot.last_status || '';
+              showToast(st || 'Done.', st.startsWith('Failed') ? 'error' : 'success');
+              break;
+            }
+          } catch {
+            // tolerate transient poll failure
           }
         }
+      } else if (data.skipped) {
+        showToast(data.reason || 'Auto-post was skipped.', 'info');
       } else {
         showToast(`Posted: ${data.title}`, 'success');
       }

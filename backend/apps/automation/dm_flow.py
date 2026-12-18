@@ -276,7 +276,7 @@ def start_flow(rule: AutomationRule, comment: Comment, *, is_test: bool = False)
         pr = flow.get('public_reply') or {}
         replies = [r for r in (pr.get('replies') or []) if str(r).strip()]
         if pr.get('enabled') and replies:
-            reply_text = _personalise(random.choice(replies), '')
+            reply_text = _personalise(random.choice(replies), run.commenter_username)
             try:
                 reply_id = post_comment_reply_on_meta(account, comment.platform_comment_id, reply_text)
                 CommentReply.objects.create(

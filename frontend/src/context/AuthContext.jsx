@@ -32,34 +32,43 @@ export function AuthProvider({ children }) {
     return null;
   });
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(token && !user));
 
   useEffect(() => {
     const handleAuthExpired = () => {
       setToken(null);
       setUser(null);
+      setLoading(false);
     };
     window.addEventListener('socialsync:auth-expired', handleAuthExpired);
     return () => window.removeEventListener('socialsync:auth-expired', handleAuthExpired);
   }, []);
 
   useEffect(() => {
+    let active = true;
     if (token) {
       localStorage.setItem('socialsync_access_token', token);
       api
         .get('/api/auth/profile/')
         .then((res) => {
-          if (res.data) {
+          if (active && res.data) {
             setUser(res.data);
             localStorage.setItem('socialsync_user', JSON.stringify(res.data));
           }
         })
         .catch(() => {
           // Wait for api interceptor to handle 401 refresh if invalid
+        })
+        .finally(() => {
+          if (active) setLoading(false);
         });
     } else {
       localStorage.removeItem('socialsync_access_token');
+      setLoading(false);
     }
+    return () => {
+      active = false;
+    };
   }, [token]);
 
   const login = async (email, password) => {

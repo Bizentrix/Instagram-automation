@@ -20,6 +20,10 @@ export default function Reports() {
   const [notification, setNotification] = useState('');
 
   const pollIntervalRef = useRef(null);
+  const notifTimerRef = useRef(null);
+  useEffect(() => () => {
+    if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+  }, []);
 
   const fetchReports = useCallback(async () => {
     try {
@@ -51,12 +55,13 @@ export default function Reports() {
     };
   }, []);
 
-  // Polling for processing reports
+  const hasPendingReports = reports.some(
+    (r) => r.status === 'queued' || r.status === 'processing'
+  );
+
+  // Polling for processing reports (keyed strictly on boolean so list updates don't thrash timer)
   useEffect(() => {
-    const hasPending = reports.some(
-      (r) => r.status === 'queued' || r.status === 'processing'
-    );
-    if (hasPending) {
+    if (hasPendingReports) {
       if (!pollIntervalRef.current) {
         pollIntervalRef.current = setInterval(() => {
           fetchReports();
@@ -72,7 +77,7 @@ export default function Reports() {
         pollIntervalRef.current = null;
       }
     };
-  }, [reports, fetchReports]);
+  }, [hasPendingReports, fetchReports]);
 
   const toggleMetric = (key) => {
     setSelectedMetrics((prev) =>
@@ -110,7 +115,8 @@ export default function Reports() {
       } else {
         setNotification(`Report generation queued. It will appear in your archive shortly.`);
       }
-      setTimeout(() => setNotification(''), 5000);
+      if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+      notifTimerRef.current = setTimeout(() => setNotification(''), 5000);
     } catch (err) {
       console.error('Report compilation error:', err);
       const msg = err.response?.data?.detail || 'Failed to compile report. Please try again.';

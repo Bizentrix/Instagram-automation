@@ -17,6 +17,7 @@ from rest_framework.response import Response
 
 from apps.social_accounts.models import SocialAccount
 
+from .security_utils import parse_bool
 from .models import TeamMember, UserProfile
 from .permissions import IsWorkspaceAdmin, resolve_user_organization
 
@@ -198,7 +199,7 @@ class AdminUserDetailView(views.APIView):
                 return Response({'detail': 'Role must be admin or member.'}, status=status.HTTP_400_BAD_REQUEST)
         new_active = user.is_active
         if 'is_active' in data:
-            new_active = bool(data.get('is_active'))
+            new_active = parse_bool(data.get('is_active'), default=user.is_active)
 
         if member.role == 'owner' and (new_role != 'owner' or not new_active):
             if is_self:

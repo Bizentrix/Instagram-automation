@@ -24,6 +24,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from google.genai import types
 
+from apps.accounts.security_utils import validate_public_http_url
 from apps.ai_assistant.gemini_service import FLASH_MODELS, _gemini_configured, get_gemini_client
 from apps.content.media_processing import process_video_file, resolve_ffmpeg_binary
 from apps.content.models import MediaAsset
@@ -44,12 +45,26 @@ def _download_asset_to_tmp(asset: MediaAsset, tmpdir: str, prefix: str = 'input'
         return dst
     if asset.external_url:
         import requests
-        r = requests.get(asset.external_url, timeout=120)
-        r.raise_for_status()
-        with open(dst, 'wb') as out:
-            out.write(r.content)
+        safe_url = validate_public_http_url(asset.external_url)
+        max_vid = int(getattr(settings, 'MEDIA_MAX_VIDEO_BYTES', 250 * 1024 * 1024))
+        total = 0
+        with requests.get(safe_url, stream=True, timeout=120) as r:
+            r.raise_for_status()
+            with open(dst, 'wb') as out:
+                for chunk in r.iter_content(chunk_size=512 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_vid:
+                        raise ValueError('External video exceeds allowed size limit.')
+                    out.write(chunk)
         return dst
     raise FileNotFoundError(f'MediaAsset {asset.id} has no readable file.')
+
+
+def _probe_has_audio(ffmpeg_exe: str, path: str) -> bool:
+    proc = subprocess.run([ffmpeg_exe, '-hide_banner', '-i', path], capture_output=True, text=True, timeout=20)
+    return bool(re.search(r'Stream\s+#\d+:\d+.*?Audio:', proc.stderr or ''))
 
 
 def _probe_duration(ffmpeg_exe: str, path: str) -> float:
@@ -130,10 +145,11 @@ def run_edit_pipeline(item, user=None) -> MediaAsset:
     with tempfile.TemporaryDirectory(prefix='factory_edit_') as tmpdir:
         src_path = _download_asset_to_tmp(item.raw_media, tmpdir, 'raw')
         duration = _probe_duration(ffmpeg_exe, src_path)
+        has_audio = _probe_has_audio(ffmpeg_exe, src_path)
         working_path = src_path
 
         # Step 1: Jump-cut dead silence gaps while protecting first/last spoken words
-        if trim_silence and duration > 2.0:
+        if trim_silence and has_audio and duration > 2.0:
             silences = _detect_silences(ffmpeg_exe, src_path)
             segments = _compute_keep_segments(duration, silences)
             if 1 < len(segments) <= 25:
@@ -169,10 +185,11 @@ def run_edit_pipeline(item, user=None) -> MediaAsset:
             v_filters.append('format=yuv420p')
 
         a_filters = []
-        if noise_clean:
-            a_filters.append('highpass=f=80,lowpass=f=12000,afftdn=nf=-25')
-        if normalize_audio:
-            a_filters.append('loudnorm=I=-14:TP=-1.5:LRA=11')
+        if has_audio:
+            if noise_clean:
+                a_filters.append('highpass=f=80,lowpass=f=12000,afftdn=nf=-25')
+            if normalize_audio:
+                a_filters.append('loudnorm=I=-14:TP=-1.5:LRA=11')
 
         bg_local = None
         if item.background_audio_path:
@@ -187,17 +204,23 @@ def run_edit_pipeline(item, user=None) -> MediaAsset:
         cmd = [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-i', working_path]
         if bg_local and os.path.exists(bg_local):
             cmd += ['-stream_loop', '-1', '-i', bg_local]
-            voice_chain = ','.join(a_filters) if a_filters else 'anull'
-            fcomplex = (
-                f'[0:v]{",".join(v_filters)}[vout];'
-                f'[0:a]{voice_chain}[voice];'
-                f'[1:a]volume={max(0.03, min(0.4, music_volume)):.2f}[bgm];'
-                f'[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]'
-            )
+            if has_audio:
+                voice_chain = ','.join(a_filters) if a_filters else 'anull'
+                fcomplex = (
+                    f'[0:v]{",".join(v_filters)}[vout];'
+                    f'[0:a]{voice_chain}[voice];'
+                    f'[1:a]volume={max(0.03, min(0.4, music_volume)):.2f}[bgm];'
+                    f'[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]'
+                )
+            else:
+                fcomplex = (
+                    f'[0:v]{",".join(v_filters)}[vout];'
+                    f'[1:a]volume={max(0.05, min(0.5, music_volume * 2.0)):.2f}[aout]'
+                )
             cmd += ['-filter_complex', fcomplex, '-map', '[vout]', '-map', '[aout]']
         else:
             cmd += ['-vf', ','.join(v_filters)]
-            if a_filters:
+            if a_filters and has_audio:
                 cmd += ['-af', ','.join(a_filters)]
 
         cmd += [

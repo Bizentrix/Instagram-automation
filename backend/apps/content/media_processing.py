@@ -55,7 +55,7 @@ def validate_uploaded_media(uploaded_file):
         resolved_mime = mime or f"image/{resolved_ext.lstrip('.').replace('jpg', 'jpeg')}"
         return 'image', resolved_mime, resolved_ext
 
-    if mime in ALLOWED_VIDEO_MIME or (not mime and ext in ALLOWED_VIDEO_EXT) or ext in ALLOWED_VIDEO_EXT:
+    if mime in ALLOWED_VIDEO_MIME or (not mime and ext in ALLOWED_VIDEO_EXT) or (mime == 'application/octet-stream' and ext in ALLOWED_VIDEO_EXT):
         if ext and ext not in ALLOWED_VIDEO_EXT:
             raise ValueError(f"Unsupported video extension '{ext}'. Allowed: MP4, MOV, WEBM, M4V.")
         max_vid = int(getattr(settings, 'MEDIA_MAX_VIDEO_BYTES', 100 * 1024 * 1024))
@@ -193,8 +193,8 @@ def process_video_file(file_bytes, ext='.mp4', frame_count=4):
 
         dur_str = ''
         if duration_sec is not None:
-            mins = int(duration_sec // 60)
-            secs = int(round(duration_sec % 60))
+            total_secs = int(round(max(0.0, duration_sec)))
+            mins, secs = divmod(total_secs, 60)
             dur_str = f"{mins}:{secs:02d}"
 
         return {

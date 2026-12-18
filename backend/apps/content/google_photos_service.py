@@ -16,10 +16,12 @@ from urllib.parse import urlencode
 
 import requests
 from django.conf import settings
+from django.core.files import File as DjangoFile
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.utils import timezone
 
+from apps.accounts.security_utils import is_s3_storage_active
 from .media_processing import process_image_file, process_video_file
 from .models import GooglePhotosConnection, MediaAsset
 
@@ -73,9 +75,15 @@ def verify_state(state: str, max_age_seconds: int = 1800) -> tuple[int, int]:
     expected = hmac.new(settings.SECRET_KEY.encode('utf-8'), payload.encode('utf-8'), hashlib.sha256).hexdigest()[:24]
     if not hmac.compare_digest(sig, expected):
         raise GooglePhotosError('OAuth state signature mismatch.')
-    if abs(int(time.time()) - int(ts_s)) > max_age_seconds:
+    try:
+        ts_val = int(ts_s)
+        org_val = int(org_s)
+        user_val = int(user_s)
+    except ValueError as exc:
+        raise GooglePhotosError('Malformed OAuth state parameter.') from exc
+    if abs(int(time.time()) - ts_val) > max_age_seconds:
         raise GooglePhotosError('Google Photos sign-in session expired. Please try connecting again.')
-    return int(org_s), int(user_s)
+    return org_val, user_val
 
 
 def build_auth_url(org_id: int, user_id: int, request=None) -> str:
@@ -119,7 +127,10 @@ def exchange_code_for_connection(code: str, state: str, request=None) -> GoogleP
         },
         timeout=20,
     )
-    data = resp.json() if resp.content else {}
+    try:
+        data = resp.json() if resp.content else {}
+    except ValueError:
+        data = {}
     if resp.status_code >= 400 or not data.get('access_token'):
         msg = data.get('error_description') or data.get('error') or 'Could not connect Google Photos.'
         raise GooglePhotosError(msg)
@@ -177,7 +188,10 @@ def ensure_fresh_access_token(conn: GooglePhotosConnection) -> str:
         },
         timeout=20,
     )
-    data = resp.json() if resp.content else {}
+    try:
+        data = resp.json() if resp.content else {}
+    except ValueError:
+        data = {}
     if resp.status_code >= 400 or not data.get('access_token'):
         conn.status = 'expired'
         conn.save(update_fields=['status', 'updated_at'])
@@ -199,7 +213,10 @@ def create_picker_session(conn: GooglePhotosConnection) -> dict:
         json={},
         timeout=20,
     )
-    data = resp.json() if resp.content else {}
+    try:
+        data = resp.json() if resp.content else {}
+    except ValueError:
+        data = {}
     if resp.status_code >= 400 or not data.get('id'):
         err = (data.get('error') or {}).get('message') or 'Could not start Google Photos Picker session.'
         raise GooglePhotosError(err)
@@ -219,7 +236,10 @@ def get_picker_session(conn: GooglePhotosConnection, session_id: str) -> dict:
         headers={'Authorization': f'Bearer {token}'},
         timeout=20,
     )
-    data = resp.json() if resp.content else {}
+    try:
+        data = resp.json() if resp.content else {}
+    except ValueError:
+        data = {}
     if resp.status_code >= 400:
         err = (data.get('error') or {}).get('message') or 'Could not check Google Photos Picker session.'
         raise GooglePhotosError(err)
@@ -246,7 +266,10 @@ def list_picked_media_items(conn: GooglePhotosConnection, session_id: str) -> li
             params=params,
             timeout=20,
         )
-        data = resp.json() if resp.content else {}
+        try:
+            data = resp.json() if resp.content else {}
+        except ValueError:
+            data = {}
         if resp.status_code >= 400:
             err = (data.get('error') or {}).get('message') or 'Could not fetch selected Google Photos items.'
             raise GooglePhotosError(err)
@@ -289,7 +312,9 @@ def import_picked_items(conn: GooglePhotosConnection, org, user, session_id: str
     if not picked:
         raise GooglePhotosError('No selected photos or videos were found in this Google Photos session.')
 
-    storage_name = 's3' if getattr(settings, 'USE_S3_MEDIA', False) else 'local'
+    storage_name = 's3' if is_s3_storage_active() else 'local'
+    max_vid_bytes = int(getattr(settings, 'MEDIA_MAX_VIDEO_BYTES', 250 * 1024 * 1024))
+    max_img_bytes = int(getattr(settings, 'MEDIA_MAX_IMAGE_BYTES', 25 * 1024 * 1024))
     imported = []
 
     for item in picked:
@@ -299,19 +324,9 @@ def import_picked_items(conn: GooglePhotosConnection, org, user, session_id: str
         mime = (item.get('mime_type') or '').lower()
         is_video = (item.get('type') == 'VIDEO') or mime.startswith('video/')
         download_url = f'{base_url}=dv' if is_video else f'{base_url}=d'
+        max_bytes = max(max_vid_bytes, 250 * 1024 * 1024) if is_video else max_img_bytes
 
-        resp = requests.get(
-            download_url,
-            headers={'Authorization': f'Bearer {token}'},
-            timeout=180,
-        )
-        if resp.status_code >= 400 or not resp.content:
-            raise GooglePhotosError(
-                f'Could not download "{item.get("filename") or item["id"]}" from Google Photos '
-                f'(HTTP {resp.status_code}). If it is a large video, Google may still be preparing it — try again in a few seconds.'
-            )
-
-        raw_bytes = resp.content
+        import tempfile
         orig_name = os.path.basename(item.get('filename') or '') or (f'gphotos_{uuid.uuid4().hex[:8]}.mp4' if is_video else f'gphotos_{uuid.uuid4().hex[:8]}.jpg')
         ext = os.path.splitext(orig_name)[1].lower()
         if is_video and ext not in ('.mp4', '.mov', '.webm', '.m4v'):
@@ -321,57 +336,117 @@ def import_picked_items(conn: GooglePhotosConnection, org, user, session_id: str
             ext = '.jpg'
             orig_name = f'{os.path.splitext(orig_name)[0]}.jpg'
 
-        key = uuid.uuid4().hex
-        saved_rel = default_storage.save(f'content_library/raw/{key}{ext}', ContentFile(raw_bytes))
-
-        width = height = None
-        duration = ''
-        duration_sec = None
-        frames_urls = []
-        thumb_rel = None
-
+        tmp_dl = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+        tmp_dl_path = tmp_dl.name
+        byte_count = 0
+        resp = None
         try:
-            if is_video:
-                vmeta = process_video_file(raw_bytes, ext=ext, frame_count=4)
-                width = vmeta.get('width')
-                height = vmeta.get('height')
-                duration_sec = vmeta.get('duration_seconds')
-                duration = vmeta.get('duration') or ''
-                t_bytes = vmeta.get('thumbnail_bytes')
-                if t_bytes:
-                    t_path = default_storage.save(f'thumbnails/{key}_thumb.jpg', ContentFile(t_bytes))
-                    thumb_rel = t_path
-                for idx, fb in enumerate(vmeta.get('frames_bytes') or []):
-                    fp = default_storage.save(f'frames/{key}_{idx}.jpg', ContentFile(fb))
-                    frames_urls.append(default_storage.url(fp))
-            else:
-                width, height, t_bytes = process_image_file(raw_bytes)
-                if t_bytes:
-                    thumb_rel = default_storage.save(f'thumbnails/{key}_thumb.jpg', ContentFile(t_bytes))
-        except Exception as exc:
-            logger.warning('Metadata extraction skipped for Google Photos item %s: %s', orig_name, exc)
+            resp = requests.get(
+                download_url,
+                headers={'Authorization': f'Bearer {token}'},
+                stream=True,
+                timeout=180,
+            )
+            if resp.status_code >= 400:
+                raise GooglePhotosError(
+                    f'Could not download "{item.get("filename") or item["id"]}" from Google Photos '
+                    f'(HTTP {resp.status_code}). If it is a large video, Google may still be preparing it — try again in a few seconds.'
+                )
+            chunks = resp.iter_content(chunk_size=512 * 1024)
+            wrote_from_iter = False
+            for chunk in chunks:
+                if not chunk or not isinstance(chunk, (bytes, bytearray)):
+                    continue
+                wrote_from_iter = True
+                byte_count += len(chunk)
+                if byte_count > max_bytes:
+                    raise GooglePhotosError(
+                        f'"{orig_name}" exceeds maximum allowed download size ({max_bytes // (1024 * 1024)} MB).'
+                    )
+                tmp_dl.write(chunk)
+            if not wrote_from_iter and isinstance(getattr(resp, 'content', None), (bytes, bytearray)) and resp.content:
+                raw_fallback = resp.content
+                byte_count = len(raw_fallback)
+                if byte_count > max_bytes:
+                    raise GooglePhotosError(
+                        f'"{orig_name}" exceeds maximum allowed download size ({max_bytes // (1024 * 1024)} MB).'
+                    )
+                tmp_dl.write(raw_fallback)
+            tmp_dl.close()
+            if byte_count <= 0:
+                raise GooglePhotosError(
+                    f'Could not download "{item.get("filename") or item["id"]}" from Google Photos (empty file).'
+                )
 
-        asset = MediaAsset.objects.create(
-            organization=org,
-            uploaded_by=user,
-            file=saved_rel,
-            thumbnail=thumb_rel,
-            filename=orig_name[:255],
-            file_type='video' if is_video else 'image',
-            mime_type=mime or ('video/mp4' if is_video else 'image/jpeg'),
-            file_size=len(raw_bytes),
-            dimensions=f'{width}x{height}' if (width and height) else '',
-            width=width,
-            height=height,
-            duration=duration,
-            duration_seconds=duration_sec,
-            frames=frames_urls,
-            storage_backend=storage_name,
-            source='google_photos',
-            is_raw=True,
-            tags=['#GooglePhotos', '#RAW'],
-        )
-        imported.append(asset)
+            key = uuid.uuid4().hex
+            with open(tmp_dl_path, 'rb') as fp:
+                saved_rel = default_storage.save(f'content_library/raw/{key}{ext}', DjangoFile(fp))
+
+            width = height = None
+            duration = ''
+            duration_sec = None
+            frames_urls = []
+            thumb_rel = None
+
+            try:
+                with open(tmp_dl_path, 'rb') as fp:
+                    raw_bytes = fp.read() if byte_count <= 150 * 1024 * 1024 else b''
+                if raw_bytes:
+                    if is_video:
+                        vmeta = process_video_file(raw_bytes, ext=ext, frame_count=4)
+                        width = vmeta.get('width')
+                        height = vmeta.get('height')
+                        duration_sec = vmeta.get('duration_seconds')
+                        duration = vmeta.get('duration') or ''
+                        t_bytes = vmeta.get('thumbnail_bytes')
+                        if t_bytes:
+                            thumb_rel = default_storage.save(f'thumbnails/{key}_thumb.jpg', ContentFile(t_bytes))
+                        for idx, fb in enumerate(vmeta.get('frames_bytes') or []):
+                            fp_rel = default_storage.save(f'frames/{key}_{idx}.jpg', ContentFile(fb))
+                            frames_urls.append(default_storage.url(fp_rel))
+                    else:
+                        width, height, t_bytes = process_image_file(raw_bytes)
+                        if t_bytes:
+                            thumb_rel = default_storage.save(f'thumbnails/{key}_thumb.jpg', ContentFile(t_bytes))
+            except Exception as exc:
+                logger.warning('Metadata extraction skipped for Google Photos item %s: %s', orig_name, exc)
+
+            asset = MediaAsset.objects.create(
+                organization=org,
+                uploaded_by=user,
+                file=saved_rel,
+                thumbnail=thumb_rel,
+                filename=orig_name[:255],
+                file_type='video' if is_video else 'image',
+                mime_type=mime or ('video/mp4' if is_video else 'image/jpeg'),
+                file_size=byte_count,
+                dimensions=f'{width}x{height}' if (width and height) else '',
+                width=width,
+                height=height,
+                duration=duration,
+                duration_seconds=duration_sec,
+                frames=frames_urls,
+                storage_backend=storage_name,
+                source='google_photos',
+                is_raw=True,
+                tags=['#GooglePhotos', '#RAW'],
+            )
+            imported.append(asset)
+        finally:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+            try:
+                tmp_dl.close()
+            except Exception:
+                pass
+            if os.path.exists(tmp_dl_path):
+                try:
+                    os.remove(tmp_dl_path)
+                except OSError:
+                    pass
 
     delete_picker_session(conn, session_id)
     return imported

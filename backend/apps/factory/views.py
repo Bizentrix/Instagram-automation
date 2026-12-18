@@ -8,6 +8,8 @@ from rest_framework.response import Response
 
 from apps.accounts.models import BrandVoiceSettings
 from apps.accounts.permissions import is_workspace_admin, resolve_user_organization
+from apps.accounts.security_utils import parse_bool
+from apps.accounts.scoping import current_scope
 from apps.content.approval_service import submit_post_for_approval
 from apps.content.models import MediaAsset
 from apps.scheduling.services import create_post_and_dispatch
@@ -157,12 +159,37 @@ class PipelineItemDetailView(views.APIView):
         if not item:
             return Response({'error': 'Pipeline item not found.'}, status=status.HTTP_404_NOT_FOUND)
         d = request.data
-        for field in ('title', 'source_url', 'target_format', 'status', 'body_script', 'caption', 'background_audio_path'):
+        if 'source_url' in d:
+            s_url = str(d.get('source_url') or '').strip()
+            if s_url and not _is_valid_http_url(s_url):
+                return Response({'error': 'Source URL must be a valid http(s):// link.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            item.source_url = s_url[:1000]
+        if 'target_format' in d:
+            fmt = str(d.get('target_format') or 'reel').strip().lower()
+            item.target_format = fmt if fmt in ('reel', 'feed', 'carousel') else item.target_format
+        if 'status' in d:
+            allowed_st = dict(ContentPipelineItem.STATUS_CHOICES)
+            st = str(d.get('status') or '').strip()
+            if st not in allowed_st:
+                return Response({'error': 'Invalid pipeline status.'}, status=status.HTTP_400_BAD_REQUEST)
+            item.status = st
+        if 'background_audio_path' in d:
+            bg = str(d.get('background_audio_path') or '').strip()
+            if bg and (not bg.startswith(('audio/', 'content_library/')) or '..' in bg or '\\' in bg):
+                return Response({'error': 'Invalid background audio path.'}, status=status.HTTP_400_BAD_REQUEST)
+            item.background_audio_path = bg[:500]
+        for field in ('title', 'body_script', 'caption'):
             if field in d:
                 setattr(item, field, d[field])
-        for jfield in ('hooks', 'visual_cues', 'fact_checks', 'edit_options', 'target_account_ids'):
+        for jfield in ('hooks', 'visual_cues', 'fact_checks', 'edit_options'):
             if jfield in d:
                 setattr(item, jfield, d[jfield])
+        if 'target_account_ids' in d:
+            raw_ids = [int(x) for x in (d.get('target_account_ids') or []) if str(x).isdigit()]
+            if current_scope() is not None and set(raw_ids) - current_scope().account_ids:
+                return Response({'error': 'You can only target accounts assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
+            item.target_account_ids = raw_ids
         if 'selected_hook_index' in d:
             item.selected_hook_index = int(d.get('selected_hook_index') or 0)
         if 'raw_media_id' in d:
@@ -357,7 +384,7 @@ class ContentLessonsView(views.APIView):
             lesson_text=txt,
             metric_focus=request.data.get('metric_focus') or 'general',
             evidence_count=int(request.data.get('evidence_count') or 3),
-            is_active=bool(request.data.get('is_active', True)),
+            is_active=parse_bool(request.data.get('is_active', True), default=True),
             source='manual',
         )
         return Response(ContentLessonSerializer(lesson).data, status=status.HTTP_201_CREATED)
@@ -372,7 +399,7 @@ class ContentLessonDetailView(views.APIView):
         if not lesson:
             return Response({'error': 'Lesson not found.'}, status=status.HTTP_404_NOT_FOUND)
         if 'is_active' in request.data:
-            lesson.is_active = bool(request.data['is_active'])
+            lesson.is_active = parse_bool(request.data['is_active'], default=lesson.is_active)
         if 'lesson_text' in request.data and str(request.data['lesson_text']).strip():
             lesson.lesson_text = str(request.data['lesson_text']).strip()
         lesson.save()
@@ -428,6 +455,9 @@ class VoiceSampleScriptsView(views.APIView):
         })
 
     def put(self, request):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can change workspace voice samples.'},
+                            status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         voice, _ = BrandVoiceSettings.objects.get_or_create(organization=org)
         scripts = [str(s).strip() for s in (request.data.get('sample_scripts') or []) if str(s).strip()][:5]
@@ -458,10 +488,19 @@ class VideoProvidersView(views.APIView):
             'can_edit': is_workspace_admin(user),
             'voices': AVAILABLE_VOICES,
             'providers': [
-                {'id': 'auto', 'label': 'Auto Best (Hugging Face -> Pexels HD -> Motion AI)'},
-                {'id': 'huggingface', 'label': 'Hugging Face Video / FLUX (requires HF Token)'},
-                {'id': 'pexels', 'label': 'Pexels HD Vertical B-Roll (free Pexels Key)'},
-                {'id': 'motion_ai', 'label': 'Built-in AI Motion + Voice + Captions (no extra key)'},
+                {'id': 'auto', 'label': 'Auto Multi-Engine (HF Wan2.2 / Imagen / Pollinations Flux / AI Horde / Wikimedia)'},
+                {'id': 'pollinations_flux', 'label': 'Free Open-Source Flux + Cinema Motion (No API Key Needed)'},
+                {'id': 'ai_horde', 'label': 'AI Horde Community Open-Source GPUs (Free Anonymous / SDXL & Flux)'},
+                {'id': 'wikimedia', 'label': 'Wikimedia Commons Open CC Video + Motion (No API Key Needed)'},
+                {'id': 'huggingface', 'label': 'Hugging Face Open-Source Video (Wan2.2, LTX-Video, CogVideoX, Mochi)'},
+                {'id': 'pexels', 'label': 'Pexels & Pixabay HD Vertical Stock B-Roll'},
+                {'id': 'motion_ai', 'label': 'Instant Cinema Gradient + Voice + Karaoke Subtitles'},
+            ],
+            'styles': [
+                {'id': 'pixar_story', 'label': '3D Pixar Storytelling (Sample-Abaa)'},
+                {'id': 'cinematic_doc', 'label': '35mm IMAX Cinematic Documentary'},
+                {'id': 'anime_studio', 'label': 'Makoto Shinkai / Ghibli Anime Cinema'},
+                {'id': 'tech_modern', 'label': 'Futuristic Tech & AI Documentary'},
             ],
         }
 
@@ -507,7 +546,14 @@ class ProVideoListCreateView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
+        from datetime import timedelta
+        from django.utils import timezone
         org = resolve_user_organization(request.user)
+        VideoRenderJob.objects.filter(
+            organization=org,
+            status__in=('queued', 'scripting', 'voicing', 'rendering_scenes', 'assembling'),
+            updated_at__lt=timezone.now() - timedelta(minutes=20),
+        ).update(status='failed', error='Render interrupted by server restart. Please retry.', step_label='Render interrupted')
         jobs = VideoRenderJob.objects.filter(organization=org).select_related('output_media')[:20]
         return Response({'jobs': VideoRenderJobSerializer(jobs, many=True, context={'request': request}).data})
 
@@ -526,10 +572,10 @@ class ProVideoListCreateView(views.APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
         provider = (d.get('provider') or 'auto').strip()
-        if provider not in ('auto', 'huggingface', 'pexels', 'motion_ai'):
+        if provider not in ('auto', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
             provider = 'auto'
         style = (d.get('style') or 'pixar_story').strip()
-        if style not in ('pixar_story', 'tech_modern'):
+        if style not in ('pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern'):
             style = 'pixar_story'
         voice = (d.get('voice') or 'en-US-AndrewNeural').strip()
         try:

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import automationService, { formatAutomationError } from '../../services/automationService';
@@ -122,6 +122,15 @@ export default function AutoDmList() {
   }, [flows.map((f) => `${f.id}:${(f.post_ids || []).join(',')}`).join('|')]);
   const [setup, setSetup] = useState(null);
   const [loading, setLoading] = useState(true);
+  const retryTimerRef = useRef(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -190,7 +199,8 @@ export default function AutoDmList() {
         try {
           await automationService.getDmFlowSetup({ retry: 1 });
           showToast('Connecting to Meta… this takes about 20 seconds', 'info');
-          setTimeout(load, 20000);
+          if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = setTimeout(() => { if (mountedRef.current) load(); }, 20000);
         } catch (e) { showToast(formatAutomationError(e), 'error'); }
       }} />
 

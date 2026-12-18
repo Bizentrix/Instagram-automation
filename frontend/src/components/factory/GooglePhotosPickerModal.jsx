@@ -17,6 +17,11 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
   const [pickedItems, setPickedItems] = useState([]);
   const [importing, setImporting] = useState(false);
   const pollRef = useRef(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const loadStatus = async () => {
     setLoadingStatus(true);
@@ -40,6 +45,7 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
     loadStatus();
 
     const onMsg = (ev) => {
+      if (ev.origin !== window.location.origin) return;
       if (ev?.data?.type === 'socialsync:google-photos-oauth') {
         setConnecting(false);
         if (ev.data.ok) {
@@ -74,30 +80,40 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
   };
 
   const handleDisconnect = async () => {
-    await factoryService.disconnectGooglePhotos();
-    setStatus((prev) => ({ ...(prev || {}), connected: false, google_email: '' }));
-    showToast('Disconnected Google Photos.', 'info');
+    try {
+      await factoryService.disconnectGooglePhotos();
+      if (!mountedRef.current) return;
+      setStatus((prev) => ({ ...(prev || {}), connected: false, google_email: '' }));
+      showToast('Disconnected Google Photos.', 'info');
+    } catch (e) {
+      showToast(e?.response?.data?.error || 'Could not disconnect Google Photos.', 'error');
+    }
   };
 
   const doImport = async (sessionId) => {
+    if (!mountedRef.current) return;
     setImporting(true);
     try {
       const res = await factoryService.importGooglePhotosSession(sessionId, {
         pipeline_item_id: pipelineItemId || undefined,
       });
+      if (!mountedRef.current) return;
       showToast(`Imported ${res.imported_count} RAW item(s) to S3 & Content Library.`, 'success');
       if (onImported) onImported(res.assets || []);
       onClose();
     } catch (e) {
-      showToast(e?.response?.data?.error || 'Failed to import selected Google Photos media.', 'error');
+      if (mountedRef.current) {
+        showToast(e?.response?.data?.error || 'Failed to import selected Google Photos media.', 'error');
+      }
     } finally {
-      setImporting(false);
+      if (mountedRef.current) setImporting(false);
     }
   };
 
   const startPickerSession = async () => {
     try {
       const s = await factoryService.createGooglePhotosSession();
+      if (!mountedRef.current) return;
       setSession(s);
       setPickedItems([]);
       if (s.picker_uri) {
@@ -105,8 +121,13 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
       }
       if (pollRef.current) clearInterval(pollRef.current);
       pollRef.current = setInterval(async () => {
+        if (!mountedRef.current) {
+          if (pollRef.current) clearInterval(pollRef.current);
+          return;
+        }
         try {
           const cur = await factoryService.getGooglePhotosSession(s.session_id);
+          if (!mountedRef.current) return;
           setSession(cur);
           if (cur.media_items_set) {
             clearInterval(pollRef.current);

@@ -2,6 +2,7 @@ import re
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -119,8 +120,9 @@ def rule_matches_comment(rule: AutomationRule, comment: Comment) -> bool:
         if not hit:
             return False
         if flow.get('once_per_user', True):
-            who = comment.author_username or comment.author_name
-            if who and DMFlowRun.objects.filter(
+            who = (comment.author_username or comment.author_name or '').strip()
+            generic_names = {'instagram_user', 'instagram user', 'facebook user', 'social user'}
+            if who and who.lower() not in generic_names and DMFlowRun.objects.filter(
                 rule=rule, commenter_username=who, post_id=comment.post_id or '', is_test=False,
             ).exclude(stage='failed').exists():
                 return False
@@ -177,6 +179,20 @@ def execute_rule_on_comment(rule: AutomationRule, comment: Comment) -> Automatio
     if AutomationLog.objects.filter(automation_rule=rule, comment=comment, status='success').exists():
         return None
 
+    exec_lock_key = f'ss_auto_exec:{rule.pk}:{comment.pk}'
+    if not cache.add(exec_lock_key, '1', 90):
+        return None
+
+    try:
+        return _execute_rule_locked(rule, comment, account)
+    finally:
+        cache.delete(exec_lock_key)
+
+
+def _execute_rule_locked(rule: AutomationRule, comment: Comment, account) -> AutomationLog | None:
+    if AutomationLog.objects.filter(automation_rule=rule, comment=comment, status='success').exists():
+        return None
+
     is_limited, limit_reason = check_account_rate_limit(rule, account)
     if is_limited:
         return AutomationLog.objects.create(
@@ -224,7 +240,11 @@ def execute_rule_on_comment(rule: AutomationRule, comment: Comment) -> Automatio
             dm_text = _format_rule_text(rule.action_payload, comment)
             if not dm_text:
                 raise ValueError('AutomationRule action_payload is empty for auto_reply_dm.')
-            dm_id = send_private_dm_on_meta(account, comment.platform_comment_id, dm_text)
+            dm_sent_key = f'ss_auto_dm_sent:{rule.pk}:{comment.pk}'
+            dm_id = cache.get(dm_sent_key) or ''
+            if not dm_id:
+                dm_id = send_private_dm_on_meta(account, comment.platform_comment_id, dm_text) or 'sent'
+                cache.set(dm_sent_key, dm_id, 7 * 86400)
             public_note = f'Sent you a DM with the details, @{comment.author_username or comment.author_name}!'
             reply_id = post_comment_reply_on_meta(account, comment.platform_comment_id, public_note)
             CommentReply.objects.create(

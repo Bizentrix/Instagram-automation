@@ -2,6 +2,7 @@ import os
 from datetime import date, datetime
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.http import FileResponse, Http404, HttpResponse
 from rest_framework import permissions, status, views
 from rest_framework.response import Response
@@ -132,7 +133,15 @@ class ReportDownloadView(views.APIView):
         except Report.DoesNotExist:
             raise Http404('Report does not exist.')
 
-        if not report.file or not os.path.exists(report.file.path):
+        def _file_available(rep):
+            if not rep.file or not rep.file.name:
+                return False
+            try:
+                return default_storage.exists(rep.file.name)
+            except Exception:
+                return False
+
+        if not _file_available(report):
             # If not yet generated, attempt on-demand generation
             if report.status != 'ready':
                 try:
@@ -141,7 +150,7 @@ class ReportDownloadView(views.APIView):
                 except Exception as exc:
                     return Response({'detail': f'Report generation failed: {exc}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        if not report.file or not os.path.exists(report.file.path):
+        if not _file_available(report):
             return Response({'detail': 'Report file has not been compiled yet.'}, status=status.HTTP_404_NOT_FOUND)
 
         content_type = (
@@ -152,7 +161,10 @@ class ReportDownloadView(views.APIView):
         safe_filename = os.path.basename(report.file.name)
         response = FileResponse(report.file.open('rb'), content_type=content_type)
         response['Content-Disposition'] = f'attachment; filename="{safe_filename}"'
-        response['Content-Length'] = report.file.size
+        try:
+            response['Content-Length'] = report.file.size
+        except Exception:
+            pass
         return response
 
 

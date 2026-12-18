@@ -57,9 +57,13 @@ def ingest_incoming_comment(account, event: dict, *, generate_pending_draft: boo
     if not cid:
         raise ValueError('platform_comment_id is required.')
 
-    existing = Comment.objects.filter(platform_comment_id=cid).first()
+    existing = Comment.objects.filter(social_account=account, platform_comment_id=cid).first()
     if existing:
         return existing, False, []
+    # Guard against global unique constraint if another org already ingested this Meta comment ID
+    global_existing = Comment._base_manager.filter(platform_comment_id=cid).first()
+    if global_existing:
+        return global_existing, False, []
 
     content_post = event.get('content_post')
     post_title = (event.get('post_title') or '').strip()

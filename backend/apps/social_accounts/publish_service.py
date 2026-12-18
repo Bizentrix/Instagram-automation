@@ -403,12 +403,29 @@ def own_audio_of(post) -> dict | None:
     audio = getattr(post, 'audio', None) or {}
     if audio.get('kind') != 'own' or not audio.get('file'):
         return None
+    from django.core.files.storage import default_storage
     try:
-        from django.core.files.storage import default_storage
         path = default_storage.path(audio['file'])
+        if path and os.path.exists(path):
+            return {**audio, 'path': path, '_cleanup': False}
+    except (NotImplementedError, ValueError, AttributeError):
+        pass
+    try:
+        if not default_storage.exists(audio['file']):
+            return None
+        import tempfile
+        ext = os.path.splitext(audio['file'])[1] or '.mp3'
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+        with default_storage.open(audio['file'], 'rb') as src:
+            while True:
+                chunk = src.read(256 * 1024)
+                if not chunk:
+                    break
+                tmp.write(chunk)
+        tmp.close()
+        return {**audio, 'path': tmp.name, '_cleanup': True}
     except Exception:  # noqa: BLE001
         return None
-    return {**audio, 'path': path} if os.path.exists(path) else None
 
 
 def _video_with_own_audio(video_path, own, out_path) -> str:
@@ -436,22 +453,29 @@ def _reel_video_for_post(post, assets) -> str:
     out_dir = os.path.join(settings.MEDIA_ROOT, 'reels')
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, f"post_{post.pk}_{uuid.uuid4().hex[:8]}.mp4")
-    videos = [a for a in assets if a.file_type == 'video' and _asset_local_path(a)]
-    if videos:
-        return _video_with_own_audio(_asset_local_path(videos[0]), own, out) if own else _asset_local_path(videos[0])
-    photos = [_asset_local_path(a) for a in assets if a.file_type != 'video']
-    photos = [p for p in photos if p][:IG_CAROUSEL_MAX]
-    if not photos:
-        raise MetaPublishError("Add a photo or video to post with a song.", retryable=False)
-    if own:
-        clip = (own.get('clip_ms') or 15000) / 1000
-        return build_photo_slideshow(photos, out, seconds_each=max(1.5, clip / len(photos)),
-                                     audio_path=own['path'], audio_start=(own.get('start_ms') or 0) / 1000)
-    # Instagram song: the video has no sound of its own, so Instagram's song is the only sound
-    song_len = ((getattr(post, 'audio', None) or {}).get('clip_ms') or 0) / 1000
-    if song_len:   # chosen length: the Reel lasts that long
-        return build_photo_slideshow(photos, out, seconds_each=max(1.5, song_len / len(photos)), silent_track=False)
-    return build_photo_slideshow(photos, out, silent_track=False)
+    try:
+        videos = [a for a in assets if a.file_type == 'video' and _asset_local_path(a)]
+        if videos:
+            return _video_with_own_audio(_asset_local_path(videos[0]), own, out) if own else _asset_local_path(videos[0])
+        photos = [_asset_local_path(a) for a in assets if a.file_type != 'video']
+        photos = [p for p in photos if p][:IG_CAROUSEL_MAX]
+        if not photos:
+            raise MetaPublishError("Add a photo or video to post with a song.", retryable=False)
+        if own:
+            clip = (own.get('clip_ms') or 15000) / 1000
+            return build_photo_slideshow(photos, out, seconds_each=max(1.5, clip / len(photos)),
+                                         audio_path=own['path'], audio_start=(own.get('start_ms') or 0) / 1000)
+        # Instagram song: the video has no sound of its own, so Instagram's song is the only sound
+        song_len = ((getattr(post, 'audio', None) or {}).get('clip_ms') or 0) / 1000
+        if song_len:   # chosen length: the Reel lasts that long
+            return build_photo_slideshow(photos, out, seconds_each=max(1.5, song_len / len(photos)), silent_track=False)
+        return build_photo_slideshow(photos, out, silent_track=False)
+    finally:
+        if own and own.get('_cleanup') and own.get('path') and os.path.exists(own['path']):
+            try:
+                os.remove(own['path'])
+            except OSError:
+                pass
 
 
 def instagram_extras(post, kind: str, media_index: int = 0) -> dict:

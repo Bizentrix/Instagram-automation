@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from .models import Organization, UserProfile, TeamMember, BrandVoiceSettings
 from .permissions import is_workspace_admin, resolve_user_organization
+from .security_utils import parse_bool, validate_public_http_url
 from .serializers import (
     UserSerializer,
     RegisterSerializer,
@@ -137,7 +138,13 @@ class ProfileView(views.APIView):
         profile, _ = UserProfile.objects.get_or_create(user=user)
         profile_updated_fields = []
         if 'avatar_url' in request.data:
-            profile.avatar_url = (request.data.get('avatar_url') or '').strip()
+            raw_avatar = (request.data.get('avatar_url') or '').strip()
+            if raw_avatar:
+                try:
+                    raw_avatar = validate_public_http_url(raw_avatar, allow_relative=True)
+                except ValueError as exc:
+                    return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            profile.avatar_url = raw_avatar
             profile_updated_fields.append('avatar_url')
         if 'role' in request.data:
             profile.role = (request.data.get('role') or '').strip()
@@ -452,12 +459,15 @@ class WorkspaceSafetyView(views.APIView):
 
     def _payload(self, org, user):
         from apps.content.models import Post
+        raw_max = getattr(org, 'max_posts_per_day', None)
+        raw_qstart = getattr(org, 'quiet_hours_start', None)
+        raw_qend = getattr(org, 'quiet_hours_end', None)
         return {
             'publishing_paused': bool(getattr(org, 'publishing_paused', False)),
             'require_post_approval': bool(getattr(org, 'require_post_approval', False)),
-            'max_posts_per_day': int(getattr(org, 'max_posts_per_day', 2) or 2),
-            'quiet_hours_start': int(getattr(org, 'quiet_hours_start', 23) or 23),
-            'quiet_hours_end': int(getattr(org, 'quiet_hours_end', 7) or 7),
+            'max_posts_per_day': int(raw_max) if raw_max is not None else 2,
+            'quiet_hours_start': int(raw_qstart) if raw_qstart is not None else 23,
+            'quiet_hours_end': int(raw_qend) if raw_qend is not None else 7,
             'pending_approvals_count': Post.objects.filter(organization=org, status='pending_approval').count(),
             'can_edit': is_workspace_admin(user),
         }
@@ -474,10 +484,10 @@ class WorkspaceSafetyView(views.APIView):
         d = request.data
         updated = []
         if 'publishing_paused' in d:
-            org.publishing_paused = bool(d.get('publishing_paused'))
+            org.publishing_paused = parse_bool(d.get('publishing_paused'), default=False)
             updated.append('publishing_paused')
         if 'require_post_approval' in d:
-            org.require_post_approval = bool(d.get('require_post_approval'))
+            org.require_post_approval = parse_bool(d.get('require_post_approval'), default=False)
             updated.append('require_post_approval')
         if 'max_posts_per_day' in d:
             try:

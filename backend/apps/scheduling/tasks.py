@@ -2,6 +2,7 @@ from datetime import timedelta
 import uuid
 
 from celery import shared_task
+from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -43,7 +44,7 @@ def _sync_parent_statuses(scheduled_post, post):
                 scheduled_post.status = 'failed'
             scheduled_post.save(update_fields=['status', 'updated_at'])
 
-    if post:
+    if post and post.status not in ('pending_approval', 'rejected'):
         target_statuses = list(post.targets.values_list('status', flat=True))
         if target_statuses:
             if any(s == 'published' for s in target_statuses):
@@ -70,36 +71,40 @@ def _ensure_jobs_for_schedule(schedule: ScheduledPost):
     post = schedule.post
     per_channel = schedule.per_channel_captions or {}
     jobs = []
-    for account in schedule.social_accounts.all():
-        target, _ = PostTarget.objects.get_or_create(
-            post=post,
-            account=account,
-            defaults={
-                'organization': schedule.organization or post.organization,
-                'custom_caption': per_channel.get(str(account.id)) or '',
-                'status': 'queued',
-                'scheduled_at': schedule.scheduled_time,
-                'idempotency_key': f"pt-{post.id}-{account.id}-{uuid.uuid4().hex[:10]}",
-            },
-        )
-        if not target.idempotency_key:
-            target.idempotency_key = f"pt-{post.id}-{account.id}-{uuid.uuid4().hex[:10]}"
-            target.save(update_fields=['idempotency_key'])
-
-        job = ScheduledJob.objects.filter(scheduled_post=schedule, account=account).first()
-        if not job:
-            job = ScheduledJob.objects.create(
-                organization=schedule.organization or post.organization,
+    with transaction.atomic():
+        locked_sched = ScheduledPost._base_manager.select_for_update().filter(pk=schedule.pk).first()
+        if not locked_sched:
+            return []
+        for account in locked_sched.social_accounts.all():
+            target, _ = PostTarget.objects.get_or_create(
                 post=post,
                 account=account,
-                post_target=target,
-                scheduled_post=schedule,
-                scheduled_at=schedule.scheduled_time,
-                timezone=schedule.timezone or 'UTC',
-                status='queued',
-                idempotency_key=target.idempotency_key,
+                defaults={
+                    'organization': locked_sched.organization or post.organization,
+                    'custom_caption': per_channel.get(str(account.id)) or '',
+                    'status': 'queued',
+                    'scheduled_at': locked_sched.scheduled_time,
+                    'idempotency_key': f"pt-{post.id}-{account.id}-{uuid.uuid4().hex[:10]}",
+                },
             )
-        jobs.append(job)
+            if not target.idempotency_key:
+                target.idempotency_key = f"pt-{post.id}-{account.id}-{uuid.uuid4().hex[:10]}"
+                target.save(update_fields=['idempotency_key'])
+
+            job = ScheduledJob.objects.filter(scheduled_post=locked_sched, account=account).first()
+            if not job:
+                job = ScheduledJob.objects.create(
+                    organization=locked_sched.organization or post.organization,
+                    post=post,
+                    account=account,
+                    post_target=target,
+                    scheduled_post=locked_sched,
+                    scheduled_at=locked_sched.scheduled_time,
+                    timezone=locked_sched.timezone or 'UTC',
+                    status='queued',
+                    idempotency_key=target.idempotency_key,
+                )
+            jobs.append(job)
     return jobs
 
 
@@ -159,7 +164,7 @@ def execute_scheduled_job(
         return {'success': False, 'job_id': job.id, 'error': job.last_error}
 
     from apps.content.approval_service import check_publish_guardrails
-    is_manual_now = bool(schedule and schedule.dispatch_type == 'now')
+    is_manual_now = bool(schedule and schedule.dispatch_type == 'now' and (not post or post.status != 'pending_approval'))
     allowed, block_reason, defer_dt = check_publish_guardrails(
         post,
         account,
@@ -173,6 +178,7 @@ def execute_scheduled_job(
             job.last_error = block_reason
             job.status = 'queued'
             job.save(update_fields=['status', 'next_retry_at', 'last_error', 'updated_at'])
+            _sync_parent_statuses(schedule, post)
             return {
                 'success': False,
                 'deferred': True,
@@ -189,6 +195,7 @@ def execute_scheduled_job(
         else:
             job.status = 'failed'
             job.save(update_fields=['status', 'last_error', 'updated_at'])
+        _sync_parent_statuses(schedule, post)
         return {
             'success': False,
             'blocked': True,
@@ -383,12 +390,11 @@ def publish_scheduled_post_task(self, scheduled_post_id):
         execute_scheduled_dispatch(schedule)
         return f"Schedule {scheduled_post_id} processed ({schedule.status})."
     except Exception as exc:
+        ScheduledPost.objects.filter(pk=scheduled_post_id).update(retry_count=F('retry_count') + 1)
         schedule = ScheduledPost.objects.filter(pk=scheduled_post_id).first()
-        if schedule:
-            schedule.retry_count += 1
-            if schedule.retry_count >= 3:
-                schedule.status = 'failed'
-            schedule.save()
+        if schedule and schedule.retry_count >= 3:
+            schedule.status = 'failed'
+            schedule.save(update_fields=['status', 'updated_at'])
         raise self.retry(exc=exc)
 
 
