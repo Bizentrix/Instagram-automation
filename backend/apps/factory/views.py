@@ -488,13 +488,13 @@ class VideoProvidersView(views.APIView):
             'can_edit': is_workspace_admin(user),
             'voices': AVAILABLE_VOICES,
             'providers': [
-                {'id': 'auto', 'label': 'Auto Multi-Engine (HF Wan2.2 / Imagen / Pollinations Flux / AI Horde / Wikimedia)'},
-                {'id': 'pollinations_flux', 'label': 'Free Open-Source Flux + Cinema Motion (No API Key Needed)'},
-                {'id': 'ai_horde', 'label': 'AI Horde Community Open-Source GPUs (Free Anonymous / SDXL & Flux)'},
+                {'id': 'auto', 'label': 'Auto Multi-Engine (HF Wan 2.2 AI Video / Z-Image / FLUX / Pollinations Sana / Wikimedia)'},
+                {'id': 'pollinations_flux', 'label': 'Free AI Video + Keyframes (Wan 2.2 + Z-Image + Pollinations Sana, No Key Needed)'},
+                {'id': 'ai_horde', 'label': 'AI Horde Community GPUs + Wan 2.2 Animation (Free Anonymous)'},
                 {'id': 'wikimedia', 'label': 'Wikimedia Commons Open CC Video + Motion (No API Key Needed)'},
-                {'id': 'huggingface', 'label': 'Hugging Face Open-Source Video (Wan2.2, LTX-Video, CogVideoX, Mochi)'},
+                {'id': 'huggingface', 'label': 'Hugging Face AI Video (Wan 2.2 / Wan 2.1 / LTX-Video Spaces & Inference API)'},
                 {'id': 'pexels', 'label': 'Pexels & Pixabay HD Vertical Stock B-Roll'},
-                {'id': 'motion_ai', 'label': 'Instant Cinema Gradient + Voice + Karaoke Subtitles'},
+                {'id': 'motion_ai', 'label': 'Instant Cinema Gradient + Voice + Clean Subtitles'},
             ],
             'styles': [
                 {'id': 'pixar_story', 'label': '3D Pixar Storytelling (Sample-Abaa)'},

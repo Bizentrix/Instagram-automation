@@ -106,8 +106,9 @@ class SecurityAndRegressionFixTests(TestCase):
         self.assertTrue(board.get('character_sheet'))
 
         cues = _build_karaoke_subtitle_events([], 'Small quiet steps change everything', 4.0)
-        self.assertEqual(len(cues), 5)
-        self.assertEqual(cues[2]['active_idx'], 2)
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0]['words'], ['Small', 'quiet', 'steps', 'change'])
+        self.assertEqual(cues[1]['words'], ['everything'])
 
         expr = _camera_zoompan_expr('pan_right', 150, 30)
         self.assertIn('zoompan=', expr)

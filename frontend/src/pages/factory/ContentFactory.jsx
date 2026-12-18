@@ -110,6 +110,32 @@ export default function ContentFactory() {
     } catch {}
   };
 
+  const pollRef = useRef(0);
+
+  const watchProJob = async (initialJob) => {
+    let job = initialJob;
+    const myRun = ++pollRef.current;
+    for (let i = 0; i < 400; i += 1) {
+      if (!job || job.status === 'completed' || job.status === 'failed') break;
+      await new Promise((ok) => setTimeout(ok, 3000));
+      if (!mountedRef.current || pollRef.current !== myRun) return;
+      try {
+        job = await factoryService.getProVideo(job.id);
+        if (!mountedRef.current || pollRef.current !== myRun) return;
+        setActiveProJob(job);
+        setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
+      } catch {
+        // tolerate transient network poll error
+      }
+    }
+    if (!mountedRef.current || pollRef.current !== myRun) return;
+    if (job?.status === 'completed') {
+      showToast('Animated Reel MP4 ready! Review preview before posting.', 'success');
+    } else if (job?.status === 'failed') {
+      showToast(job.error || 'Video render failed.', 'error');
+    }
+  };
+
   const loadProStudio = async () => {
     try {
       const [p, v] = await Promise.all([
@@ -117,8 +143,14 @@ export default function ContentFactory() {
         factoryService.getProVideos(),
       ]);
       setProvidersInfo(p);
-      setProJobs(v.jobs || []);
-      if (!activeProJob && (v.jobs || []).length > 0) setActiveProJob(v.jobs[0]);
+      const jobs = v.jobs || [];
+      setProJobs(jobs);
+      if (!activeProJob && jobs.length > 0) {
+        setActiveProJob(jobs[0]);
+        if (!['completed', 'failed'].includes(jobs[0].status)) {
+          watchProJob(jobs[0]);
+        }
+      }
     } catch {}
   };
 
@@ -1095,13 +1127,13 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.providers || [
-                        { id: 'auto', label: 'Auto Multi-Engine (HF Wan2.2 / Flux / AI Horde / Wikimedia)' },
-                        { id: 'pollinations_flux', label: 'Free Open-Source Flux + Cinema Motion (No Key)' },
-                        { id: 'ai_horde', label: 'AI Horde Community GPUs (Free SDXL / Flux)' },
+                        { id: 'auto', label: 'Auto Multi-Engine (HF Wan 2.2 AI Video / Z-Image / FLUX / Pollinations Sana / Wikimedia)' },
+                        { id: 'pollinations_flux', label: 'Free AI Video + Keyframes (Wan 2.2 + Z-Image + Pollinations Sana)' },
+                        { id: 'ai_horde', label: 'AI Horde Community GPUs + Wan 2.2 Animation' },
                         { id: 'wikimedia', label: 'Wikimedia Commons Open CC Video (No Key)' },
-                        { id: 'huggingface', label: 'Hugging Face (Wan2.2, LTX-Video, CogVideoX, Mochi)' },
+                        { id: 'huggingface', label: 'Hugging Face AI Video (Wan 2.2 / Wan 2.1 / LTX-Video)' },
                         { id: 'pexels', label: 'Pexels & Pixabay HD Stock' },
-                        { id: 'motion_ai', label: 'Cinema Gradient + Voice + Karaoke Subtitles' },
+                        { id: 'motion_ai', label: 'Cinema Gradient + Voice + Clean Subtitles' },
                       ]).map((p) => (
                         <option key={p.id} value={p.id}>{p.label}</option>
                       ))}
@@ -1154,26 +1186,8 @@ export default function ContentFactory() {
                       });
                       setActiveProJob(job);
                       setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
-                      showToast('Rendering 60s narrated Reel in background...', 'info');
-                      for (let i = 0; i < 80; i += 1) {
-                        if (job.status === 'completed' || job.status === 'failed') break;
-                        await new Promise((ok) => setTimeout(ok, 3000));
-                        if (!mountedRef.current) return;
-                        try {
-                          job = await factoryService.getProVideo(job.id);
-                          if (!mountedRef.current) return;
-                          setActiveProJob(job);
-                          setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
-                        } catch {
-                          // tolerate transient network poll error
-                        }
-                      }
-                      if (!mountedRef.current) return;
-                      if (job.status === 'completed') {
-                        showToast('60s Reel MP4 ready! Review preview before posting.', 'success');
-                      } else if (job.status === 'failed') {
-                        showToast(job.error || 'Video render failed.', 'error');
-                      }
+                      showToast('Rendering animated AI Reel scene-by-scene in background...', 'info');
+                      await watchProJob(job);
                     } catch (e) {
                       showToast(e?.response?.data?.error || 'Could not start 60s video render.', 'error');
                     }
@@ -1332,7 +1346,17 @@ export default function ContentFactory() {
                   <button
                     key={j.id}
                     type="button"
-                    onClick={() => setActiveProJob(j)}
+                    onClick={async () => {
+                      setActiveProJob(j);
+                      try {
+                        const fresh = await factoryService.getProVideo(j.id);
+                        setActiveProJob(fresh);
+                        setProJobs((prev) => prev.map((x) => (x.id === fresh.id ? fresh : x)));
+                        if (!['completed', 'failed'].includes(fresh.status)) {
+                          watchProJob(fresh);
+                        }
+                      } catch {}
+                    }}
                     className="w-full text-left p-2 rounded-xl hover:bg-surface-container text-xs flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <span className="truncate font-medium">{j.storyboard?.title || j.topic_prompt}</span>

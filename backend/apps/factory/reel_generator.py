@@ -6,16 +6,17 @@ Next-Level Open-Source & Free Multi-Engine 60-120s AI Storytelling Reel Generato
        - Pollinations Free Open-Source LLM (`text.pollinations.ai`, zero API key needed)
        - Enriched 4-style storytelling fallback (`pixar_story`, `cinematic_doc`, `anime_studio`, `tech_modern`)
   2. Neural Voiceover (`edge-tts`) with word-level `WordBoundary` timing + event-loop-safe async runner.
-  3. Multi-Engine Open-Source Visual & Motion Cascade:
-       - Hugging Face Open-Source Video (`Wan2.2-TI2V-5B`, `LTX-Video`, `Wan2.1-T2V-14B`, `CogVideoX-5b`, `Mochi-1`)
-       - Hugging Face I2V (`Wan2.2-I2V-A14B`, `Wan2.2-TI2V-5B`) animating high-res keyframes
+  3. Multi-Engine Open-Source Visual & Animated Video Cascade:
+       - Hugging Face Open-Source Video API (`Wan2.2-TI2V-5B`, `LTX-Video`, `Wan2.1-T2V-14B`, `CogVideoX-5b`, `Mochi-1`)
+       - Hugging Face Free ZeroGPU Video Spaces (`Wan 2.2 AOTI Faster`, `Wan 2.2 14B Lightning`, `Wan 2.2 Upsampler`, `Wan 2.1 Fast`)
+       - Hugging Face Free ZeroGPU Image Spaces (`Z-Image-Turbo 9:16`, `FLUX.1-schnell`)
        - Gemini Imagen 3 / 4 & Gemini Flash Image
        - AI Horde Open-Source Community GPU Cluster (`stablehorde.net`, free anonymous access)
-       - Pollinations Free Open-Source Flux Stack (`flux`, `flux-realism`, `flux-3d`, `turbo`, no key required)
+       - Pollinations Free Open-Source Image Engine (`sana`, zero API key)
        - Pexels HD Vertical Stock (`PEXELS_API_KEY`), Pixabay Video (`PIXABAY_API_KEY`), Wikimedia Commons Open CC Video
-       - Procedural atmospheric gradient canvas + varied 2.5D camera choreography (`push_in`, `pull_out`, `pan`, `tilt`)
+       - Seamless ping-pong temporal extension for 4-5s AI video clips across 7-10s narration beats
   4. Cinema Post-Production:
-       - Active word-highlighted gold (`#F5B749`) karaoke captions on translucent frosted dark pill (`Lora-Regular`)
+       - Calm 3-4 word phrase subtitles (`Lora-Regular`, single power-word gold `#F5B749` accent) in the lower-third safe zone
        - Smooth `xfade` + `acrossfade` scene transitions
        - Procedural evolving 4-chord ambient felt-pad music score (`Am9 -> Fmaj7 -> Cmaj9 -> G6`) mixed under voice (`-14 LUFS`)
        - S3 & local storage compatible via `is_s3_storage_active()`.
@@ -34,6 +35,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import wave
@@ -208,8 +210,8 @@ def plan_60s_reel_storyboard(
     topic_clean = (topic_prompt or '').strip() or 'A quiet comeback story of consistency changing everything'
     voice_cfg = BrandVoiceSettings.objects.filter(organization=org).first()
     tone = getattr(voice_cfg, 'tone', '') or 'Warm, emotional, human-first cinematic storytelling'
-    scene_count = 8 if target_seconds <= 75 else 10
-    words_target = max(130, min(220, int(target_seconds * 2.4)))
+    scene_count = 8 if target_seconds <= 75 else (10 if target_seconds <= 100 else 12)
+    words_target = max(130, min(285, int(target_seconds * 2.4)))
     visual_style_instruction = STYLE_PRESETS.get(style) or STYLE_PRESETS['pixar_story']
 
     script_hint = f"\nAdapt or include the creator's script notes below:\n{custom_script[:1500]}\n" if custom_script.strip() else ""
@@ -264,7 +266,7 @@ Return STRICT JSON:
                             'title': (data.get('title') or topic_clean)[:180],
                             'character_sheet': char_sheet,
                             'caption': (data.get('caption') or f"{topic_clean}\n\n#Storytelling #LevelUp #Motivation #Reels").strip(),
-                            'scenes': scenes[:10],
+                            'scenes': scenes[:scene_count],
                             'generator': model_name,
                         }
             except Exception as exc:
@@ -284,7 +286,7 @@ Return STRICT JSON:
                 'title': (hf_data.get('title') or topic_clean)[:180],
                 'character_sheet': char_sheet,
                 'caption': (hf_data.get('caption') or f"{topic_clean}\n\n#Storytelling #LevelUp #Reels").strip(),
-                'scenes': scenes[:10],
+                'scenes': scenes[:scene_count],
                 'generator': hf_gen,
             }
 
@@ -302,7 +304,7 @@ Return STRICT JSON:
                     'title': (poll_data.get('title') or topic_clean)[:180],
                     'character_sheet': char_sheet,
                     'caption': (poll_data.get('caption') or f"{topic_clean}\n\n#Storytelling #Consistency #Reels").strip(),
-                    'scenes': scenes[:10],
+                    'scenes': scenes[:scene_count],
                     'generator': poll_gen,
                 }
 
@@ -359,6 +361,34 @@ Return STRICT JSON:
             'pexels_query': 'warm sunlit creative studio',
         },
         {
+            'narration': "You realize the late nights were never wasted — every quiet hour was building strength beneath the surface.",
+            'editorial_title': '',
+            'visual_prompt': f'{px}, warm cozy creative workspace at dawn with golden coffee mug and glowing notebook pages',
+            'motion_prompt': 'gentle steam rising from coffee mug, soft dawn sunlight drifting across desk',
+            'pexels_query': 'morning coffee desk sunrise',
+        },
+        {
+            'narration': "Opportunities that once felt miles away start opening up, because your craft now speaks before you even enter the room.",
+            'editorial_title': 'Proof over *promises.*',
+            'visual_prompt': f'{px}, protagonist walking proudly into a sunlit architectural gallery filled with warm inspiring faces',
+            'motion_prompt': 'confident stride forward, warm gallery bokeh lights glowing smoothly',
+            'pexels_query': 'confident person walking sunlight',
+        },
+        {
+            'narration': "And the same people who doubted your quiet season begin asking how you transformed everything so effortlessly.",
+            'editorial_title': '',
+            'visual_prompt': f'{px}, warm evening rooftop gathering with fairy lights as protagonist smiles humbly with friends',
+            'motion_prompt': 'warm laughter and swaying fairy lights, gentle camera orbit',
+            'pexels_query': 'rooftop friends warm lights',
+        },
+        {
+            'narration': "Nothing happened overnight — it happened because you refused to quit on the days nobody was clapping.",
+            'editorial_title': 'Keep showing *up.*',
+            'visual_prompt': f'{px}, wide golden horizon overlooking calm ocean waves at sunrise with silhouette looking forward',
+            'motion_prompt': 'gentle ocean breeze moving hair and soft sunrise rays shimmering',
+            'pexels_query': 'sunrise ocean horizon calm',
+        },
+        {
             'narration': "If you are in the middle of that quiet chapter right now, keep going. Share this with someone who needs that reminder today.",
             'editorial_title': 'Your chapter *is turning.*',
             'visual_prompt': f'{px}, warm golden sunrise over a peaceful balcony with protagonist looking ahead hopefully',
@@ -366,6 +396,7 @@ Return STRICT JSON:
             'pexels_query': 'sunrise balcony hopeful',
         },
     ]
+    scenes = scenes[:scene_count]
     return {
         'title': topic_clean[:180],
         'character_sheet': px,
@@ -394,9 +425,9 @@ async def _edge_tts_synthesize_scene(text: str, voice: str, out_mp3: str) -> lis
 
 def _build_karaoke_subtitle_events(words: list[dict], fallback_text: str, dur: float) -> list[dict]:
     """
-    Build active-word karaoke subtitle events:
-      each phrase displays 4-6 words and steps the active highlight (`active_idx`) cleanly
-      across words so captions feel dynamic and crisp like viral storytelling reels.
+    Build clean, uncluttered 3-4 word phrase subtitles (one steady card per phrase,
+    highlighting only the single most expressive keyword in gold `#F5B749`) so subtitles
+    stay readable and never flicker or crowd the animated character.
     """
     if not words:
         toks = (fallback_text or '').split()
@@ -409,21 +440,29 @@ def _build_karaoke_subtitle_events(words: list[dict], fallback_text: str, dur: f
         ]
 
     events = []
-    chunk_size = 5
-    for idx in range(0, len(words), chunk_size):
+    chunk_size = 4
+    n_words = len(words)
+    for idx in range(0, n_words, chunk_size):
         slice_w = words[idx:idx + chunk_size]
         phrase_tokens = [w['word'] for w in slice_w]
-        for local_i, w in enumerate(slice_w):
-            st = round(w['start'], 2)
-            en = round(slice_w[local_i + 1]['start'] if local_i + 1 < len(slice_w) else max(w['end'], st + 0.35), 2)
-            if en <= st:
-                en = round(st + 0.2, 2)
-            events.append({
-                'words': phrase_tokens,
-                'active_idx': local_i,
-                'start': st,
-                'end': en,
-            })
+        st = round(slice_w[0]['start'], 2)
+        if idx + chunk_size < n_words:
+            en = round(max(slice_w[-1]['end'], words[idx + chunk_size]['start']), 2)
+        else:
+            en = round(max(slice_w[-1]['end'] + 0.15, st + 0.6), 2)
+        if en <= st:
+            en = round(st + 0.6, 2)
+        # Pick the longest expressive word in the 4-word phrase for subtle gold accent
+        best_idx = max(
+            range(len(phrase_tokens)),
+            key=lambda i: len(re.sub(r'[^A-Za-z0-9]', '', phrase_tokens[i])),
+        )
+        events.append({
+            'words': phrase_tokens,
+            'active_idx': best_idx,
+            'start': st,
+            'end': en,
+        })
     return events
 
 
@@ -579,6 +618,246 @@ def _fetch_hf_video_or_image(prompt: str, motion_prompt: str, hf_token: str, tmp
     return None, None, ''
 
 
+_GRADIO_INFO_CACHE: dict[str, dict] = {}
+_GRADIO_INFO_LOCK = threading.Lock()
+
+HF_IMAGE_SPACES = (
+    ('hf_z_image_turbo', 'https://tongyi-mai-z-image-turbo.hf.space', '/generate', {'resolution': '720x1280 ( 9:16 )', 'steps': 8}),
+    ('hf_flux_schnell', 'https://black-forest-labs-flux-1-schnell.hf.space', '/infer', {'width': 720, 'height': 1280, 'num_inference_steps': 4, 'randomize_seed': True}),
+)
+
+HF_VIDEO_SPACES = (
+    ('hf_wan2_2_aoti', 'https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
+    ('hf_wan2_2_upsampler', 'https://upsampler-wan-2-2-14b-image-to-video.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
+    ('hf_wan2_2_lightning', 'https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5}),
+    ('hf_wan2_2_preview', 'https://r3gm-wan2-2-fp8da-aoti-preview.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
+    ('hf_wan2_1_fast', 'https://multimodalart-wan2-1-fast.hf.space', '/generate_video', {'width': 512, 'height': 896, 'duration_seconds': 3.5}),
+)
+
+
+def _gradio_headers(hf_token: str = '') -> dict[str, str]:
+    headers = {'User-Agent': img_sources.UA}
+    if (hf_token or '').strip():
+        headers['Authorization'] = f'Bearer {hf_token.strip()}'
+    return headers
+
+
+def _get_gradio_endpoint_params(host: str, endpoint: str, hf_token: str = '') -> list[dict]:
+    cache_key = f'{host}{endpoint}'
+    with _GRADIO_INFO_LOCK:
+        cached = _GRADIO_INFO_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    info_resp = requests.get(f'{host}/gradio_api/info', headers=_gradio_headers(hf_token), timeout=12)
+    if info_resp.status_code != 200:
+        return []
+    info = info_resp.json() or {}
+    params = ((info.get('named_endpoints') or {}).get(endpoint) or {}).get('parameters') or []
+    with _GRADIO_INFO_LOCK:
+        _GRADIO_INFO_CACHE[cache_key] = params
+    return params
+
+
+def _extract_gradio_media_url(obj, host: str) -> str | None:
+    """Recursively find the returned image/video URL or file path inside Gradio SSE output."""
+    if isinstance(obj, dict):
+        if isinstance(obj.get('video'), dict):
+            nested = _extract_gradio_media_url(obj['video'], host)
+            if nested:
+                return nested
+        if isinstance(obj.get('image'), dict):
+            nested = _extract_gradio_media_url(obj['image'], host)
+            if nested:
+                return nested
+        url = obj.get('url')
+        if isinstance(url, str) and url.startswith('http'):
+            return url
+        path = obj.get('path')
+        if isinstance(path, str) and path:
+            return f'{host}/gradio_api/file={path}'
+        for v in obj.values():
+            nested = _extract_gradio_media_url(v, host)
+            if nested:
+                return nested
+    elif isinstance(obj, list):
+        for item in obj:
+            nested = _extract_gradio_media_url(item, host)
+            if nested:
+                return nested
+    elif isinstance(obj, str) and obj.startswith('http'):
+        return obj
+    return None
+
+
+def _gradio_space_predict(
+    host: str,
+    endpoint: str,
+    overrides: dict,
+    *,
+    upload_image_path: str | None = None,
+    upload_param_name: str = 'input_image',
+    hf_token: str = '',
+    timeout_sec: int = 130,
+) -> str | None:
+    """Invoke a public Hugging Face ZeroGPU Gradio Space asynchronously via SSE without needing gradio_client."""
+    headers = _gradio_headers(hf_token)
+    params = _get_gradio_endpoint_params(host, endpoint, hf_token=hf_token)
+    if not params:
+        return None
+
+    uploaded_ref = None
+    if upload_image_path and os.path.exists(upload_image_path):
+        with open(upload_image_path, 'rb') as fp:
+            up = requests.post(
+                f'{host}/gradio_api/upload',
+                headers=headers,
+                files={'files': (os.path.basename(upload_image_path), fp.read(), 'image/jpeg')},
+                timeout=20,
+            )
+        if up.status_code != 200:
+            return None
+        paths = up.json() or []
+        if not paths:
+            return None
+        uploaded_ref = {'path': paths[0], 'meta': {'_type': 'gradio.FileData'}}
+
+    payload_data = []
+    for p in params:
+        pname = p.get('parameter_name') or p.get('label') or ''
+        if uploaded_ref is not None and pname == upload_param_name:
+            payload_data.append(uploaded_ref)
+        elif pname in overrides:
+            payload_data.append(overrides[pname])
+        else:
+            payload_data.append(p.get('parameter_default'))
+
+    call_resp = requests.post(
+        f'{host}/gradio_api/call{endpoint}',
+        headers={**headers, 'Content-Type': 'application/json'},
+        json={'data': payload_data},
+        timeout=20,
+    )
+    if call_resp.status_code != 200:
+        return None
+    event_id = (call_resp.json() or {}).get('event_id')
+    if not event_id:
+        return None
+
+    stream = requests.get(
+        f'{host}/gradio_api/call{endpoint}/{event_id}',
+        headers=headers,
+        stream=True,
+        timeout=timeout_sec,
+    )
+    if stream.status_code != 200:
+        return None
+    last_event = ''
+    for line in stream.iter_lines(decode_unicode=True):
+        if not line:
+            continue
+        if line.startswith('event:'):
+            last_event = line[6:].strip()
+        elif line.startswith('data:'):
+            raw_data = line[5:].strip()
+            if last_event == 'error':
+                return None
+            if last_event == 'complete':
+                parsed = json.loads(raw_data)
+                return _extract_gradio_media_url(parsed, host)
+    return None
+
+
+def _fetch_hf_space_image(prompt: str, out_jpg: str, idx: int, hf_token: str = '') -> tuple[str | None, str]:
+    """Free Hugging Face ZeroGPU Image Spaces (`Z-Image-Turbo 9:16`, `FLUX.1-schnell`) with optional HF token."""
+    clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:360]
+    if not clean_p:
+        return None, ''
+    order = [HF_IMAGE_SPACES[(idx + k) % len(HF_IMAGE_SPACES)] for k in range(len(HF_IMAGE_SPACES))]
+    for engine_name, host, endpoint, extra in order:
+        try:
+            overrides = {'prompt': clean_p, 'seed': 100 + idx, **extra}
+            media_url = _gradio_space_predict(host, endpoint, overrides, hf_token=hf_token, timeout_sec=45)
+            if media_url:
+                r = requests.get(media_url, headers=_gradio_headers(hf_token), timeout=25)
+                if r.status_code == 200 and len(r.content) > 5000:
+                    with Image.open(io.BytesIO(r.content)) as im:
+                        im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out_jpg, 'JPEG', quality=92)
+                        return out_jpg, engine_name
+        except Exception as exc:
+            logger.info('HF Image Space (%s) skipped: %s', engine_name, exc)
+    return None, ''
+
+
+def _animate_via_hf_video_spaces(
+    img_path: str,
+    motion_prompt: str,
+    visual_prompt: str,
+    hf_token: str,
+    tmpdir: str,
+    idx: int,
+) -> tuple[str | None, str]:
+    """
+    Turn any 9:16 AI keyframe into a real animated MP4 clip via Hugging Face's free
+    ZeroGPU Wan 2.2 / Wan 2.1 Spaces (plus Lightricks LTX-Video fallback).
+    """
+    if not img_path or not os.path.exists(img_path):
+        return None, ''
+    anim_prompt = re.sub(r'\s+', ' ', f'{motion_prompt or "smooth natural cinema animation, gentle character movement, blinking eyes"}, {visual_prompt[:140]}').strip(' ,')
+    order = [HF_VIDEO_SPACES[(idx + k) % len(HF_VIDEO_SPACES)] for k in range(len(HF_VIDEO_SPACES))]
+    for engine_name, host, endpoint, extra in order:
+        try:
+            overrides = {'prompt': anim_prompt[:280], 'seed': 42 + idx, **extra}
+            media_url = _gradio_space_predict(
+                host,
+                endpoint,
+                overrides,
+                upload_image_path=img_path,
+                upload_param_name='input_image',
+                hf_token=hf_token,
+                timeout_sec=120,
+            )
+            if media_url:
+                vr = requests.get(media_url, headers=_gradio_headers(hf_token), timeout=45)
+                if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
+                    vp = os.path.join(tmpdir, f'{engine_name}_{idx}.mp4')
+                    with open(vp, 'wb') as out:
+                        out.write(vr.content)
+                    return vp, engine_name
+        except Exception as exc:
+            logger.info('HF Video Space (%s) skipped: %s', engine_name, exc)
+
+    # Lightricks LTX-Video Distilled I2V / T2V Space fallback
+    try:
+        ltx_host = 'https://lightricks-ltx-video-distilled.hf.space'
+        media_url = _gradio_space_predict(
+            ltx_host,
+            '/image_to_video',
+            {
+                'prompt': anim_prompt[:260],
+                'height_ui': 896,
+                'width_ui': 512,
+                'duration_ui': 3,
+                'seed_ui': 77 + idx,
+                'randomize_seed': True,
+            },
+            upload_image_path=img_path,
+            upload_param_name='input_image_filepath',
+            hf_token=hf_token,
+            timeout_sec=120,
+        )
+        if media_url:
+            vr = requests.get(media_url, headers=_gradio_headers(hf_token), timeout=45)
+            if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
+                vp = os.path.join(tmpdir, f'hf_ltx_space_{idx}.mp4')
+                with open(vp, 'wb') as out:
+                    out.write(vr.content)
+                return vp, 'hf_ltx_video_space'
+    except Exception as exc:
+        logger.info('HF LTX-Video Space skipped: %s', exc)
+
+    return None, ''
+
+
 def _fetch_ai_horde_image(prompt: str, tmpdir: str, idx: int) -> str | None:
     """Crowdsourced Free Open-Source AI Horde GPU cluster (`stablehorde.net`, free anonymous API key)."""
     api_key = (os.getenv('AI_HORDE_API_KEY') or '0000000000').strip()
@@ -594,14 +873,14 @@ def _fetch_ai_horde_image(prompt: str, tmpdir: str, idx: int) -> str | None:
                 'nsfw': False,
                 'censor_nsfw': True,
             },
-            timeout=15,
+            timeout=12,
         )
         if submit.status_code not in (200, 202):
             return None
         gen_id = (submit.json() or {}).get('id')
         if not gen_id:
             return None
-        for _ in range(18):
+        for _ in range(8):
             time.sleep(2.5)
             chk = requests.get(f'https://stablehorde.net/api/v2/generate/check/{gen_id}', headers=headers, timeout=10).json()
             if chk.get('done'):
@@ -626,24 +905,25 @@ def _fetch_ai_horde_image(prompt: str, tmpdir: str, idx: int) -> str | None:
 
 
 def _fetch_pollinations_flux_image(prompt: str, out_jpg: str, idx: int) -> tuple[str | None, str]:
-    """Free Open-Source Pollinations Flux stack (`flux`, `flux-realism`, `flux-3d`, `turbo`) with zero API key."""
-    clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:320]
+    """Free zero-key Open-Source Pollinations Image engine (`sana` — active free model)."""
+    clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:280]
     if not clean_p:
         return None, ''
-    for pmodel in ('flux', 'flux-realism', 'flux-3d', 'turbo'):
+    for pmodel in ('sana', ''):
         try:
+            q_model = f'&model={pmodel}' if pmodel else ''
             url = (
                 f'https://image.pollinations.ai/prompt/{quote(clean_p)}'
-                f'?width=720&height=1280&nologo=true&enhance=true&model={pmodel}&seed={200 + idx}'
+                f'?width=720&height=1280&nologo=true{q_model}&seed={200 + idx}'
             )
-            r = requests.get(url, timeout=30, headers={'User-Agent': img_sources.UA})
+            r = requests.get(url, timeout=22, headers={'User-Agent': img_sources.UA})
             if r.status_code == 200 and r.content and len(r.content) > 5000:
                 with Image.open(io.BytesIO(r.content)) as im:
                     rgb = im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS)
                     rgb.save(out_jpg, 'JPEG', quality=92)
-                    return out_jpg, f'pollinations_{pmodel}'
+                    return out_jpg, f'pollinations_{pmodel or "auto"}'
         except Exception as exc:
-            logger.info('Pollinations (%s) skipped: %s', pmodel, exc)
+            logger.info('Pollinations (%s) skipped: %s', pmodel or 'auto', exc)
     return None, ''
 
 
@@ -825,11 +1105,12 @@ def _render_abaa_title_png(editorial_title: str, out_png: str) -> str:
 
 def _render_karaoke_subtitle_png(words: list[str], active_idx: int, out_png: str) -> str:
     """
-    Center-lower frosted dark pill with Lora-Regular typography and live gold (#F5B749) active-word emphasis.
+    Lower-third translucent frosted pill with clean Lora-Regular typography and
+    optional single-keyword gold (#F5B749) emphasis (minimal distraction over visuals).
     """
-    img = Image.new('RGBA', (1080, 260), (0, 0, 0, 0))
+    img = Image.new('RGBA', (1080, 220), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    font = _load_font('Lora-Regular.ttf', 44)
+    font = _load_font('Lora-Regular.ttf', 40)
     space_w = draw.textbbox((0, 0), ' ', font=font)[2]
 
     lines = []
@@ -857,14 +1138,14 @@ def _render_karaoke_subtitle_png(words: list[str], active_idx: int, out_png: str
         for ln in lines
     ]
     max_tw = max(line_widths)
-    line_h = 56
-    box_w = max_tw + 56
-    box_h = len(lines) * line_h + 28
+    line_h = 52
+    box_w = max_tw + 52
+    box_h = len(lines) * line_h + 24
     bx = (1080 - box_w) // 2
-    by = 78
-    draw.rounded_rectangle([bx, by, bx + box_w, by + box_h], radius=16, fill=(14, 15, 22, 165))
+    by = 60
+    draw.rounded_rectangle([bx, by, bx + box_w, by + box_h], radius=16, fill=(14, 15, 22, 145))
 
-    y = by + 13
+    y = by + 11
     for idx_l, ln in enumerate(lines):
         lx = (1080 - line_widths[idx_l]) // 2
         for w, is_active, w_px in ln:
@@ -979,11 +1260,11 @@ def _render_scene_video_with_captions(
     mprompt = scene.get('motion_prompt') or ''
     pquery = scene.get('pexels_query') or 'person city'
 
-    # 1. Hugging Face Open-Source Video / FLUX / CogVideoX / LTX-Video / Wan2.2
+    # 1. Hugging Face Authenticated Inference API Video / Image (if HF token configured)
     if provider in ('huggingface', 'auto') and hf_token:
         vid_src, img_src, used = _fetch_hf_video_or_image(vprompt, mprompt, hf_token, tmpdir, scene_idx)
 
-    # 2. Gemini Imagen 3/4 + Flash Image (optionally animated via HF I2V)
+    # 2. Gemini Imagen 3/4 + Flash Image
     if not vid_src and not img_src and provider in ('auto', 'huggingface'):
         img_src = _fetch_gemini_image(vprompt, tmpdir, scene_idx)
         if img_src:
@@ -994,32 +1275,55 @@ def _render_scene_video_with_captions(
                     vid_src = anim
                     used = 'gemini_hf_i2v'
 
-    # 3. Stock Video APIs (Pexels -> Pixabay -> Wikimedia Commons Open-Source Video)
+    # 3. Stock Video APIs when explicit Pexels requested or key present
     if not vid_src and not img_src and provider in ('pexels', 'auto') and pexels_key:
         vid_src = _fetch_pexels_vertical_video(pquery, pexels_key, tmpdir, scene_idx)
         if vid_src:
             used = 'pexels_video'
 
+    if not vid_src and not img_src and provider == 'pexels':
+        vid_src = _fetch_pixabay_video(pquery, tmpdir, scene_idx)
+        if vid_src:
+            used = 'pixabay_video'
+
+    # 4. Obtain crisp 9:16 AI Keyframe for ALL AI / Auto modes (HF ZeroGPU Image Spaces -> Pollinations Sana -> AI Horde)
+    if not vid_src and not img_src and provider in ('huggingface', 'auto', 'pollinations_flux', 'ai_horde'):
+        if provider == 'ai_horde':
+            img_src = _fetch_ai_horde_image(vprompt, tmpdir, scene_idx)
+            if img_src:
+                used = 'ai_horde_open'
+        if not img_src:
+            img_src, hs_used = _fetch_hf_space_image(
+                vprompt, os.path.join(tmpdir, f'hfsp_{scene_idx}.jpg'), scene_idx, hf_token=hf_token
+            )
+            if img_src:
+                used = hs_used
+        if not img_src:
+            img_src, pused = _fetch_pollinations_flux_image(
+                vprompt, os.path.join(tmpdir, f'poll_{scene_idx}.jpg'), scene_idx
+            )
+            if img_src:
+                used = pused
+        if not img_src and provider != 'ai_horde':
+            img_src = _fetch_ai_horde_image(vprompt, tmpdir, scene_idx)
+            if img_src:
+                used = 'ai_horde_open'
+
+    # 5. Animate EVERY Scene Keyframe into Real Moving AI Video (Wan 2.2 / Wan 2.1 / LTX-Video ZeroGPU Spaces)
+    if not vid_src and img_src and provider in ('auto', 'huggingface', 'pollinations_flux', 'ai_horde'):
+        anim_mp4, anim_engine = _animate_via_hf_video_spaces(
+            img_src, mprompt, vprompt, hf_token, tmpdir, scene_idx
+        )
+        if anim_mp4:
+            vid_src = anim_mp4
+            used = f'{anim_engine}+{used}' if used else anim_engine
+
+    # 6. Pixabay / Wikimedia Commons Open-Source Stock Video fallback if video animation unavailable
     if not vid_src and not img_src and provider in ('pexels', 'auto'):
         vid_src = _fetch_pixabay_video(pquery, tmpdir, scene_idx)
         if vid_src:
             used = 'pixabay_video'
 
-    # 4. Free No-Key Open-Source Pollinations Flux Stack (flux / flux-realism / flux-3d)
-    if not vid_src and not img_src and provider in ('pollinations_flux', 'auto'):
-        img_src, pused = _fetch_pollinations_flux_image(
-            vprompt, os.path.join(tmpdir, f'poll_{scene_idx}.jpg'), scene_idx
-        )
-        if img_src:
-            used = pused
-
-    # 5. Crowdsourced Open-Source AI Horde GPUs (free anonymous access)
-    if not vid_src and not img_src and provider in ('ai_horde', 'auto'):
-        img_src = _fetch_ai_horde_image(vprompt, tmpdir, scene_idx)
-        if img_src:
-            used = 'ai_horde_open'
-
-    # 6. Wikimedia Commons Open-Source CC Video Search (zero API key!)
     if not vid_src and not img_src and provider in ('wikimedia', 'auto'):
         vid_src = _fetch_wikimedia_open_video(pquery, tmpdir, scene_idx)
         if vid_src:
@@ -1039,7 +1343,7 @@ def _render_scene_video_with_captions(
         if phr.get('words'):
             png = _render_karaoke_subtitle_png(
                 phr['words'],
-                int(phr.get('active_idx', 0)),
+                int(phr.get('active_idx', -1)),
                 os.path.join(tmpdir, f'cap_{scene_idx}_{p_idx}.png'),
             )
             cap_pngs.append((png, phr['start'], phr['end']))
@@ -1055,9 +1359,30 @@ def _render_scene_video_with_captions(
     fps = 30
     total_frames = max(30, int(round(duration * fps)))
 
+    # If AI video clip is shorter than narration beat, extend seamlessly via smooth forward-reverse ping-pong
+    pingpong_src = None
+    if vid_src:
+        src_dur = _probe_duration(ffmpeg_exe, vid_src)
+        if 0.6 < src_dur < duration - 0.35:
+            pp_path = os.path.join(tmpdir, f'pp_{scene_idx}.mp4')
+            pp_cmd = [
+                ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
+                '-i', vid_src,
+                '-filter_complex',
+                '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,split[vf][vr];'
+                '[vr]reverse[vrev];[vf][vrev]concat=n=2:v=1:a=0,format=yuv420p[vpout]',
+                '-map', '[vpout]',
+                '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '18',
+                pp_path,
+            ]
+            pp_proc = subprocess.run(pp_cmd, capture_output=True, text=True, timeout=120)
+            if pp_proc.returncode == 0 and os.path.exists(pp_path) and os.path.getsize(pp_path) > 10_000:
+                pingpong_src = pp_path
+
     cmd = [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error']
     if vid_src:
-        cmd += ['-stream_loop', '-1', '-t', f'{duration:.2f}', '-i', vid_src]
+        clip_in = pingpong_src or vid_src
+        cmd += ['-stream_loop', '-1', '-t', f'{duration:.2f}', '-i', clip_in]
         base_filter = '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.05:saturation=1.08,vignette=PI/7,setsar=1,fps=30,format=yuv420p[v0]'
     else:
         cmd += ['-loop', '1', '-t', f'{duration:.2f}', '-i', img_src]
@@ -1072,16 +1397,16 @@ def _render_scene_video_with_captions(
     if title_png:
         cmd += ['-loop', '1', '-t', f'{duration:.2f}', '-i', title_png]
         next_label = f'[vt{scene_idx}]'
-        filter_parts.append(f"{last_label}[{next_in_idx}:v]overlay=0:220:shortest=1{next_label}")
+        filter_parts.append(f"{last_label}[{next_in_idx}:v]overlay=0:210:shortest=1{next_label}")
         last_label = next_label
         next_in_idx += 1
 
-    # Cap total per-scene overlay inputs for fast FFmpeg filtergraphs
-    for idx, (png, st, en) in enumerate(cap_pngs[:40]):
+    # Clean phrase-by-phrase lower-third subtitles (keeps center visual clear)
+    for idx, (png, st, en) in enumerate(cap_pngs[:20]):
         cmd += ['-loop', '1', '-t', f'{duration:.2f}', '-i', png]
         next_label = f'[vc_{scene_idx}_{idx}]'
         filter_parts.append(
-            f"{last_label}[{next_in_idx}:v]overlay=0:1040:enable='between(t,{st:.2f},{en:.2f})':shortest=1{next_label}"
+            f"{last_label}[{next_in_idx}:v]overlay=0:1380:enable='between(t,{st:.2f},{en:.2f})':shortest=1{next_label}"
         )
         last_label = next_label
         next_in_idx += 1
@@ -1175,13 +1500,16 @@ def generate_60s_reel_job(job) -> MediaAsset:
             scene_audio.append((dur, phrases, amp3))
 
         job.status = 'rendering_scenes'
-        job.progress_pct = 58
-        job.step_label = f'Generating {len(scenes)} animated vertical scenes across open-source AI engines...'
+        job.progress_pct = 50
+        job.step_label = f'Generating {len(scenes)} animated AI video scenes (Wan 2.2 / Z-Image / FLUX)...'
         job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
+
+        progress_lock = threading.Lock()
+        done_scenes = {'count': 0}
 
         def _render_one(idx):
             dur, phrases, amp3 = scene_audio[idx]
-            return _render_scene_video_with_captions(
+            clip_path, eng_used = _render_scene_video_with_captions(
                 scene_idx=idx,
                 scene=scenes[idx],
                 duration=dur,
@@ -1194,6 +1522,17 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 tmpdir=tmpdir,
                 org_name=org.name,
             )
+            with progress_lock:
+                done_scenes['count'] += 1
+                n_done = done_scenes['count']
+                pct = 50 + int((n_done / max(1, len(scenes))) * 35)
+                job.progress_pct = min(85, pct)
+                job.step_label = f'Animated Scene {n_done}/{len(scenes)} ({eng_used})...'
+                try:
+                    job.save(update_fields=['progress_pct', 'step_label', 'updated_at'])
+                except Exception:
+                    pass
+            return clip_path, eng_used
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             rendered = list(pool.map(_render_one, range(len(scenes))))
