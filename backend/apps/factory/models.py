@@ -211,6 +211,7 @@ class VideoRenderJob(models.Model):
     )
     topic_prompt = models.CharField(max_length=500)
     provider = models.CharField(max_length=32, default='auto')  # auto | huggingface | pexels | motion_ai
+    style = models.CharField(max_length=32, default='pixar_story')  # pixar_story | tech_modern
     voice = models.CharField(max_length=64, default='en-US-AndrewNeural')
     target_seconds = models.PositiveSmallIntegerField(default=60)
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='queued', db_index=True)

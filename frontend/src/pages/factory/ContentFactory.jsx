@@ -55,9 +55,10 @@ export default function ContentFactory() {
   const [pexelsKeyInput, setPexelsKeyInput] = useState('');
   const [savingProviders, setSavingProviders] = useState(false);
   const [proTopic, setProTopic] = useState('');
+  const [proStyle, setProStyle] = useState('pixar_story');
   const [proVoice, setProVoice] = useState('en-US-AndrewNeural');
   const [proProvider, setProProvider] = useState('auto');
-  const [proTargetSec, setProTargetSec] = useState(60);
+  const [proTargetSec, setProTargetSec] = useState(65);
   const [proJobs, setProJobs] = useState([]);
   const [activeProJob, setActiveProJob] = useState(null);
   const [proSubmittingId, setProSubmittingId] = useState(null);
@@ -1057,7 +1058,18 @@ export default function ContentFactory() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Story Visual Style</label>
+                    <select
+                      value={proStyle}
+                      onChange={(e) => setProStyle(e.target.value)}
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                    >
+                      <option value="pixar_story">3D Pixar Storytelling (Sample-Abaa)</option>
+                      <option value="tech_modern">Tech &amp; Business Documentary</option>
+                    </select>
+                  </div>
                   <div>
                     <label className="text-xs font-semibold text-on-surface-variant">Visual Source</label>
                     <select
@@ -1066,10 +1078,10 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.providers || [
-                        { id: 'auto', label: 'Auto Best (HF -> Pexels -> Motion AI)' },
-                        { id: 'huggingface', label: 'Hugging Face (Wan2.2 / FLUX)' },
+                        { id: 'auto', label: 'Auto Best (HF -> Gemini Imagen -> Pexels)' },
+                        { id: 'huggingface', label: 'Hugging Face (FLUX + Wan2.2 I2V)' },
                         { id: 'pexels', label: 'Pexels HD Vertical Stock' },
-                        { id: 'motion_ai', label: 'Built-in AI Motion + Voice' },
+                        { id: 'motion_ai', label: 'Gemini Imagen + Motion AI' },
                       ]).map((p) => (
                         <option key={p.id} value={p.id}>{p.label}</option>
                       ))}
@@ -1101,9 +1113,9 @@ export default function ContentFactory() {
                       onChange={(e) => setProTargetSec(Number(e.target.value))}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
-                      <option value={45}>~45 seconds</option>
-                      <option value={60}>~60 seconds (1 min)</option>
-                      <option value={75}>~75 seconds</option>
+                      <option value={65}>~65 seconds (1 min+)</option>
+                      <option value={90}>~90 seconds (1.5 min)</option>
+                      <option value={115}>~115 seconds (~2 min)</option>
                     </select>
                   </div>
                 </div>
@@ -1115,6 +1127,7 @@ export default function ContentFactory() {
                     try {
                       let job = await factoryService.generateProVideo({
                         topic: proTopic.trim(),
+                        style: proStyle,
                         provider: proProvider,
                         voice: proVoice,
                         target_seconds: proTargetSec,

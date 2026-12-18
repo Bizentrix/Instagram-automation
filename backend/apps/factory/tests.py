@@ -297,9 +297,16 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         self.assertEqual(vres.status_code, status.HTTP_201_CREATED)
         self.assertTrue(mgen.called)
 
-        from .reel_generator import plan_60s_reel_storyboard
+        from .reel_generator import _render_abaa_subtitle_png, _render_abaa_title_png, plan_60s_reel_storyboard
+        import tempfile, os
         with patch('apps.factory.reel_generator._gemini_configured', return_value=False):
-            board = plan_60s_reel_storyboard(self.org, 'AI Automation Workflows')
-        self.assertEqual(len(board['scenes']), 7)
+            board = plan_60s_reel_storyboard(self.org, 'AI Automation Workflows', style='pixar_story')
+        self.assertEqual(len(board['scenes']), 8)
         total_words = sum(len(s['narration'].split()) for s in board['scenes'])
-        self.assertGreater(total_words, 110)
+        self.assertGreater(total_words, 120)
+        self.assertIn('3D Pixar', board['scenes'][0]['visual_prompt'])
+        with tempfile.TemporaryDirectory() as td:
+            tpng = _render_abaa_title_png('Ten *long* years.', os.path.join(td, 't.png'))
+            spng = _render_abaa_subtitle_png('Sometimes life changes quietly.', os.path.join(td, 's.png'))
+            self.assertTrue(os.path.getsize(tpng) > 500)
+            self.assertTrue(os.path.getsize(spng) > 500)

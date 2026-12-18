@@ -528,11 +528,14 @@ class ProVideoListCreateView(views.APIView):
         provider = (d.get('provider') or 'auto').strip()
         if provider not in ('auto', 'huggingface', 'pexels', 'motion_ai'):
             provider = 'auto'
+        style = (d.get('style') or 'pixar_story').strip()
+        if style not in ('pixar_story', 'tech_modern'):
+            style = 'pixar_story'
         voice = (d.get('voice') or 'en-US-AndrewNeural').strip()
         try:
-            target_sec = max(30, min(int(d.get('target_seconds') or 60), 90))
+            target_sec = max(30, min(int(d.get('target_seconds') or 65), 120))
         except (TypeError, ValueError):
-            target_sec = 60
+            target_sec = 65
 
         job = VideoRenderJob.objects.create(
             organization=org,
@@ -540,6 +543,7 @@ class ProVideoListCreateView(views.APIView):
             pipeline_item=pipeline_item,
             topic_prompt=topic[:500],
             provider=provider,
+            style=style,
             voice=voice[:64],
             target_seconds=target_sec,
             status='queued',
