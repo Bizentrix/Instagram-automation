@@ -9,8 +9,11 @@ from .views import (
     PipelineItemListView,
     PipelineQCView,
     PipelineSubmitApprovalView,
+    ProVideoDetailView,
+    ProVideoListCreateView,
     TrendRadarView,
     TrendTopicActionView,
+    VideoProvidersView,
     VoiceSampleScriptsView,
     WeeklyLearningLoopView,
 )
@@ -28,4 +31,7 @@ urlpatterns = [
     path('lessons/<int:pk>/', ContentLessonDetailView.as_view(), name='factory_lesson_detail'),
     path('weekly-loop/', WeeklyLearningLoopView.as_view(), name='factory_weekly_loop'),
     path('voice-samples/', VoiceSampleScriptsView.as_view(), name='factory_voice_samples'),
+    path('providers/', VideoProvidersView.as_view(), name='factory_video_providers'),
+    path('videos/', ProVideoListCreateView.as_view(), name='factory_videos'),
+    path('videos/<int:pk>/', ProVideoDetailView.as_view(), name='factory_video_detail'),
 ]

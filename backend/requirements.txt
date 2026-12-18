@@ -16,6 +16,8 @@ whitenoise>=6.7.0
 # Production web server (works on Windows and Linux): see README "Run in production"
 waitress>=3.0.0
 imageio-ffmpeg>=0.5.1
+edge-tts>=7.0.0
+huggingface-hub>=0.29.0
 # Optional production media backends
 django-storages>=1.14.0
 boto3>=1.35.0

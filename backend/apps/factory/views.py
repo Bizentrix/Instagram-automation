@@ -13,12 +13,14 @@ from apps.content.models import MediaAsset
 from apps.scheduling.services import create_post_and_dispatch
 
 from .learning_service import run_weekly_learning_loop
-from .models import ContentLesson, ContentPipelineItem, TrendTopic, WeeklyPerformanceSnapshot
+from .models import ContentLesson, ContentPipelineItem, TrendTopic, VideoRenderJob, WeeklyPerformanceSnapshot
+from .reel_generator import AVAILABLE_VOICES, generate_60s_reel_job
 from .script_service import generate_reel_script
 from .serializers import (
     ContentLessonSerializer,
     ContentPipelineItemSerializer,
     TrendTopicSerializer,
+    VideoRenderJobSerializer,
     WeeklyPerformanceSnapshotSerializer,
 )
 from .trend_service import _is_valid_http_url, refresh_trends_for_org
@@ -443,3 +445,123 @@ class VoiceSampleScriptsView(views.APIView):
             'target_audience': voice.target_audience,
             'cta_style': voice.cta_style,
         })
+
+
+class VideoProvidersView(views.APIView):
+    """GET/PUT /api/factory/providers/ - check/configure Hugging Face & Pexels keys + voices."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _payload(self, org, user):
+        return {
+            'hf_configured': bool(org.get_hf_token()),
+            'pexels_configured': bool(org.get_pexels_api_key()),
+            'can_edit': is_workspace_admin(user),
+            'voices': AVAILABLE_VOICES,
+            'providers': [
+                {'id': 'auto', 'label': 'Auto Best (Hugging Face -> Pexels HD -> Motion AI)'},
+                {'id': 'huggingface', 'label': 'Hugging Face Video / FLUX (requires HF Token)'},
+                {'id': 'pexels', 'label': 'Pexels HD Vertical B-Roll (free Pexels Key)'},
+                {'id': 'motion_ai', 'label': 'Built-in AI Motion + Voice + Captions (no extra key)'},
+            ],
+        }
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        return Response(self._payload(org, request.user))
+
+    def put(self, request):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can save provider keys.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        org = resolve_user_organization(request.user)
+        d = request.data
+        updated = []
+        if 'hf_token' in d:
+            org.set_hf_token(d.get('hf_token') or '')
+            updated.append('hf_token')
+        if 'pexels_api_key' in d:
+            org.set_pexels_api_key(d.get('pexels_api_key') or '')
+            updated.append('pexels_api_key')
+        if updated:
+            org.save(update_fields=updated + ['updated_at'])
+        return Response(self._payload(org, request.user))
+
+
+def _execute_video_render_job(job_id: int):
+    close_old_connections()
+    try:
+        job = VideoRenderJob.objects.select_related('organization', 'created_by', 'pipeline_item').get(pk=job_id)
+        generate_60s_reel_job(job)
+    except Exception as exc:  # noqa: BLE001
+        VideoRenderJob.objects.filter(pk=job_id).update(
+            status='failed',
+            error=str(exc)[:1000],
+            step_label='Render failed',
+        )
+    finally:
+        close_old_connections()
+
+
+class ProVideoListCreateView(views.APIView):
+    """GET / POST /api/factory/videos/ -> list or launch a 60s narrated + captioned Reel render."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        jobs = VideoRenderJob.objects.filter(organization=org).select_related('output_media')[:20]
+        return Response({'jobs': VideoRenderJobSerializer(jobs, many=True, context={'request': request}).data})
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        d = request.data
+        topic = str(d.get('topic') or d.get('topic_prompt') or '').strip()
+        pipeline_item = None
+        pid = d.get('pipeline_item_id')
+        if pid:
+            pipeline_item = ContentPipelineItem.objects.filter(pk=pid, organization=org).first()
+            if pipeline_item and not topic:
+                topic = pipeline_item.title
+        if not topic:
+            return Response({'error': 'Enter a topic or prompt for your 60-second Reel.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        provider = (d.get('provider') or 'auto').strip()
+        if provider not in ('auto', 'huggingface', 'pexels', 'motion_ai'):
+            provider = 'auto'
+        voice = (d.get('voice') or 'en-US-AndrewNeural').strip()
+        try:
+            target_sec = max(30, min(int(d.get('target_seconds') or 60), 90))
+        except (TypeError, ValueError):
+            target_sec = 60
+
+        job = VideoRenderJob.objects.create(
+            organization=org,
+            created_by=request.user,
+            pipeline_item=pipeline_item,
+            topic_prompt=topic[:500],
+            provider=provider,
+            voice=voice[:64],
+            target_seconds=target_sec,
+            status='queued',
+            progress_pct=5,
+            step_label='Queued 60s Reel render...',
+        )
+        if _run_inline():
+            _execute_video_render_job(job.id)
+            job.refresh_from_db()
+            return Response(VideoRenderJobSerializer(job, context={'request': request}).data, status=status.HTTP_201_CREATED)
+
+        threading.Thread(target=_execute_video_render_job, args=(job.id,), daemon=True).start()
+        return Response(VideoRenderJobSerializer(job, context={'request': request}).data, status=status.HTTP_202_ACCEPTED)
+
+
+class ProVideoDetailView(views.APIView):
+    """GET /api/factory/videos/<pk>/ -> poll progress & final MP4."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        org = resolve_user_organization(request.user)
+        job = VideoRenderJob.objects.filter(pk=pk, organization=org).select_related('output_media').first()
+        if not job:
+            return Response({'error': 'Render job not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(VideoRenderJobSerializer(job, context={'request': request}).data)

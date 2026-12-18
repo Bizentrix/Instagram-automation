@@ -47,6 +47,13 @@ const factoryService = {
   toggleLesson: (id, isActive) => api.patch(`/api/factory/lessons/${id}/`, { is_active: isActive }).then((r) => r.data),
   addLesson: (data) => api.post('/api/factory/lessons/', data).then((r) => r.data),
   deleteLesson: (id) => api.delete(`/api/factory/lessons/${id}/`),
+
+  // Pro 60s AI Video Studio & Providers (Hugging Face / Pexels / Voice + Subtitles)
+  getVideoProviders: () => api.get('/api/factory/providers/').then((r) => r.data),
+  saveVideoProviders: (data) => api.put('/api/factory/providers/', data).then((r) => r.data),
+  getProVideos: () => api.get('/api/factory/videos/').then((r) => r.data),
+  generateProVideo: (data) => api.post('/api/factory/videos/', data).then((r) => r.data),
+  getProVideo: (id) => api.get(`/api/factory/videos/${id}/`).then((r) => r.data),
 };
 
 export default factoryService;

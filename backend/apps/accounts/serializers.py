@@ -57,9 +57,18 @@ class BrandVoiceSettingsSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 class OrganizationSerializer(serializers.ModelSerializer):
+    hf_configured = serializers.SerializerMethodField()
+    pexels_configured = serializers.SerializerMethodField()
+
     class Meta:
         model = Organization
-        fields = '__all__'
+        exclude = ('hf_token', 'pexels_api_key')
+
+    def get_hf_configured(self, obj):
+        return bool(obj.get_hf_token())
+
+    def get_pexels_configured(self, obj):
+        return bool(obj.get_pexels_api_key())
 
 class RegisterSerializer(serializers.Serializer):
     fullName = serializers.CharField(required=True)

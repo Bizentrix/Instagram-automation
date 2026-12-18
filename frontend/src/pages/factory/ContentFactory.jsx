@@ -49,6 +49,20 @@ export default function ContentFactory() {
   const [runningWeekly, setRunningWeekly] = useState(false);
   const [newLessonText, setNewLessonText] = useState('');
 
+  // Pro 60s AI Video Studio (Hugging Face / Pexels / Voice + Subtitles)
+  const [providersInfo, setProvidersInfo] = useState(null);
+  const [hfTokenInput, setHfTokenInput] = useState('');
+  const [pexelsKeyInput, setPexelsKeyInput] = useState('');
+  const [savingProviders, setSavingProviders] = useState(false);
+  const [proTopic, setProTopic] = useState('');
+  const [proVoice, setProVoice] = useState('en-US-AndrewNeural');
+  const [proProvider, setProProvider] = useState('auto');
+  const [proTargetSec, setProTargetSec] = useState(60);
+  const [proJobs, setProJobs] = useState([]);
+  const [activeProJob, setActiveProJob] = useState(null);
+  const [proSubmittingId, setProSubmittingId] = useState(null);
+  const [proTargetAccounts, setProTargetAccounts] = useState([]);
+
   const loadPipeline = async () => {
     setLoadingItems(true);
     try {
@@ -90,11 +104,24 @@ export default function ContentFactory() {
     } catch {}
   };
 
+  const loadProStudio = async () => {
+    try {
+      const [p, v] = await Promise.all([
+        factoryService.getVideoProviders(),
+        factoryService.getProVideos(),
+      ]);
+      setProvidersInfo(p);
+      setProJobs(v.jobs || []);
+      if (!activeProJob && (v.jobs || []).length > 0) setActiveProJob(v.jobs[0]);
+    } catch {}
+  };
+
   useEffect(() => {
     loadPipeline();
     loadTrends();
     loadVoice();
     loadWeekly();
+    loadProStudio();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -360,6 +387,7 @@ export default function ContentFactory() {
       <div className="flex flex-wrap gap-2 border-b border-outline-variant/30 pb-2">
         {[
           { id: 'pipeline', label: 'Pipeline Kanban', icon: 'view_kanban' },
+          { id: 'video_studio', label: '60s AI Video Studio', icon: 'movie_edit' },
           { id: 'trends', label: 'Room 1: Trend Radar', icon: 'trending_up' },
           { id: 'voice', label: 'Voice & Sample Scripts', icon: 'record_voice_over' },
           { id: 'weekly', label: 'Room 7: Weekly Learning Loop', icon: 'psychology' },
@@ -999,6 +1027,281 @@ export default function ContentFactory() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: PRO 60s AI VIDEO STUDIO */}
+      {tab === 'video_studio' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 space-y-4">
+            <div className="p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-on-surface flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary">movie_edit</span>
+                  60-Second Narrated AI Reel Studio
+                </h2>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  Writes a 7-scene ~60s script, records natural AI voiceover + word-timed subtitles, and builds 1080×1920 motion scenes using Hugging Face, Pexels HD B-Roll, or built-in Motion AI.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-semibold text-on-surface-variant">Topic or Reel Prompt</label>
+                  <textarea
+                    rows={3}
+                    value={proTopic}
+                    onChange={(e) => setProTopic(e.target.value)}
+                    placeholder="e.g. 5 AI tools that save software founders 10 hours a week in 2026"
+                    className="w-full mt-1 p-3 rounded-xl bg-surface-container text-sm border border-outline-variant/30"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Visual Source</label>
+                    <select
+                      value={proProvider}
+                      onChange={(e) => setProProvider(e.target.value)}
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                    >
+                      {(providersInfo?.providers || [
+                        { id: 'auto', label: 'Auto Best (HF -> Pexels -> Motion AI)' },
+                        { id: 'huggingface', label: 'Hugging Face (Wan2.2 / FLUX)' },
+                        { id: 'pexels', label: 'Pexels HD Vertical Stock' },
+                        { id: 'motion_ai', label: 'Built-in AI Motion + Voice' },
+                      ]).map((p) => (
+                        <option key={p.id} value={p.id}>{p.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Narrator Voice</label>
+                    <select
+                      value={proVoice}
+                      onChange={(e) => setProVoice(e.target.value)}
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                    >
+                      {(providersInfo?.voices || [
+                        { id: 'en-US-AndrewNeural', label: 'Andrew (US Male)' },
+                        { id: 'en-IN-PrabhatNeural', label: 'Prabhat (India Male)' },
+                        { id: 'en-IN-NeerjaNeural', label: 'Neerja (India Female)' },
+                        { id: 'en-US-AvaNeural', label: 'Ava (US Female)' },
+                      ]).map((v) => (
+                        <option key={v.id} value={v.id}>{v.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Target Length</label>
+                    <select
+                      value={proTargetSec}
+                      onChange={(e) => setProTargetSec(Number(e.target.value))}
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                    >
+                      <option value={45}>~45 seconds</option>
+                      <option value={60}>~60 seconds (1 min)</option>
+                      <option value={75}>~75 seconds</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!proTopic.trim() || (activeProJob && !['completed', 'failed'].includes(activeProJob.status))}
+                  onClick={async () => {
+                    try {
+                      let job = await factoryService.generateProVideo({
+                        topic: proTopic.trim(),
+                        provider: proProvider,
+                        voice: proVoice,
+                        target_seconds: proTargetSec,
+                      });
+                      setActiveProJob(job);
+                      setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
+                      showToast('Rendering 60s narrated Reel in background...', 'info');
+                      for (let i = 0; i < 80; i += 1) {
+                        if (job.status === 'completed' || job.status === 'failed') break;
+                        await new Promise((ok) => setTimeout(ok, 3000));
+                        job = await factoryService.getProVideo(job.id);
+                        setActiveProJob(job);
+                        setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
+                      }
+                      if (job.status === 'completed') {
+                        showToast('60s Reel MP4 ready! Review preview before posting.', 'success');
+                      } else if (job.status === 'failed') {
+                        showToast(job.error || 'Video render failed.', 'error');
+                      }
+                    } catch (e) {
+                      showToast(e?.response?.data?.error || 'Could not start 60s video render.', 'error');
+                    }
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-primary to-fuchsia-600 text-white text-sm font-bold cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-[20px]">auto_awesome</span>
+                  Generate 60s Narrated Reel
+                </button>
+              </div>
+            </div>
+
+            {/* Provider Credentials Panel */}
+            <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-on-surface">Connect Hugging Face &amp; Pexels Video Providers</h3>
+                <div className="flex gap-1.5 text-[11px] font-bold">
+                  <span className={`px-2 py-0.5 rounded-full ${providersInfo?.hf_configured ? 'bg-emerald-500/15 text-emerald-700' : 'bg-surface-container text-on-surface-variant'}`}>
+                    HF: {providersInfo?.hf_configured ? 'Connected' : 'Not set'}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full ${providersInfo?.pexels_configured ? 'bg-emerald-500/15 text-emerald-700' : 'bg-surface-container text-on-surface-variant'}`}>
+                    Pexels: {providersInfo?.pexels_configured ? 'Connected' : 'Not set'}
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="password"
+                  value={hfTokenInput}
+                  onChange={(e) => setHfTokenInput(e.target.value)}
+                  placeholder="Hugging Face Token (hf_... with Inference Providers)"
+                  className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                />
+                <input
+                  type="password"
+                  value={pexelsKeyInput}
+                  onChange={(e) => setPexelsKeyInput(e.target.value)}
+                  placeholder="Pexels Free Video API Key (HD vertical stock)"
+                  className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={savingProviders || !providersInfo?.can_edit}
+                onClick={async () => {
+                  setSavingProviders(true);
+                  try {
+                    const body = {};
+                    if (hfTokenInput.trim()) body.hf_token = hfTokenInput.trim();
+                    if (pexelsKeyInput.trim()) body.pexels_api_key = pexelsKeyInput.trim();
+                    const res = await factoryService.saveVideoProviders(body);
+                    setProvidersInfo(res);
+                    setHfTokenInput('');
+                    setPexelsKeyInput('');
+                    showToast('Video provider keys saved securely.', 'success');
+                  } catch (e) {
+                    showToast(e?.response?.data?.error || 'Could not save keys.', 'error');
+                  } finally {
+                    setSavingProviders(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-surface-container-highest text-xs font-bold text-on-surface cursor-pointer disabled:opacity-50"
+              >
+                {savingProviders ? 'Saving...' : 'Save Provider Keys'}
+              </button>
+            </div>
+          </div>
+
+          {/* Right Column: Live Render Preview & Queue to Approvals */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="p-5 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-3">
+              <h3 className="text-sm font-bold text-on-surface">Preview &amp; Send to Approvals</h3>
+              {!activeProJob ? (
+                <p className="text-xs text-on-surface-variant py-8 text-center">
+                  Generate a 60-second Reel on the left to watch it here before publishing.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-on-surface truncate">{activeProJob.storyboard?.title || activeProJob.topic_prompt}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary font-bold">{activeProJob.progress_pct}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-surface-container overflow-hidden">
+                    <div className="h-full bg-primary transition-all" style={{ width: `${activeProJob.progress_pct || 0}%` }} />
+                  </div>
+                  <p className="text-xs text-on-surface-variant">{activeProJob.step_label}</p>
+                  {activeProJob.error && (
+                    <p className="text-xs text-error bg-error/10 p-2.5 rounded-xl">{activeProJob.error}</p>
+                  )}
+
+                  {activeProJob.output_media_detail?.file_url && (
+                    <>
+                      <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-80 mx-auto">
+                        <video src={activeProJob.output_media_detail.file_url} controls className="w-full h-full object-contain" />
+                      </div>
+                      <p className="text-[11px] text-on-surface-variant">
+                        Duration: <strong>{activeProJob.output_media_detail.duration || '~60s'}</strong> · {activeProJob.output_media_detail.dimensions}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {accounts.map((acc) => {
+                          const on = proTargetAccounts.includes(acc.id);
+                          return (
+                            <button
+                              key={acc.id}
+                              type="button"
+                              onClick={() =>
+                                setProTargetAccounts((prev) => (on ? prev.filter((x) => x !== acc.id) : [...prev, acc.id]))
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border ${
+                                on ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container border-outline-variant/40'
+                              }`}
+                            >
+                              {acc.platform}: @{String(acc.username || '').replace(/^@/, '')}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={proSubmittingId === activeProJob.id || proTargetAccounts.length === 0}
+                        onClick={async () => {
+                          setProSubmittingId(activeProJob.id);
+                          try {
+                            await api.post('/api/posts/', {
+                              mode: 'schedule',
+                              dispatch_type: 'queue',
+                              submit_for_approval: true,
+                              title: (activeProJob.storyboard?.title || activeProJob.topic_prompt).slice(0, 100),
+                              caption: activeProJob.storyboard?.caption || activeProJob.topic_prompt,
+                              format_type: 'reel',
+                              media_id: activeProJob.output_media_detail.id,
+                              account_ids: proTargetAccounts,
+                            });
+                            if (refreshSummary) refreshSummary();
+                            showToast('Sent to Approvals Queue (Needs Your OK before posting)!', 'success');
+                          } catch (e) {
+                            showToast(e?.response?.data?.error || 'Could not queue for approval.', 'error');
+                          } finally {
+                            setProSubmittingId(null);
+                          }
+                        }}
+                        className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                      >
+                        {proSubmittingId === activeProJob.id ? 'Queuing...' : 'Send to Approvals Queue (Needs Your OK)'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {proJobs.length > 1 && (
+              <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-2">
+                <p className="text-xs font-bold text-on-surface-variant">Recent 60s Renders</p>
+                {proJobs.slice(0, 5).map((j) => (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => setActiveProJob(j)}
+                    className="w-full text-left p-2 rounded-xl hover:bg-surface-container text-xs flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="truncate font-medium">{j.storyboard?.title || j.topic_prompt}</span>
+                    <span className="text-[10.5px] font-bold uppercase text-primary">{j.status}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

@@ -267,3 +267,39 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         self.assertIsNotNone(live['promoted_lesson'])
         self.assertTrue(live['promoted_lesson']['is_active'])
         self.assertTrue(ContentLesson.objects.filter(organization=self.org, is_active=True).exists())
+
+    def test_video_provider_keys_and_60s_reel_storyboard(self):
+        # Save HF + Pexels keys as admin and confirm encrypted storage + non-leakage
+        res = self.client.put('/api/factory/providers/', {
+            'hf_token': 'hf_secret_123456',
+            'pexels_api_key': 'pexels_secret_987',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data['hf_configured'])
+        self.assertTrue(res.data['pexels_configured'])
+        self.assertNotIn('hf_secret_123456', str(res.data))
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.get_hf_token(), 'hf_secret_123456')
+        self.assertEqual(self.org.get_pexels_api_key(), 'pexels_secret_987')
+
+        # Trigger 60s reel job with mocked render pipeline returning MediaAsset
+        vid_asset = MediaAsset.objects.create(
+            organization=self.org, uploaded_by=self.admin, filename='pro_60s.mp4',
+            file_type='video', duration='1:00', duration_seconds=60.0, source='pro_reel',
+        )
+        with patch('apps.factory.views.generate_60s_reel_job', return_value=vid_asset) as mgen:
+            vres = self.client.post('/api/factory/videos/', {
+                'topic': '5 AI Workflows for Founders',
+                'provider': 'auto',
+                'voice': 'en-US-AndrewNeural',
+                'target_seconds': 60,
+            }, format='json')
+        self.assertEqual(vres.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(mgen.called)
+
+        from .reel_generator import plan_60s_reel_storyboard
+        with patch('apps.factory.reel_generator._gemini_configured', return_value=False):
+            board = plan_60s_reel_storyboard(self.org, 'AI Automation Workflows')
+        self.assertEqual(len(board['scenes']), 7)
+        total_words = sum(len(s['narration'].split()) for s in board['scenes'])
+        self.assertGreater(total_words, 110)

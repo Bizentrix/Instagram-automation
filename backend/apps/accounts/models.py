@@ -14,6 +14,8 @@ class Organization(models.Model):
     max_posts_per_day = models.PositiveIntegerField(default=2)
     quiet_hours_start = models.PositiveSmallIntegerField(default=23)
     quiet_hours_end = models.PositiveSmallIntegerField(default=7)
+    hf_token = models.TextField(blank=True, default='')
+    pexels_api_key = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -21,6 +23,42 @@ class Organization(models.Model):
         indexes = [
             models.Index(fields=['slug']),
         ]
+
+    def set_hf_token(self, token: str):
+        from apps.social_accounts.crypto import encrypt_token
+        t = (token or '').strip()
+        self.hf_token = encrypt_token(t) if t else ''
+
+    def get_hf_token(self) -> str:
+        from django.conf import settings as dj_settings
+        from apps.social_accounts.crypto import decrypt_token
+        if self.hf_token:
+            val = decrypt_token(self.hf_token)
+            if val:
+                return val
+        return (getattr(dj_settings, 'HF_TOKEN', '') or '').strip()
+
+    def set_pexels_api_key(self, key: str):
+        from apps.social_accounts.crypto import encrypt_token
+        k = (key or '').strip()
+        self.pexels_api_key = encrypt_token(k) if k else ''
+
+    def get_pexels_api_key(self) -> str:
+        from django.conf import settings as dj_settings
+        from apps.social_accounts.crypto import decrypt_token
+        if self.pexels_api_key:
+            val = decrypt_token(self.pexels_api_key)
+            if val:
+                return val
+        return (getattr(dj_settings, 'PEXELS_API_KEY', '') or '').strip()
+
+    def save(self, *args, **kwargs):
+        from apps.social_accounts.crypto import encrypt_token
+        if self.hf_token and not self.hf_token.startswith('enc::'):
+            self.hf_token = encrypt_token(self.hf_token)
+        if self.pexels_api_key and not self.pexels_api_key.startswith('enc::'):
+            self.pexels_api_key = encrypt_token(self.pexels_api_key)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name

@@ -191,3 +191,41 @@ class WeeklyPerformanceSnapshot(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class VideoRenderJob(models.Model):
+    """Background 60s AI Reel rendering job (Gemini script + edge-tts voice + HF/Pexels/Motion B-roll + subtitles)."""
+    STATUS_CHOICES = (
+        ('queued', 'Queued'),
+        ('scripting', 'Writing 60s Script'),
+        ('voicing', 'Recording AI Voiceover'),
+        ('rendering_scenes', 'Generating Scene Clips'),
+        ('assembling', 'Burning Captions & Assembling MP4'),
+        ('completed', 'Completed'),
+        ('failed', 'Failed'),
+    )
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='video_render_jobs')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    pipeline_item = models.ForeignKey(
+        ContentPipelineItem, on_delete=models.SET_NULL, null=True, blank=True, related_name='render_jobs'
+    )
+    topic_prompt = models.CharField(max_length=500)
+    provider = models.CharField(max_length=32, default='auto')  # auto | huggingface | pexels | motion_ai
+    voice = models.CharField(max_length=64, default='en-US-AndrewNeural')
+    target_seconds = models.PositiveSmallIntegerField(default=60)
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='queued', db_index=True)
+    progress_pct = models.PositiveSmallIntegerField(default=0)
+    step_label = models.CharField(max_length=200, blank=True, default='Queued...')
+    error = models.TextField(blank=True, default='')
+    storyboard = models.JSONField(default=dict, blank=True)
+    output_media = models.ForeignKey(
+        MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='video_render_jobs'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['organization', '-created_at']),
+        ]

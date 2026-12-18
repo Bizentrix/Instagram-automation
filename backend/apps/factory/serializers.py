@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from apps.content.serializers import MediaAssetSerializer
-from .models import ContentLesson, ContentPipelineItem, TrendTopic, WeeklyPerformanceSnapshot
+from .models import ContentLesson, ContentPipelineItem, TrendTopic, VideoRenderJob, WeeklyPerformanceSnapshot
 
 
 class TrendTopicSerializer(serializers.ModelSerializer):
@@ -38,3 +38,12 @@ class WeeklyPerformanceSnapshotSerializer(serializers.ModelSerializer):
     class Meta:
         model = WeeklyPerformanceSnapshot
         fields = '__all__'
+
+
+class VideoRenderJobSerializer(serializers.ModelSerializer):
+    output_media_detail = MediaAssetSerializer(source='output_media', read_only=True)
+
+    class Meta:
+        model = VideoRenderJob
+        fields = '__all__'
+        read_only_fields = ['organization', 'created_by', 'status', 'progress_pct', 'step_label', 'error', 'output_media']

@@ -314,6 +314,10 @@ GOOGLE_PHOTOS_CLIENT_ID = os.getenv('GOOGLE_PHOTOS_CLIENT_ID', '')
 GOOGLE_PHOTOS_CLIENT_SECRET = os.getenv('GOOGLE_PHOTOS_CLIENT_SECRET', '')
 GOOGLE_PHOTOS_REDIRECT_URI = os.getenv('GOOGLE_PHOTOS_REDIRECT_URI', '')
 
+# Pro AI Video Generation Providers (Hugging Face text-to-video + Pexels stock HD B-roll)
+HF_TOKEN = os.getenv('HF_TOKEN', '')
+PEXELS_API_KEY = os.getenv('PEXELS_API_KEY', '')
+
 CELERY_BEAT_SCHEDULE = {
     'process-due-scheduled-jobs': {
         'task': 'apps.scheduling.tasks.process_due_scheduled_jobs_task',
