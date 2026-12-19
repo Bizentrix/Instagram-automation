@@ -310,10 +310,10 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         with patch('apps.factory.reel_generator._gemini_configured', return_value=False):
             board = plan_60s_reel_storyboard(self.org, 'AI Automation Workflows', style='pixar_story')
             board_2min = plan_60s_reel_storyboard(self.org, 'AI Automation Workflows', target_seconds=115, style='pixar_story')
-        self.assertEqual(len(board['scenes']), 8)
-        self.assertEqual(len(board_2min['scenes']), 12)
+        self.assertEqual(len(board['scenes']), 14)
+        self.assertEqual(len(board_2min['scenes']), 24)
         total_words = sum(len(s['narration'].split()) for s in board['scenes'])
-        self.assertGreater(total_words, 120)
+        self.assertGreater(total_words, 140)
         self.assertIn('3D Pixar', board['scenes'][0]['visual_prompt'])
 
         # Clean phrase subtitles: 8 words -> 2 calm phrase cards (4 words each), not 8 rapid flashes
@@ -344,3 +344,85 @@ class ContentFactoryAndApprovalsTests(APITestCase):
                 vout, veng = _animate_via_hf_video_spaces(pout, 'gentle head turn', '3D Pixar night desk', '', td, 0)
                 self.assertEqual(veng, 'hf_wan2_2_aoti')
                 self.assertTrue(os.path.exists(vout))
+
+    def test_multi_account_hf_pool_failover_and_series_episode_continuity(self):
+        from .models import ProviderCredential, VideoRenderJob, VideoSeries
+        from .provider_pool import get_hf_candidates
+        from .reel_generator import _gradio_call_with_failover, plan_60s_reel_storyboard
+
+        # 1. Add 2 HF accounts via API and check pool summary + leftover estimates (no secrets leaked)
+        r1 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'huggingface',
+            'label': 'HF Main',
+            'token': 'hf_account_one_1111',
+        }, format='json')
+        r2 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'huggingface',
+            'label': 'HF Backup',
+            'token': 'hf_account_two_2222',
+        }, format='json')
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r2.data['pool']['summary']['active_hf_accounts'], 2)
+        self.assertGreater(r2.data['pool']['summary']['total_estimated_scenes_left'], 20)
+        self.assertNotIn('hf_account_one_1111', str(r2.data))
+        self.assertNotIn('hf_account_two_2222', str(r2.data))
+
+        # 2. Simulate Account #1 hitting HTTP 402/ZeroGPU quota -> auto-cooldown + immediate failover to Account #2
+        cands = get_hf_candidates(self.org)
+        self.assertEqual(len(cands), 2)
+        cred1_id = cands[0][0]
+        cred2_id = cands[1][0]
+
+        with patch('apps.factory.reel_generator._gradio_space_predict') as mpred:
+            mpred.side_effect = [
+                (None, 429, 'ZeroGPU quota exceeded for user'),
+                ('https://space.hf.space/gradio_api/file=/tmp/failover.mp4', 200, ''),
+            ]
+            url, used_tok, _ = _gradio_call_with_failover(
+                'https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space',
+                '/generate_video',
+                {'prompt': 'animate'},
+                hf_candidates=cands,
+                scene_idx=0,
+            )
+        self.assertEqual(url, 'https://space.hf.space/gradio_api/file=/tmp/failover.mp4')
+        self.assertEqual(used_tok, 'hf_account_two_2222')
+        cred1 = ProviderCredential.objects.get(pk=cred1_id)
+        cred2 = ProviderCredential.objects.get(pk=cred2_id)
+        self.assertEqual(cred1.status, 'cooldown')
+        self.assertEqual(cred2.scenes_generated, 1)
+
+        # 3. Episodic Series continuity: Ep 1 -> Ep 2 preserves character_sheet and picks up cliffhanger
+        sres = self.client.post('/api/factory/series/', {
+            'title': 'The Quiet Builder',
+            'premise': 'A young founder builds in silence.',
+            'character_sheet': '3D Pixar young hero Aarav wearing warm olive jacket and glasses',
+        }, format='json')
+        self.assertEqual(sres.status_code, status.HTTP_201_CREATED)
+        series = VideoSeries.objects.get(pk=sres.data['id'])
+
+        VideoRenderJob.objects.create(
+            organization=self.org,
+            created_by=self.admin,
+            series=series,
+            episode_number=1,
+            topic_prompt='Night one in a tiny room',
+            status='completed',
+            episode_recap='Aarav started coding through the rain.',
+            cliffhanger_hook='At 2 AM a strange message arrived.',
+        )
+        series.last_cliffhanger = 'At 2 AM a strange message arrived.'
+        series.save()
+
+        with patch('apps.factory.reel_generator._gemini_configured', return_value=False):
+            ep2_board = plan_60s_reel_storyboard(
+                self.org,
+                'Opening the midnight message',
+                series=series,
+                episode_number=2,
+            )
+        self.assertIn('Ep 2', ep2_board['title'])
+        self.assertIn('Episode 2', ep2_board['scenes'][0]['narration'])
+        self.assertIn('Aarav wearing warm olive jacket', ep2_board['scenes'][0]['visual_prompt'])
+        self.assertEqual(len(ep2_board['scenes']), 14)

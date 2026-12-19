@@ -56,6 +56,12 @@ from apps.ai_assistant.gemini_service import FLASH_MODELS, _gemini_configured, g
 from apps.ai_images import sources as img_sources
 from apps.content.media_processing import process_video_file, resolve_ffmpeg_binary
 from apps.content.models import MediaAsset
+from .provider_pool import (
+    get_hf_candidates,
+    is_quota_or_auth_error,
+    mark_credential_issue,
+    record_credential_usage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +204,44 @@ def _llm_hf_storyboard(prompt: str, hf_token: str) -> tuple[dict | None, str]:
     return None, ''
 
 
+def _build_episode_continuity_context(series, episode_number: int | None) -> tuple[str, str, str]:
+    """Return (continuity_prompt_block, locked_character_sheet, prev_cliffhanger) for episodic storytelling."""
+    if not series:
+        return '', '', ''
+    ep_num = int(episode_number or (series.episodes.count() + 1))
+    prior_eps = list(
+        series.episodes.filter(status='completed').order_by('episode_number', 'id')
+    )[-3:]
+    locked_char = (series.character_sheet or '').strip()
+    prev_cliff = (series.last_cliffhanger or '').strip()
+    history_lines = []
+    for p in prior_eps:
+        n = p.episode_number or '?'
+        recap = (p.episode_recap or p.topic_prompt or '')[:180]
+        hook = (p.cliffhanger_hook or '')[:140]
+        history_lines.append(f"- Episode {n} ({p.topic_prompt[:80]}): {recap}" + (f" | Ended with: {hook}" if hook else ""))
+        if not prev_cliff and hook:
+            prev_cliff = hook
+    if ep_num <= 1 and not history_lines:
+        block = (
+            f"\nEPISODIC SERIES MODE: Series \"{series.title}\" — EPISODE 1.\n"
+            f"Premise: {series.premise or 'Multi-part serialized creator story.'}\n"
+            + (f"Locked Hero Character Sheet (MUST keep identical): {locked_char}\n" if locked_char else "")
+            + "Set up a memorable ending cliffhanger (`cliffhanger_hook`) to lead directly into Episode 2.\n"
+        )
+    else:
+        hist_txt = "\n".join(history_lines) if history_lines else f"- Previous beat ended with: {prev_cliff}"
+        block = (
+            f"\nEPISODIC SERIES MODE: Series \"{series.title}\" — EPISODE {ep_num}.\n"
+            f"Premise: {series.premise or 'Continuation of the ongoing serialized story.'}\n"
+            f"MUST CONTINUE DIRECTLY FROM PREVIOUS EPISODES:\n{hist_txt}\n"
+            + (f"Locked Hero Character Sheet (MUST look identical to Episode 1): {locked_char}\n" if locked_char else "")
+            + "Scene 1 MUST smoothly pick up from the previous episode's cliffhanger (`episode_recap`), advance the story, and the final scene MUST end with a compelling `cliffhanger_hook` for Episode "
+            + f"{ep_num + 1}.\n"
+        )
+    return block, locked_char, prev_cliff
+
+
 def plan_60s_reel_storyboard(
     org,
     topic_prompt: str,
@@ -205,44 +249,74 @@ def plan_60s_reel_storyboard(
     target_seconds: int = 65,
     custom_script: str = '',
     style: str = 'pixar_story',
+    series=None,
+    episode_number: int | None = None,
 ) -> dict:
-    """Create an 8-10 scene storytelling storyboard with consistent character bible via multi-LLM cascade."""
+    """
+    Create a fast-cut 14-24 scene storytelling storyboard (~4.5s per visual beat) with locked
+    character bible & optional Episode 1 -> Episode N continuity via multi-LLM cascade.
+    """
     topic_clean = (topic_prompt or '').strip() or 'A quiet comeback story of consistency changing everything'
     voice_cfg = BrandVoiceSettings.objects.filter(organization=org).first()
     tone = getattr(voice_cfg, 'tone', '') or 'Warm, emotional, human-first cinematic storytelling'
-    scene_count = 8 if target_seconds <= 75 else (10 if target_seconds <= 100 else 12)
-    words_target = max(130, min(285, int(target_seconds * 2.4)))
+    scene_count = 14 if target_seconds <= 75 else (19 if target_seconds <= 100 else 24)
+    words_target = max(145, min(300, int(target_seconds * 2.35)))
     visual_style_instruction = STYLE_PRESETS.get(style) or STYLE_PRESETS['pixar_story']
 
+    ep_block, locked_char, prev_cliff = _build_episode_continuity_context(series, episode_number)
+    ep_num = int(episode_number or (series.episodes.count() + 1)) if series else None
     script_hint = f"\nAdapt or include the creator's script notes below:\n{custom_script[:1500]}\n" if custom_script.strip() else ""
-    prompt = f"""Create an emotional, deeply engaging {target_seconds}-second vertical Instagram Reel storyboard (~{words_target} spoken words total, {scene_count} scenes).
+    prompt = f"""Create a vivid, deeply engaging {target_seconds}-second vertical Instagram Reel animated story (~{words_target} spoken words total, split into {scene_count} distinct fast-paced visual scenes of ~10-14 spoken words each so the visuals change every ~4.5 seconds!).
 TOPIC / STORY: {topic_clean}
 TONE: {tone}
 VISUAL STYLE: {visual_style_instruction}
-{script_hint}
-Story arc:
-- Define a `character_sheet` first (age, hair, outfit, lighting palette) so the protagonist looks consistent across ALL scenes.
-- Scene 1: Emotional / visual hook introducing a relatable human tension (<14 words)
-- Scenes 2-{scene_count - 1}: Deep narrative progression showing struggle -> turning point -> breakthrough -> quiet proof (18-24 spoken words each)
-- Scene {scene_count}: Heartfelt closing insight + memorable sign-off / share CTA
+{ep_block}{script_hint}
+Storytelling pacing & continuity rules:
+- Define `character_sheet` first (exact age, face, hair, signature outfit, lighting palette) so the protagonist looks identical across all {scene_count} scenes (and across episodes if in a series!).
+- Scene 1: Vivid opening visual hook / pickup (10-14 spoken words).
+- Scenes 2-{scene_count - 1}: Continuous narrative progression — close-ups, over-the-shoulder shots, environment shifts, conflict, turning point, breakthrough (10-14 words each, every scene must show a NEW camera angle or setting!).
+- Scene {scene_count}: Emotional payoff or serialized cliffhanger leading into the next episode.
 
-For `editorial_title`: on about half of the key scenes (especially turning points), include a short 3-7 word serif chapter title with `*asterisks*` around 2-3 emotional highlight words (e.g. "Ten *long* years." or "It wasn't luck. *It was the turning point.*"). Leave `editorial_title` as "" on regular dialogue beats so scenes breathe visually.
+For `editorial_title`: only on 3-4 major chapter beats include a short 3-6 word serif beat title with `*asterisks*` around 1-2 highlight words (e.g. "Episode {ep_num or 1}: *The spark.*" or "It wasn't luck."). Use "" on most scenes so animations stay uncluttered.
 
 Return STRICT JSON:
 {{
-  "title": "Short story title",
-  "character_sheet": "Concise visual identity of main character & color mood repeated across scenes",
+  "title": "Short story/episode title",
+  "character_sheet": "Concise visual identity of protagonist & signature outfit repeated across scenes",
+  "episode_recap": "1-sentence summary of what happens in this episode for the next episode's memory",
+  "cliffhanger_hook": "1-sentence intriguing ending hook leading into the next episode",
   "caption": "Heartfelt Instagram Reel caption with relatable takeaway and 5 hashtags",
   "scenes": [
     {{
-      "narration": "Warm spoken sentence(s) for this scene (no bracket tags or emojis)",
-      "editorial_title": "Optional *highlighted* serif beat title or empty string",
-      "visual_prompt": "Detailed visual scene prompt matching VISUAL STYLE and character_sheet",
-      "motion_prompt": "Subtle natural movement prompt (e.g. character looks up slowly, gentle breeze, slow camera push in)",
+      "narration": "Crisp 10-14 spoken words for this 4.5s visual beat",
+      "editorial_title": "",
+      "visual_prompt": "Detailed vertical 9:16 visual shot matching VISUAL STYLE and character_sheet",
+      "motion_prompt": "Specific character & camera action (e.g. protagonist turns head toward glowing screen, rain streaks down glass, camera slowly pushes in)",
       "pexels_query": "2-3 word stock video fallback query"
     }}
   ]
 }}"""
+
+    def _finalize_board(raw_data: dict, generator_name: str) -> dict | None:
+        scenes = [s for s in (raw_data.get('scenes') or []) if isinstance(s, dict) and s.get('narration')]
+        if len(scenes) < 6:
+            return None
+        char_sheet = locked_char or str(raw_data.get('character_sheet') or '').strip()
+        for sc in scenes:
+            if char_sheet and char_sheet[:24].lower() not in (sc.get('visual_prompt') or '').lower():
+                sc['visual_prompt'] = f"{char_sheet}. {sc.get('visual_prompt', '')}".strip()
+        title_str = (raw_data.get('title') or topic_clean)[:180]
+        if series and ep_num and f'ep' not in title_str.lower():
+            title_str = f"{series.title[:60]} · Ep {ep_num}: {title_str}"[:180]
+        return {
+            'title': title_str,
+            'character_sheet': char_sheet,
+            'episode_recap': str(raw_data.get('episode_recap') or topic_clean)[:350],
+            'cliffhanger_hook': str(raw_data.get('cliffhanger_hook') or '')[:300],
+            'caption': (raw_data.get('caption') or f"{topic_clean}\n\n#Storytelling #Series #LevelUp #Reels").strip(),
+            'scenes': scenes[:scene_count],
+            'generator': generator_name,
+        }
 
     # 1. Google Gemini
     if _gemini_configured():
@@ -256,151 +330,239 @@ Return STRICT JSON:
                 )
                 data = _extract_json_block(getattr(resp, 'text', '') or '')
                 if data:
-                    scenes = [s for s in (data.get('scenes') or []) if isinstance(s, dict) and s.get('narration')]
-                    if len(scenes) >= 4:
-                        char_sheet = str(data.get('character_sheet') or '').strip()
-                        for sc in scenes:
-                            if char_sheet and char_sheet[:25].lower() not in (sc.get('visual_prompt') or '').lower():
-                                sc['visual_prompt'] = f"{char_sheet}. {sc.get('visual_prompt', '')}".strip()
-                        return {
-                            'title': (data.get('title') or topic_clean)[:180],
-                            'character_sheet': char_sheet,
-                            'caption': (data.get('caption') or f"{topic_clean}\n\n#Storytelling #LevelUp #Motivation #Reels").strip(),
-                            'scenes': scenes[:scene_count],
-                            'generator': model_name,
-                        }
+                    finalized = _finalize_board(data, model_name)
+                    if finalized:
+                        return finalized
             except Exception as exc:
                 logger.info('Gemini storyboard failed on %s: %s', model_name, exc)
 
-    # 2. Hugging Face Open-Source LLM (Qwen 72B / Llama 70B)
-    hf_tok = org.get_hf_token() if org else ''
-    hf_data, hf_gen = _llm_hf_storyboard(prompt, hf_tok)
-    if hf_data:
-        scenes = [s for s in (hf_data.get('scenes') or []) if isinstance(s, dict) and s.get('narration')]
-        if len(scenes) >= 4:
-            char_sheet = str(hf_data.get('character_sheet') or '').strip()
-            for sc in scenes:
-                if char_sheet:
-                    sc['visual_prompt'] = f"{char_sheet}. {sc.get('visual_prompt', '')}".strip()
-            return {
-                'title': (hf_data.get('title') or topic_clean)[:180],
-                'character_sheet': char_sheet,
-                'caption': (hf_data.get('caption') or f"{topic_clean}\n\n#Storytelling #LevelUp #Reels").strip(),
-                'scenes': scenes[:scene_count],
-                'generator': hf_gen,
-            }
+    # 2. Hugging Face Open-Source LLM (rotates across connected HF accounts)
+    hf_cands = get_hf_candidates(org) if org else []
+    for cred_id, hf_tok, _ in hf_cands:
+        hf_data, hf_gen = _llm_hf_storyboard(prompt, hf_tok)
+        if hf_data:
+            finalized = _finalize_board(hf_data, hf_gen)
+            if finalized:
+                return finalized
 
     # 3. Pollinations Free Open-Source LLM (No API key needed!)
     if not getattr(settings, 'TESTING', False) and 'test' not in sys.argv:
         poll_data, poll_gen = _llm_pollinations_storyboard(prompt)
         if poll_data:
-            scenes = [s for s in (poll_data.get('scenes') or []) if isinstance(s, dict) and s.get('narration')]
-            if len(scenes) >= 4:
-                char_sheet = str(poll_data.get('character_sheet') or '').strip()
-                for sc in scenes:
-                    if char_sheet:
-                        sc['visual_prompt'] = f"{char_sheet}. {sc.get('visual_prompt', '')}".strip()
-                return {
-                    'title': (poll_data.get('title') or topic_clean)[:180],
-                    'character_sheet': char_sheet,
-                    'caption': (poll_data.get('caption') or f"{topic_clean}\n\n#Storytelling #Consistency #Reels").strip(),
-                    'scenes': scenes[:scene_count],
-                    'generator': poll_gen,
-                }
+            finalized = _finalize_board(poll_data, poll_gen)
+            if finalized:
+                return finalized
 
-    # 4. Structured 8-scene emotional storytelling fallback
+    # 4. Structured 24-beat cinematic storytelling fallback (~4.5s per visual cut + episode continuity)
     px = visual_style_instruction
+    if locked_char:
+        char_prefix = f'{px}, {locked_char}' if px[:18].lower() not in locked_char.lower() else locked_char
+    else:
+        char_prefix = f'{px}, relatable young hero protagonist in warm olive jacket with expressive eyes'
+    opening_narration = (
+        f"Previously, our journey paused right at a crossroads — and now in Episode {ep_num}, {topic_clean} begins to unfold."
+        if (series and ep_num and ep_num > 1)
+        else f"Sometimes life changes quietly before anyone around you even notices what is happening inside with {topic_clean}."
+    )
+    opening_title = f"Episode {ep_num}: *New chapter.*" if (series and ep_num) else ''
+    cliff_narration = (
+        f"Just when everything seemed settled, an unexpected message lit up the dark — setting up Episode {ep_num + 1}."
+        if (series and ep_num)
+        else "If you are in the middle of that quiet chapter right now, keep going. Share this with someone who needs it today."
+    )
+    cliff_hook = (
+        f"An unexpected call changed everything at dawn — leading straight into Episode {ep_num + 1}."
+        if (series and ep_num)
+        else "A quiet daily habit unlocked a completely new chapter."
+    )
+
     scenes = [
         {
-            'narration': f"Sometimes life changes quietly before anyone around you even notices what is happening inside with {topic_clean}.",
-            'editorial_title': '',
-            'visual_prompt': f'{px}, young dreamer looking thoughtfully out of a dimly lit bedroom window on a rainy evening',
-            'motion_prompt': 'subtle head turn and gentle blink, soft window rain light, slow camera push in',
-            'pexels_query': 'person window rain thoughtful',
+            'narration': opening_narration,
+            'editorial_title': opening_title,
+            'visual_prompt': f'{char_prefix}, wide shot looking thoughtfully out of a dimly lit bedroom window as rain falls softly',
+            'motion_prompt': 'subtle head turn and gentle blink, soft window rain streaks, slow camera push in',
+            'pexels_query': 'person window rain',
         },
         {
-            'narration': "In the beginning, you look in the mirror every morning wondering why your hard work feels invisible to everyone else.",
+            'narration': "Every quiet morning starts long before the city wakes up, with only doubts echoing in the silence.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, close-up checking glowing wristwatch in cool pre-dawn blue bedroom light',
+            'motion_prompt': 'fingers tap softly on desk, eyes narrow with quiet determination, slow focus pull',
+            'pexels_query': 'morning alarm bedroom',
+        },
+        {
+            'narration': "You look in the mirror wondering why months of unseen effort still feel invisible to everyone else.",
             'editorial_title': 'The *silent* struggle.',
-            'visual_prompt': f'{px}, young person looking anxiously into a warm bathroom mirror under soft morning light',
-            'motion_prompt': 'breathes deeply looking in mirror, subtle eye movement, gentle zoom in',
-            'pexels_query': 'person looking mirror worried',
+            'visual_prompt': f'{char_prefix}, intimate mirror reflection under soft warm bathroom bulb light, deep thoughtful expression',
+            'motion_prompt': 'breathes deeply looking into mirror, subtle eye movement, gentle zoom in',
+            'pexels_query': 'person looking mirror',
         },
         {
-            'narration': "You carry the weight through crowded streets, noise, and endless expectations, smiling on the outside while fighting doubt inside.",
+            'narration': "On a cluttered wooden desk, half-finished sketches and cold tea tell the story nobody applauds.",
             'editorial_title': '',
-            'visual_prompt': f'{px}, protagonist walking through busy golden-hour city street with warm lanterns and motion blur',
-            'motion_prompt': 'character walks forward, subtle bustling street background motion',
-            'pexels_query': 'busy city street walking',
+            'visual_prompt': f'{char_prefix}, over-the-shoulder angle leaning over glowing laptop screen and handwritten notes at night',
+            'motion_prompt': 'hands typing steadily, soft warm desk lamp flicker, gentle camera pan',
+            'pexels_query': 'late night laptop desk',
         },
         {
-            'narration': "Year after year passes by, and the hardest battles are always the ones nobody else can see on the surface.",
-            'editorial_title': 'Years of *quiet* doubt.',
-            'visual_prompt': f'{px}, earnest creator sitting in a calm warm studio room across from a wise mentor holding notes',
-            'motion_prompt': 'gentle nod while listening carefully, soft depth of field',
-            'pexels_query': 'mentor conversation office',
-        },
-        {
-            'narration': "Then late one night, exhausted on the edge of the bed, you finally decide that tomorrow cannot look like yesterday.",
-            'editorial_title': "It wasn't weakness. *It was the turning point.*",
-            'visual_prompt': f'{px}, determined protagonist sitting by moonlight streaming through curtains, calm resolved expression',
-            'motion_prompt': 'character lifts head slowly toward moonlight, warm hopeful light shift',
-            'pexels_query': 'night bedroom moonlight calm',
-        },
-        {
-            'narration': "That was the moment everything shifted — not from one giant miracle, but from showing up with quiet consistency every single day.",
+            'narration': "Outside, crowded streets rush past with noisy certainty while you keep walking steadily toward a quiet dream.",
             'editorial_title': '',
-            'visual_prompt': f'{px}, serene mentor smiling warmly along a sunlit green tree-lined garden path in morning golden hour',
-            'motion_prompt': 'warm gentle smile and sunlit leaves swaying softly, slow push in',
-            'pexels_query': 'sunlit garden morning walk',
+            'visual_prompt': f'{char_prefix}, medium tracking shot walking through golden-hour busy city crosswalk with glowing lanterns',
+            'motion_prompt': 'character walks smoothly forward through blurred city crowd lights',
+            'pexels_query': 'busy city street',
         },
         {
-            'narration': f"Soon the small systems you built around {topic_clean} start compounding, turning hesitation into calm, unmistakable confidence.",
+            'narration': "A passing train reflects your tired eyes in the glass, reminding you how far you have already traveled.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, moody subway window shot with warm neon reflections gliding across hero face',
+            'motion_prompt': 'passing city lights sweep softly across window reflection, subtle head nod',
+            'pexels_query': 'train window night lights',
+        },
+        {
+            'narration': "There are evenings when closing the notebook feels easier than writing one more imperfect page.",
+            'editorial_title': 'Heavy *doubt.*',
+            'visual_prompt': f'{char_prefix}, low-angle side profile resting chin on hand beside flickering candle and closed journal',
+            'motion_prompt': 'subtle exhale and gentle blink, warm candlelight shimmer',
+            'pexels_query': 'person tired studying',
+        },
+        {
+            'narration': "Then a trusted friend looks across the table and reminds you why you started before anyone cared.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, cozy cafe corner conversation across two steaming cups with warm amber bokeh',
+            'motion_prompt': 'warm subtle nod while listening attentively, coffee steam drifting upward',
+            'pexels_query': 'friends coffee cafe',
+        },
+        {
+            'narration': "Back in your room at midnight, a single breakthrough line sparks on the screen in golden light.",
+            'editorial_title': "The *turning point.*",
+            'visual_prompt': f'{char_prefix}, dramatic close-up illuminated by glowing screen light, eyes widening with sudden clarity',
+            'motion_prompt': 'eyes light up with excitement, slow dramatic push in on face',
+            'pexels_query': 'night workspace breakthrough',
+        },
+        {
+            'narration': "Suddenly the chaos untangles — one clear decision replaces weeks of hesitation and noise.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, dynamic angled shot pinning crisp glowing sticky notes onto a dark studio corkboard',
+            'motion_prompt': 'confident hand movement arranging cards on board, crisp cinema focus',
+            'pexels_query': 'creative studio planning',
+        },
+        {
+            'narration': f"Small daily rituals around {topic_clean} stop feeling forced and start building quiet momentum.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, serene montage frame watering a tiny desk plant under warm morning sunbeams',
+            'motion_prompt': 'sunlight beams drift across leaves as hero smiles gently',
+            'pexels_query': 'morning sunlight window',
+        },
+        {
+            'narration': "Storm clouds roll away as golden sunrise light floods across the rooftop above the sleeping town.",
             'editorial_title': 'Small steps *compounded.*',
-            'visual_prompt': f'{px}, smiling confident protagonist standing in warm sunlit studio looking at flourishing creative work',
-            'motion_prompt': 'warm confident smile, golden window light glowing softly',
-            'pexels_query': 'warm sunlit creative studio',
+            'visual_prompt': f'{char_prefix}, sweeping rooftop wide shot standing in warm sunrise breeze overlooking misty golden rooftops',
+            'motion_prompt': 'hair and jacket sway softly in morning wind, clouds glide brightly',
+            'pexels_query': 'sunrise rooftop city',
         },
         {
-            'narration': "You realize the late nights were never wasted — every quiet hour was building strength beneath the surface.",
+            'narration': "Pages fill cleanly, melodies align, and what once felt impossible begins taking unmistakable shape.",
             'editorial_title': '',
-            'visual_prompt': f'{px}, warm cozy creative workspace at dawn with golden coffee mug and glowing notebook pages',
-            'motion_prompt': 'gentle steam rising from coffee mug, soft dawn sunlight drifting across desk',
-            'pexels_query': 'morning coffee desk sunrise',
+            'visual_prompt': f'{char_prefix}, bright sunlit workshop desk crafting with confident posture, golden dust motes floating',
+            'motion_prompt': 'smooth camera arc around creative desk bathed in golden particles',
+            'pexels_query': 'warm sunlit studio',
         },
         {
-            'narration': "Opportunities that once felt miles away start opening up, because your craft now speaks before you even enter the room.",
-            'editorial_title': 'Proof over *promises.*',
-            'visual_prompt': f'{px}, protagonist walking proudly into a sunlit architectural gallery filled with warm inspiring faces',
-            'motion_prompt': 'confident stride forward, warm gallery bokeh lights glowing smoothly',
-            'pexels_query': 'confident person walking sunlight',
-        },
-        {
-            'narration': "And the same people who doubted your quiet season begin asking how you transformed everything so effortlessly.",
+            'narration': "Even on ordinary afternoons along tree-lined paths, calm confidence walks softly beside you.",
             'editorial_title': '',
-            'visual_prompt': f'{px}, warm evening rooftop gathering with fairy lights as protagonist smiles humbly with friends',
-            'motion_prompt': 'warm laughter and swaying fairy lights, gentle camera orbit',
+            'visual_prompt': f'{char_prefix}, joyful walk down sunlit green tree-lined park avenue with glowing leaves overhead',
+            'motion_prompt': 'relaxed stride forward, golden dappled leaf shadows dancing',
+            'pexels_query': 'sunlit garden walk',
+        },
+        {
+            'narration': "Then the first notification arrives — strangers miles away found hope in what you built alone.",
+            'editorial_title': 'First *proof.*',
+            'visual_prompt': f'{char_prefix}, warm close-up holding glowing phone outdoors at dusk, gentle disbelieving smile',
+            'motion_prompt': 'warm phone glow on smiling face, soft evening bokeh twinkling',
+            'pexels_query': 'person smiling phone dusk',
+        },
+        {
+            'narration': "Soon doors you once knocked on quietly swing wide open before you even say a word.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, stepping confidently through grand sunlit wooden double doors into a warm hall',
+            'motion_prompt': 'steady forward camera dolly as golden light pours through doorway',
+            'pexels_query': 'opening bright doorway',
+        },
+        {
+            'narration': "Around a warm evening table, laughter replaces every silent hour you wondered if it mattered.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, warm rooftop string-light dinner surrounded by smiling teammates raising glasses',
+            'motion_prompt': 'warm genuine laughter and gently swaying string lights overhead',
             'pexels_query': 'rooftop friends warm lights',
         },
         {
-            'narration': "Nothing happened overnight — it happened because you refused to quit on the days nobody was clapping.",
-            'editorial_title': 'Keep showing *up.*',
-            'visual_prompt': f'{px}, wide golden horizon overlooking calm ocean waves at sunrise with silhouette looking forward',
-            'motion_prompt': 'gentle ocean breeze moving hair and soft sunrise rays shimmering',
-            'pexels_query': 'sunrise ocean horizon calm',
+            'narration': "People call it overnight luck — only you remember the quiet rain outside that bedroom window.",
+            'editorial_title': 'Proof over *promises.*',
+            'visual_prompt': f'{char_prefix}, artistic split reflection in calm rain puddle showing warm lanterns above street',
+            'motion_prompt': 'gentle ripples across golden street reflection, slow upward tilt',
+            'pexels_query': 'rain puddle city reflection',
         },
         {
-            'narration': "If you are in the middle of that quiet chapter right now, keep going. Share this with someone who needs that reminder today.",
-            'editorial_title': 'Your chapter *is turning.*',
-            'visual_prompt': f'{px}, warm golden sunrise over a peaceful balcony with protagonist looking ahead hopefully',
-            'motion_prompt': 'warm sunrise glow, character smiles peacefully into morning light',
-            'pexels_query': 'sunrise balcony hopeful',
+            'narration': "Every honest hour spent crafting in the dark became the foundation supporting everything today.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, peaceful coastal cliff overlooking glowing ocean horizon at golden hour',
+            'motion_prompt': 'ocean waves shimmer below while hero gazes peacefully toward horizon',
+            'pexels_query': 'ocean cliff sunrise',
+        },
+        {
+            'narration': "You straighten your jacket, take a deep calm breath, and realize the journey has barely started.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, heroic low-angle portrait adjusting jacket collar against crisp twilight skyline',
+            'motion_prompt': 'subtle confident nod, twilight city lights glowing softly behind',
+            'pexels_query': 'twilight skyline portrait',
+        },
+        {
+            'narration': "Because mastery belongs to whoever keeps showing up cleanly long after the initial excitement fades.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, peaceful library lantern aisle lined with timeless glowing leather notebooks',
+            'motion_prompt': 'slow atmospheric glide through warm sunlit dust motes',
+            'pexels_query': 'warm library lights',
+        },
+        {
+            'narration': "Somewhere across the city, someone else is looking out their rainy window tonight — just like you.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, silhouette overlooking glowing twilight city bridges from quiet high balcony',
+            'motion_prompt': 'slow pull-out camera reveal showing glowing city skyline',
+            'pexels_query': 'city skyline dusk balcony',
+        },
+        {
+            'narration': "And every small step you take tomorrow quietly invites them to begin their own story too.",
+            'editorial_title': '',
+            'visual_prompt': f'{char_prefix}, radiant sunrise beaming over open calm valley while protagonist smiles warmly',
+            'motion_prompt': 'warm golden rays blossom gently across sky and face',
+            'pexels_query': 'sunrise valley hopeful',
+        },
+        {
+            'narration': cliff_narration,
+            'editorial_title': 'To be *continued...*' if (series and ep_num) else 'Your chapter *is turning.*',
+            'visual_prompt': f'{char_prefix}, dramatic close-up bathed in warm dawn light as a glowing notification appears in hand',
+            'motion_prompt': 'eyes widen slightly with intrigue, warm golden glow intensifying smoothly',
+            'pexels_query': 'dramatic sunrise close up',
         },
     ]
-    scenes = scenes[:scene_count]
+    if len(scenes) > scene_count:
+        # Keep opening hook, evenly spaced middle story beats, and ending cliffhanger/CTA
+        keep_idx = [0] + [int(round(i * (len(scenes) - 2) / max(1, scene_count - 2))) for i in range(1, scene_count - 1)] + [len(scenes) - 1]
+        dedup_idx = []
+        for idx_k in keep_idx:
+            while idx_k in dedup_idx and idx_k + 1 < len(scenes):
+                idx_k += 1
+            if idx_k not in dedup_idx:
+                dedup_idx.append(idx_k)
+        scenes = [scenes[i] for i in sorted(dedup_idx)[:scene_count]]
+
     return {
-        'title': topic_clean[:180],
-        'character_sheet': px,
-        'caption': f"{topic_clean}\n\nThe hardest chapters are the ones nobody sees — until quiet consistency changes everything.\n\n#Storytelling #Consistency #LevelUp #Mindset #Reels",
+        'title': (f"{series.title[:60]} · Ep {ep_num}: {topic_clean[:90]}" if (series and ep_num) else topic_clean)[:180],
+        'character_sheet': char_prefix,
+        'episode_recap': f"Episode {ep_num or 1}: {topic_clean[:180]}",
+        'cliffhanger_hook': cliff_hook,
+        'caption': f"{topic_clean}\n\nThe hardest chapters are the ones nobody sees — until quiet consistency changes everything.\n\n#Storytelling #Series #Consistency #LevelUp #Reels",
         'scenes': scenes,
         'generator': 'pixar_storyboard',
     }
@@ -698,12 +860,16 @@ def _gradio_space_predict(
     upload_param_name: str = 'input_image',
     hf_token: str = '',
     timeout_sec: int = 130,
-) -> str | None:
-    """Invoke a public Hugging Face ZeroGPU Gradio Space asynchronously via SSE without needing gradio_client."""
+) -> tuple[str | None, int | None, str]:
+    """
+    Invoke a public Hugging Face ZeroGPU Gradio Space asynchronously via SSE.
+    Returns `(media_url, http_status, error_message)` so multi-account failover
+    can distinguish quota/auth errors from transient network issues.
+    """
     headers = _gradio_headers(hf_token)
     params = _get_gradio_endpoint_params(host, endpoint, hf_token=hf_token)
     if not params:
-        return None
+        return None, None, 'endpoint_info_unavailable'
 
     uploaded_ref = None
     if upload_image_path and os.path.exists(upload_image_path):
@@ -715,10 +881,10 @@ def _gradio_space_predict(
                 timeout=20,
             )
         if up.status_code != 200:
-            return None
+            return None, up.status_code, (up.text or '')[:200]
         paths = up.json() or []
         if not paths:
-            return None
+            return None, 200, 'upload_empty'
         uploaded_ref = {'path': paths[0], 'meta': {'_type': 'gradio.FileData'}}
 
     payload_data = []
@@ -738,10 +904,10 @@ def _gradio_space_predict(
         timeout=20,
     )
     if call_resp.status_code != 200:
-        return None
+        return None, call_resp.status_code, (call_resp.text or '')[:240]
     event_id = (call_resp.json() or {}).get('event_id')
     if not event_id:
-        return None
+        return None, 200, 'missing_event_id'
 
     stream = requests.get(
         f'{host}/gradio_api/call{endpoint}/{event_id}',
@@ -750,7 +916,7 @@ def _gradio_space_predict(
         timeout=timeout_sec,
     )
     if stream.status_code != 200:
-        return None
+        return None, stream.status_code, (stream.text or '')[:240]
     last_event = ''
     for line in stream.iter_lines(decode_unicode=True):
         if not line:
@@ -760,25 +926,93 @@ def _gradio_space_predict(
         elif line.startswith('data:'):
             raw_data = line[5:].strip()
             if last_event == 'error':
-                return None
+                return None, 429 if 'quota' in raw_data.lower() else None, raw_data[:260]
             if last_event == 'complete':
                 parsed = json.loads(raw_data)
-                return _extract_gradio_media_url(parsed, host)
-    return None
+                return _extract_gradio_media_url(parsed, host), 200, ''
+    return None, None, 'sse_closed'
 
 
-def _fetch_hf_space_image(prompt: str, out_jpg: str, idx: int, hf_token: str = '') -> tuple[str | None, str]:
-    """Free Hugging Face ZeroGPU Image Spaces (`Z-Image-Turbo 9:16`, `FLUX.1-schnell`) with optional HF token."""
+def _gradio_call_with_failover(
+    host: str,
+    endpoint: str,
+    overrides: dict,
+    *,
+    upload_image_path: str | None = None,
+    upload_param_name: str = 'input_image',
+    hf_candidates: list[tuple[int | None, str, str]] | None = None,
+    scene_idx: int = 0,
+    timeout_sec: int = 120,
+    gpu_cost_sec: int = 18,
+) -> tuple[str | None, str, str]:
+    """Try Space prediction across active HF accounts first, failing over on 401/402/429/ZeroGPU quota, then anonymous."""
+    pool = list(hf_candidates or [])
+    if pool:
+        start = scene_idx % len(pool)
+        ordered = [pool[(start + i) % len(pool)] for i in range(len(pool))]
+    else:
+        ordered = []
+    # Append anonymous fallback at the end only if no authenticated account succeeded
+    ordered.append((None, '', 'anonymous'))
+
+    for cred_id, tok, acct_lbl in ordered:
+        res = _gradio_space_predict(
+            host,
+            endpoint,
+            overrides,
+            upload_image_path=upload_image_path,
+            upload_param_name=upload_param_name,
+            hf_token=tok,
+            timeout_sec=timeout_sec,
+        )
+        # Support tests/mocks returning either bare URL string or 3-tuple
+        if isinstance(res, tuple):
+            media_url, status_code, err_msg = res
+        else:
+            media_url, status_code, err_msg = res, (200 if res else None), ''
+
+        if media_url:
+            if cred_id:
+                record_credential_usage(cred_id, gpu_sec=gpu_cost_sec)
+            return media_url, tok, acct_lbl
+
+        should_failover, is_invalid = is_quota_or_auth_error(status_code, err_msg)
+        if cred_id and should_failover:
+            mark_credential_issue(cred_id, err_msg or f'HTTP {status_code}', is_invalid=is_invalid)
+            continue
+        # Non-quota space error (or anonymous failed): move to next space
+        if not should_failover:
+            break
+    return None, '', ''
+
+
+def _fetch_hf_space_image(
+    prompt: str,
+    out_jpg: str,
+    idx: int,
+    hf_token: str = '',
+    hf_candidates: list[tuple[int | None, str, str]] | None = None,
+) -> tuple[str | None, str]:
+    """Free Hugging Face ZeroGPU Image Spaces (`Z-Image-Turbo 9:16`, `FLUX.1-schnell`) with multi-account failover."""
     clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:360]
     if not clean_p:
         return None, ''
+    cands = hf_candidates if hf_candidates is not None else ([(None, hf_token, 'hf')] if hf_token else [])
     order = [HF_IMAGE_SPACES[(idx + k) % len(HF_IMAGE_SPACES)] for k in range(len(HF_IMAGE_SPACES))]
     for engine_name, host, endpoint, extra in order:
         try:
             overrides = {'prompt': clean_p, 'seed': 100 + idx, **extra}
-            media_url = _gradio_space_predict(host, endpoint, overrides, hf_token=hf_token, timeout_sec=45)
+            media_url, used_tok, _ = _gradio_call_with_failover(
+                host,
+                endpoint,
+                overrides,
+                hf_candidates=cands,
+                scene_idx=idx,
+                timeout_sec=45,
+                gpu_cost_sec=4,
+            )
             if media_url:
-                r = requests.get(media_url, headers=_gradio_headers(hf_token), timeout=25)
+                r = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=25)
                 if r.status_code == 200 and len(r.content) > 5000:
                     with Image.open(io.BytesIO(r.content)) as im:
                         im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out_jpg, 'JPEG', quality=92)
@@ -795,29 +1029,33 @@ def _animate_via_hf_video_spaces(
     hf_token: str,
     tmpdir: str,
     idx: int,
+    hf_candidates: list[tuple[int | None, str, str]] | None = None,
 ) -> tuple[str | None, str]:
     """
     Turn any 9:16 AI keyframe into a real animated MP4 clip via Hugging Face's free
-    ZeroGPU Wan 2.2 / Wan 2.1 Spaces (plus Lightricks LTX-Video fallback).
+    ZeroGPU Wan 2.2 / Wan 2.1 Spaces (rotates & fails over seamlessly across all HF accounts).
     """
     if not img_path or not os.path.exists(img_path):
         return None, ''
+    cands = hf_candidates if hf_candidates is not None else ([(None, hf_token, 'hf')] if hf_token else [])
     anim_prompt = re.sub(r'\s+', ' ', f'{motion_prompt or "smooth natural cinema animation, gentle character movement, blinking eyes"}, {visual_prompt[:140]}').strip(' ,')
     order = [HF_VIDEO_SPACES[(idx + k) % len(HF_VIDEO_SPACES)] for k in range(len(HF_VIDEO_SPACES))]
     for engine_name, host, endpoint, extra in order:
         try:
             overrides = {'prompt': anim_prompt[:280], 'seed': 42 + idx, **extra}
-            media_url = _gradio_space_predict(
+            media_url, used_tok, _ = _gradio_call_with_failover(
                 host,
                 endpoint,
                 overrides,
                 upload_image_path=img_path,
                 upload_param_name='input_image',
-                hf_token=hf_token,
+                hf_candidates=cands,
+                scene_idx=idx,
                 timeout_sec=120,
+                gpu_cost_sec=18,
             )
             if media_url:
-                vr = requests.get(media_url, headers=_gradio_headers(hf_token), timeout=45)
+                vr = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=45)
                 if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
                     vp = os.path.join(tmpdir, f'{engine_name}_{idx}.mp4')
                     with open(vp, 'wb') as out:
@@ -826,10 +1064,10 @@ def _animate_via_hf_video_spaces(
         except Exception as exc:
             logger.info('HF Video Space (%s) skipped: %s', engine_name, exc)
 
-    # Lightricks LTX-Video Distilled I2V / T2V Space fallback
+    # Lightricks LTX-Video Distilled I2V Space fallback
     try:
         ltx_host = 'https://lightricks-ltx-video-distilled.hf.space'
-        media_url = _gradio_space_predict(
+        media_url, used_tok, _ = _gradio_call_with_failover(
             ltx_host,
             '/image_to_video',
             {
@@ -842,11 +1080,13 @@ def _animate_via_hf_video_spaces(
             },
             upload_image_path=img_path,
             upload_param_name='input_image_filepath',
-            hf_token=hf_token,
+            hf_candidates=cands,
+            scene_idx=idx,
             timeout_sec=120,
+            gpu_cost_sec=18,
         )
         if media_url:
-            vr = requests.get(media_url, headers=_gradio_headers(hf_token), timeout=45)
+            vr = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=45)
             if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
                 vp = os.path.join(tmpdir, f'hf_ltx_space_{idx}.mp4')
                 with open(vp, 'wb') as out:
@@ -905,16 +1145,20 @@ def _fetch_ai_horde_image(prompt: str, tmpdir: str, idx: int) -> str | None:
 
 
 def _fetch_pollinations_flux_image(prompt: str, out_jpg: str, idx: int) -> tuple[str | None, str]:
-    """Free zero-key Open-Source Pollinations Image engine (`sana` — active free model)."""
-    clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:280]
+    """Free zero-key Open-Source Pollinations Image engine (`sana`) with retry backoff."""
+    clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:260]
     if not clean_p:
         return None, ''
-    for pmodel in ('sana', ''):
+    attempts = (('sana', 0), ('sana', 1.8), ('', 2.5))
+    for attempt_no, (pmodel, wait_s) in enumerate(attempts):
+        if wait_s:
+            time.sleep(wait_s)
         try:
             q_model = f'&model={pmodel}' if pmodel else ''
+            seed = 200 + idx + attempt_no * 37
             url = (
                 f'https://image.pollinations.ai/prompt/{quote(clean_p)}'
-                f'?width=720&height=1280&nologo=true{q_model}&seed={200 + idx}'
+                f'?width=720&height=1280&nologo=true{q_model}&seed={seed}'
             )
             r = requests.get(url, timeout=22, headers={'User-Agent': img_sources.UA})
             if r.status_code == 200 and r.content and len(r.content) > 5000:
@@ -923,7 +1167,7 @@ def _fetch_pollinations_flux_image(prompt: str, out_jpg: str, idx: int) -> tuple
                     rgb.save(out_jpg, 'JPEG', quality=92)
                     return out_jpg, f'pollinations_{pmodel or "auto"}'
         except Exception as exc:
-            logger.info('Pollinations (%s) skipped: %s', pmodel or 'auto', exc)
+            logger.info('Pollinations (%s, try %s) skipped: %s', pmodel or 'auto', attempt_no + 1, exc)
     return None, ''
 
 
@@ -1252,6 +1496,7 @@ def _render_scene_video_with_captions(
     ffmpeg_exe: str,
     tmpdir: str,
     org_name: str,
+    org=None,
 ) -> tuple[str, str]:
     vid_src = None
     img_src = None
@@ -1260,20 +1505,38 @@ def _render_scene_video_with_captions(
     mprompt = scene.get('motion_prompt') or ''
     pquery = scene.get('pexels_query') or 'person city'
 
-    # 1. Hugging Face Authenticated Inference API Video / Image (if HF token configured)
-    if provider in ('huggingface', 'auto') and hf_token:
-        vid_src, img_src, used = _fetch_hf_video_or_image(vprompt, mprompt, hf_token, tmpdir, scene_idx)
+    hf_candidates = get_hf_candidates(org) if org else ([(None, hf_token, 'hf')] if hf_token else [])
+
+    # 1. Hugging Face Authenticated Inference API Video / Image (auto-failover across connected HF accounts!)
+    if provider in ('huggingface', 'auto') and hf_candidates:
+        start = scene_idx % len(hf_candidates)
+        for off in range(len(hf_candidates)):
+            cred_id, cand_tok, acct_lbl = hf_candidates[(start + off) % len(hf_candidates)]
+            vid_src, img_src, used = _fetch_hf_video_or_image(vprompt, mprompt, cand_tok, tmpdir, scene_idx)
+            if vid_src or img_src:
+                if cred_id:
+                    record_credential_usage(cred_id, gpu_sec=20 if vid_src else 6)
+                if acct_lbl and acct_lbl not in ('hf', 'env_hf'):
+                    used = f'{used}@{acct_lbl}'
+                break
+            # Check if InferenceClient hit quota; keep trying remaining accounts cleanly
 
     # 2. Gemini Imagen 3/4 + Flash Image
     if not vid_src and not img_src and provider in ('auto', 'huggingface'):
         img_src = _fetch_gemini_image(vprompt, tmpdir, scene_idx)
         if img_src:
             used = 'gemini_imagen'
-            if hf_token:
-                anim = _animate_image_with_hf(img_src, mprompt, hf_token, tmpdir, scene_idx)
-                if anim:
-                    vid_src = anim
-                    used = 'gemini_hf_i2v'
+            if hf_candidates:
+                start = scene_idx % len(hf_candidates)
+                for off in range(len(hf_candidates)):
+                    cred_id, cand_tok, _ = hf_candidates[(start + off) % len(hf_candidates)]
+                    anim = _animate_image_with_hf(img_src, mprompt, cand_tok, tmpdir, scene_idx)
+                    if anim:
+                        vid_src = anim
+                        used = 'gemini_hf_i2v'
+                        if cred_id:
+                            record_credential_usage(cred_id, gpu_sec=18)
+                        break
 
     # 3. Stock Video APIs when explicit Pexels requested or key present
     if not vid_src and not img_src and provider in ('pexels', 'auto') and pexels_key:
@@ -1286,6 +1549,10 @@ def _render_scene_video_with_captions(
         if vid_src:
             used = 'pixabay_video'
 
+    # Refresh active candidates in case Inference API marked one into cooldown above
+    if org:
+        hf_candidates = get_hf_candidates(org)
+
     # 4. Obtain crisp 9:16 AI Keyframe for ALL AI / Auto modes (HF ZeroGPU Image Spaces -> Pollinations Sana -> AI Horde)
     if not vid_src and not img_src and provider in ('huggingface', 'auto', 'pollinations_flux', 'ai_horde'):
         if provider == 'ai_horde':
@@ -1294,7 +1561,11 @@ def _render_scene_video_with_captions(
                 used = 'ai_horde_open'
         if not img_src:
             img_src, hs_used = _fetch_hf_space_image(
-                vprompt, os.path.join(tmpdir, f'hfsp_{scene_idx}.jpg'), scene_idx, hf_token=hf_token
+                vprompt,
+                os.path.join(tmpdir, f'hfsp_{scene_idx}.jpg'),
+                scene_idx,
+                hf_token=hf_token,
+                hf_candidates=hf_candidates,
             )
             if img_src:
                 used = hs_used
@@ -1309,10 +1580,18 @@ def _render_scene_video_with_captions(
             if img_src:
                 used = 'ai_horde_open'
 
-    # 5. Animate EVERY Scene Keyframe into Real Moving AI Video (Wan 2.2 / Wan 2.1 / LTX-Video ZeroGPU Spaces)
+    # 5. Animate EVERY Scene Keyframe into Real Moving AI Video (Wan 2.2 / Wan 2.1 / LTX-Video ZeroGPU Spaces with Pool Failover)
+    if org:
+        hf_candidates = get_hf_candidates(org)
     if not vid_src and img_src and provider in ('auto', 'huggingface', 'pollinations_flux', 'ai_horde'):
         anim_mp4, anim_engine = _animate_via_hf_video_spaces(
-            img_src, mprompt, vprompt, hf_token, tmpdir, scene_idx
+            img_src,
+            mprompt,
+            vprompt,
+            hf_token,
+            tmpdir,
+            scene_idx,
+            hf_candidates=hf_candidates,
         )
         if anim_mp4:
             vid_src = anim_mp4
@@ -1466,13 +1745,20 @@ def generate_60s_reel_job(job) -> MediaAsset:
         raise RuntimeError('FFmpeg binary is not available on this server.')
 
     org = job.organization
-    hf_token = org.get_hf_token()
+    hf_cands = get_hf_candidates(org)
+    hf_token = hf_cands[0][1] if hf_cands else org.get_hf_token()
     pexels_key = org.get_pexels_api_key()
     style = getattr(job, 'style', 'pixar_story') or 'pixar_story'
+    series = getattr(job, 'series', None)
+    ep_num = getattr(job, 'episode_number', None)
 
     job.status = 'scripting'
     job.progress_pct = 15
-    job.step_label = 'Writing 8-scene storytelling script & character bible...'
+    job.step_label = (
+        f'Writing Episode {ep_num or 1} multi-scene story & character continuity...'
+        if series
+        else 'Writing multi-scene storytelling script & character bible...'
+    )
     job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
     custom_script = job.pipeline_item.body_script if job.pipeline_item_id else ''
@@ -1482,10 +1768,22 @@ def generate_60s_reel_job(job) -> MediaAsset:
         target_seconds=job.target_seconds or 65,
         custom_script=custom_script,
         style=style,
+        series=series,
+        episode_number=ep_num,
     )
     scenes = board['scenes']
     job.storyboard = board
-    job.save(update_fields=['storyboard', 'updated_at'])
+    job.episode_recap = board.get('episode_recap') or ''
+    job.cliffhanger_hook = board.get('cliffhanger_hook') or ''
+    job.save(update_fields=['storyboard', 'episode_recap', 'cliffhanger_hook', 'updated_at'])
+
+    if series:
+        s_fields = []
+        if not series.character_sheet and board.get('character_sheet'):
+            series.character_sheet = board['character_sheet']
+            s_fields.append('character_sheet')
+        if s_fields:
+            series.save(update_fields=s_fields + ['updated_at'])
 
     with tempfile.TemporaryDirectory(prefix='pro_reel_story_') as tmpdir:
         job.status = 'voicing'
@@ -1521,6 +1819,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 ffmpeg_exe=ffmpeg_exe,
                 tmpdir=tmpdir,
                 org_name=org.name,
+                org=org,
             )
             with progress_lock:
                 done_scenes['count'] += 1
@@ -1534,7 +1833,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                     pass
             return clip_path, eng_used
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             rendered = list(pool.map(_render_one, range(len(scenes))))
 
         clips = [c for c, _ in rendered]
@@ -1629,8 +1928,15 @@ def generate_60s_reel_job(job) -> MediaAsset:
     job.output_media = asset
     job.status = 'completed'
     job.progress_pct = 100
-    job.step_label = f'Ready ({vmeta.get("duration") or "65s"}, engines: {", ".join(providers_used)})'
+    job.step_label = f'Ready ({vmeta.get("duration") or "65s"}, {len(scenes)} scenes · engines: {", ".join(providers_used)})'
     job.save(update_fields=['storyboard', 'output_media', 'status', 'progress_pct', 'step_label', 'updated_at'])
+
+    if series:
+        series_updates = ['updated_at']
+        if board.get('cliffhanger_hook'):
+            series.last_cliffhanger = board['cliffhanger_hook'][:500]
+            series_updates.append('last_cliffhanger')
+        series.save(update_fields=series_updates)
 
     if job.pipeline_item_id:
         pitem = job.pipeline_item

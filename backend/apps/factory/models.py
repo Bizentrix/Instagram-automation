@@ -193,6 +193,102 @@ class WeeklyPerformanceSnapshot(models.Model):
         ordering = ['-created_at']
 
 
+class VideoSeries(models.Model):
+    """Episodic storytelling series keeping character & plot continuity across Episode 1 -> Episode N."""
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='video_series')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    title = models.CharField(max_length=200)
+    premise = models.TextField(blank=True, default='')
+    style = models.CharField(max_length=32, default='pixar_story')
+    character_sheet = models.TextField(blank=True, default='')
+    last_cliffhanger = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-created_at']
+        indexes = [
+            models.Index(fields=['organization', '-updated_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.title} (Org {self.organization_id})"
+
+
+class ProviderCredential(models.Model):
+    """Multi-account encrypted API token pool with live quota tracking & automatic failover."""
+    PROVIDER_CHOICES = (
+        ('huggingface', 'Hugging Face'),
+        ('pexels', 'Pexels'),
+        ('pixabay', 'Pixabay'),
+    )
+    STATUS_CHOICES = (
+        ('active', 'Active & Ready'),
+        ('cooldown', 'Quota Cooldown'),
+        ('invalid', 'Invalid / Expired'),
+    )
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='provider_credentials')
+    provider = models.CharField(max_length=32, choices=PROVIDER_CHOICES, default='huggingface', db_index=True)
+    label = models.CharField(max_length=120, blank=True, default='')
+    account_username = models.CharField(max_length=120, blank=True, default='')
+    plan_tier = models.CharField(max_length=40, blank=True, default='free')
+    encrypted_token = models.TextField()
+    is_active = models.BooleanField(default=True, db_index=True)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default='active', db_index=True)
+    cooldown_until = models.DateTimeField(null=True, blank=True)
+    daily_gpu_quota_sec = models.PositiveIntegerField(default=300)
+    gpu_seconds_used_today = models.PositiveIntegerField(default=0)
+    usage_reset_date = models.DateField(null=True, blank=True)
+    scenes_generated = models.PositiveIntegerField(default=0)
+    videos_completed = models.PositiveIntegerField(default=0)
+    billing_credits_usd = models.FloatField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default='')
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    priority = models.PositiveSmallIntegerField(default=10)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['priority', 'id']
+        indexes = [
+            models.Index(fields=['organization', 'provider', 'is_active']),
+        ]
+
+    def set_token(self, raw_token: str):
+        from apps.social_accounts.crypto import encrypt_token
+        clean = (raw_token or '').strip()
+        self.encrypted_token = encrypt_token(clean) if clean else ''
+
+    def get_token(self) -> str:
+        from apps.social_accounts.crypto import decrypt_token
+        return decrypt_token(self.encrypted_token) if self.encrypted_token else ''
+
+    def masked_token(self) -> str:
+        raw = self.get_token()
+        if not raw:
+            return ''
+        if len(raw) <= 8:
+            return '****'
+        return f'{raw[:5]}...{raw[-4:]}'
+
+    def remaining_gpu_seconds(self) -> int:
+        from django.utils import timezone
+        today = timezone.now().date()
+        used = self.gpu_seconds_used_today if self.usage_reset_date == today else 0
+        if self.status == 'invalid' or not self.is_active:
+            return 0
+        if self.status == 'cooldown' and self.cooldown_until and self.cooldown_until > timezone.now():
+            return 0
+        return max(0, int(self.daily_gpu_quota_sec or 300) - int(used or 0))
+
+    def save(self, *args, **kwargs):
+        from apps.social_accounts.crypto import encrypt_token
+        if self.encrypted_token and not self.encrypted_token.startswith('enc::'):
+            self.encrypted_token = encrypt_token(self.encrypted_token)
+        super().save(*args, **kwargs)
+
+
 class VideoRenderJob(models.Model):
     """Background 60s AI Reel rendering job (Gemini script + edge-tts voice + HF/Pexels/Motion B-roll + subtitles)."""
     STATUS_CHOICES = (
@@ -209,6 +305,12 @@ class VideoRenderJob(models.Model):
     pipeline_item = models.ForeignKey(
         ContentPipelineItem, on_delete=models.SET_NULL, null=True, blank=True, related_name='render_jobs'
     )
+    series = models.ForeignKey(
+        VideoSeries, on_delete=models.SET_NULL, null=True, blank=True, related_name='episodes'
+    )
+    episode_number = models.PositiveIntegerField(null=True, blank=True)
+    episode_recap = models.TextField(blank=True, default='')
+    cliffhanger_hook = models.TextField(blank=True, default='')
     topic_prompt = models.CharField(max_length=500)
     provider = models.CharField(max_length=32, default='auto')  # auto | huggingface | pexels | motion_ai
     style = models.CharField(max_length=32, default='pixar_story')  # pixar_story | tech_modern
@@ -229,4 +331,5 @@ class VideoRenderJob(models.Model):
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['organization', '-created_at']),
+            models.Index(fields=['series', 'episode_number']),
         ]

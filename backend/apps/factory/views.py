@@ -15,7 +15,20 @@ from apps.content.models import MediaAsset
 from apps.scheduling.services import create_post_and_dispatch
 
 from .learning_service import run_weekly_learning_loop
-from .models import ContentLesson, ContentPipelineItem, TrendTopic, VideoRenderJob, WeeklyPerformanceSnapshot
+from .models import (
+    ContentLesson,
+    ContentPipelineItem,
+    ProviderCredential,
+    TrendTopic,
+    VideoRenderJob,
+    VideoSeries,
+    WeeklyPerformanceSnapshot,
+)
+from .provider_pool import (
+    add_provider_credential,
+    get_pool_summary,
+    refresh_credential_status,
+)
 from .reel_generator import AVAILABLE_VOICES, generate_60s_reel_job
 from .script_service import generate_reel_script
 from .serializers import (
@@ -23,6 +36,7 @@ from .serializers import (
     ContentPipelineItemSerializer,
     TrendTopicSerializer,
     VideoRenderJobSerializer,
+    VideoSeriesSerializer,
     WeeklyPerformanceSnapshotSerializer,
 )
 from .trend_service import _is_valid_http_url, refresh_trends_for_org
@@ -481,18 +495,28 @@ class VideoProvidersView(views.APIView):
     """GET/PUT /api/factory/providers/ - check/configure Hugging Face & Pexels keys + voices."""
     permission_classes = [permissions.IsAuthenticated]
 
-    def _payload(self, org, user):
+    def _payload(self, org, user, *, check_remote: bool = False):
+        pool_data = get_pool_summary(org, refresh_stale=check_remote)
+        hf_active = bool(org.get_hf_token()) or any(
+            a.get('provider') == 'huggingface' and a.get('is_active') and a.get('status') != 'invalid'
+            for a in pool_data['accounts']
+        )
+        px_active = bool(org.get_pexels_api_key()) or any(
+            a.get('provider') == 'pexels' and a.get('is_active') and a.get('status') != 'invalid'
+            for a in pool_data['accounts']
+        )
         return {
-            'hf_configured': bool(org.get_hf_token()),
-            'pexels_configured': bool(org.get_pexels_api_key()),
+            'hf_configured': hf_active,
+            'pexels_configured': px_active,
             'can_edit': is_workspace_admin(user),
+            'pool': pool_data,
             'voices': AVAILABLE_VOICES,
             'providers': [
-                {'id': 'auto', 'label': 'Auto Multi-Engine (HF Wan 2.2 AI Video / Z-Image / FLUX / Pollinations Sana / Wikimedia)'},
+                {'id': 'auto', 'label': 'Auto Multi-Engine (HF Wan 2.2 AI Video Pool / Z-Image / FLUX / Pollinations Sana / Wikimedia)'},
                 {'id': 'pollinations_flux', 'label': 'Free AI Video + Keyframes (Wan 2.2 + Z-Image + Pollinations Sana, No Key Needed)'},
                 {'id': 'ai_horde', 'label': 'AI Horde Community GPUs + Wan 2.2 Animation (Free Anonymous)'},
                 {'id': 'wikimedia', 'label': 'Wikimedia Commons Open CC Video + Motion (No API Key Needed)'},
-                {'id': 'huggingface', 'label': 'Hugging Face AI Video (Wan 2.2 / Wan 2.1 / LTX-Video Spaces & Inference API)'},
+                {'id': 'huggingface', 'label': 'Hugging Face AI Video Pool (Multi-Account Failover · Wan 2.2 / Wan 2.1 / LTX-Video)'},
                 {'id': 'pexels', 'label': 'Pexels & Pixabay HD Vertical Stock B-Roll'},
                 {'id': 'motion_ai', 'label': 'Instant Cinema Gradient + Voice + Clean Subtitles'},
             ],
@@ -506,7 +530,8 @@ class VideoProvidersView(views.APIView):
 
     def get(self, request):
         org = resolve_user_organization(request.user)
-        return Response(self._payload(org, request.user))
+        check_remote = parse_bool(request.query_params.get('refresh'), default=False)
+        return Response(self._payload(org, request.user, check_remote=check_remote))
 
     def put(self, request):
         if not is_workspace_admin(request.user):
@@ -516,14 +541,176 @@ class VideoProvidersView(views.APIView):
         d = request.data
         updated = []
         if 'hf_token' in d:
-            org.set_hf_token(d.get('hf_token') or '')
+            tok = (d.get('hf_token') or '').strip()
+            if tok:
+                add_provider_credential(org, provider='huggingface', raw_token=tok, label=str(d.get('hf_label') or '').strip())
+            org.set_hf_token(tok)
             updated.append('hf_token')
         if 'pexels_api_key' in d:
-            org.set_pexels_api_key(d.get('pexels_api_key') or '')
+            pkey = (d.get('pexels_api_key') or '').strip()
+            if pkey:
+                add_provider_credential(org, provider='pexels', raw_token=pkey, label=str(d.get('pexels_label') or '').strip())
+            org.set_pexels_api_key(pkey)
             updated.append('pexels_api_key')
         if updated:
             org.save(update_fields=updated + ['updated_at'])
         return Response(self._payload(org, request.user))
+
+
+class ProviderAccountsView(views.APIView):
+    """GET / POST /api/factory/providers/accounts/ -> list or connect multiple HF/Pexels accounts with credit & quota info."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        refresh = parse_bool(request.query_params.get('refresh'), default=False)
+        return Response(get_pool_summary(org, refresh_stale=refresh))
+
+    def post(self, request):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can connect provider accounts.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        org = resolve_user_organization(request.user)
+        provider = (request.data.get('provider') or 'huggingface').strip().lower()
+        if provider not in ('huggingface', 'pexels', 'pixabay'):
+            return Response({'error': 'Unsupported provider type.'}, status=status.HTTP_400_BAD_REQUEST)
+        token = str(request.data.get('token') or request.data.get('api_key') or '').strip()
+        label = str(request.data.get('label') or '').strip()
+        if not token:
+            return Response({'error': 'Paste a valid token or API key.'}, status=status.HTTP_400_BAD_REQUEST)
+        cred, created = add_provider_credential(org, provider=provider, raw_token=token, label=label, verify=True)
+        pool = get_pool_summary(org, refresh_stale=False)
+        return Response(
+            {
+                'created': created,
+                'account_id': cred.id,
+                'status': cred.status,
+                'account_username': cred.account_username,
+                'plan_tier': cred.plan_tier,
+                'last_error': cred.last_error,
+                'pool': pool,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class ProviderAccountDetailView(views.APIView):
+    """PATCH / DELETE /api/factory/providers/accounts/<pk>/ -> toggle, reactivate, rename, or remove an account."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, pk):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can modify provider accounts.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        org = resolve_user_organization(request.user)
+        cred = ProviderCredential.objects.filter(pk=pk, organization=org).first()
+        if not cred:
+            return Response({'error': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if 'is_active' in request.data:
+            cred.is_active = parse_bool(request.data['is_active'], default=True)
+        if 'label' in request.data and str(request.data['label']).strip():
+            cred.label = str(request.data['label']).strip()[:120]
+        if parse_bool(request.data.get('reset_cooldown'), default=False):
+            cred.status = 'active'
+            cred.cooldown_until = None
+            cred.last_error = ''
+        cred.save()
+        return Response({'pool': get_pool_summary(org, refresh_stale=False)})
+
+    def delete(self, request, pk):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only a workspace admin can remove provider accounts.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        org = resolve_user_organization(request.user)
+        cred = ProviderCredential.objects.filter(pk=pk, organization=org).first()
+        if not cred:
+            return Response({'error': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+        deleted_raw = cred.get_token()
+        provider = cred.provider
+        cred.delete()
+        # Update legacy org field if deleted token matched legacy token
+        if provider == 'huggingface' and deleted_raw and org.get_hf_token() == deleted_raw:
+            next_c = ProviderCredential.objects.filter(organization=org, provider='huggingface', is_active=True).first()
+            org.set_hf_token(next_c.get_token() if next_c else '')
+            org.save(update_fields=['hf_token', 'updated_at'])
+        elif provider == 'pexels' and deleted_raw and org.get_pexels_api_key() == deleted_raw:
+            next_p = ProviderCredential.objects.filter(organization=org, provider='pexels', is_active=True).first()
+            org.set_pexels_api_key(next_p.get_token() if next_p else '')
+            org.save(update_fields=['pexels_api_key', 'updated_at'])
+        return Response({'pool': get_pool_summary(org, refresh_stale=False)})
+
+
+class ProviderAccountRefreshView(views.APIView):
+    """POST /api/factory/providers/accounts/<pk>/refresh/ -> live check HF account credits & plan."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        org = resolve_user_organization(request.user)
+        if pk == 0:
+            for c in ProviderCredential.objects.filter(organization=org):
+                refresh_credential_status(c, save=True)
+        else:
+            cred = ProviderCredential.objects.filter(pk=pk, organization=org).first()
+            if not cred:
+                return Response({'error': 'Account not found.'}, status=status.HTTP_404_NOT_FOUND)
+            refresh_credential_status(cred, save=True)
+        return Response({'pool': get_pool_summary(org, refresh_stale=False)})
+
+
+class VideoSeriesListCreateView(views.APIView):
+    """GET / POST /api/factory/series/ -> manage episodic Reel series with character & plot continuity."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        series_qs = VideoSeries.objects.filter(organization=org).prefetch_related('episodes')
+        return Response({'series': VideoSeriesSerializer(series_qs, many=True).data})
+
+    def post(self, request):
+        org = resolve_user_organization(request.user)
+        title = str(request.data.get('title') or '').strip()
+        if not title:
+            return Response({'error': 'Series title is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        series = VideoSeries.objects.create(
+            organization=org,
+            created_by=request.user,
+            title=title[:200],
+            premise=str(request.data.get('premise') or '').strip()[:1000],
+            style=(request.data.get('style') or 'pixar_story').strip()[:32],
+            character_sheet=str(request.data.get('character_sheet') or '').strip()[:1000],
+        )
+        return Response(VideoSeriesSerializer(series).data, status=status.HTTP_201_CREATED)
+
+
+class VideoSeriesDetailView(views.APIView):
+    """GET / PATCH / DELETE /api/factory/series/<pk>/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        org = resolve_user_organization(request.user)
+        series = VideoSeries.objects.filter(pk=pk, organization=org).first()
+        if not series:
+            return Response({'error': 'Series not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(VideoSeriesSerializer(series).data)
+
+    def patch(self, request, pk):
+        org = resolve_user_organization(request.user)
+        series = VideoSeries.objects.filter(pk=pk, organization=org).first()
+        if not series:
+            return Response({'error': 'Series not found.'}, status=status.HTTP_404_NOT_FOUND)
+        for fld in ('title', 'premise', 'style', 'character_sheet', 'last_cliffhanger'):
+            if fld in request.data:
+                setattr(series, fld, str(request.data[fld] or '').strip())
+        series.save()
+        return Response(VideoSeriesSerializer(series).data)
+
+    def delete(self, request, pk):
+        org = resolve_user_organization(request.user)
+        series = VideoSeries.objects.filter(pk=pk, organization=org).first()
+        if not series:
+            return Response({'error': 'Series not found.'}, status=status.HTTP_404_NOT_FOUND)
+        series.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 def _execute_video_render_job(job_id: int):
@@ -583,10 +770,31 @@ class ProVideoListCreateView(views.APIView):
         except (TypeError, ValueError):
             target_sec = 65
 
+        series = None
+        ep_num = None
+        series_id = d.get('series_id')
+        new_series_title = str(d.get('create_series_title') or '').strip()
+        if series_id:
+            series = VideoSeries.objects.filter(pk=series_id, organization=org).first()
+        elif new_series_title:
+            series = VideoSeries.objects.create(
+                organization=org,
+                created_by=request.user,
+                title=new_series_title[:200],
+                premise=str(d.get('series_premise') or topic)[:1000],
+                style=style,
+                character_sheet=str(d.get('series_character_sheet') or '').strip()[:1000],
+            )
+        if series:
+            last_ep = series.episodes.order_by('-episode_number').first()
+            ep_num = (last_ep.episode_number + 1) if (last_ep and last_ep.episode_number) else (series.episodes.count() + 1)
+
         job = VideoRenderJob.objects.create(
             organization=org,
             created_by=request.user,
             pipeline_item=pipeline_item,
+            series=series,
+            episode_number=ep_num,
             topic_prompt=topic[:500],
             provider=provider,
             style=style,
@@ -594,7 +802,11 @@ class ProVideoListCreateView(views.APIView):
             target_seconds=target_sec,
             status='queued',
             progress_pct=5,
-            step_label='Queued 60s Reel render...',
+            step_label=(
+                f'Queued Episode {ep_num} ({series.title[:40]})...'
+                if series
+                else 'Queued multi-scene AI Reel render...'
+            ),
         )
         if _run_inline():
             _execute_video_render_job(job.id)

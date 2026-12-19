@@ -56,9 +56,6 @@ export default function ContentFactory() {
 
   // Pro 60s AI Video Studio (Hugging Face / Pexels / Voice + Subtitles)
   const [providersInfo, setProvidersInfo] = useState(null);
-  const [hfTokenInput, setHfTokenInput] = useState('');
-  const [pexelsKeyInput, setPexelsKeyInput] = useState('');
-  const [savingProviders, setSavingProviders] = useState(false);
   const [proTopic, setProTopic] = useState('');
   const [proStyle, setProStyle] = useState('pixar_story');
   const [proVoice, setProVoice] = useState('en-US-AndrewNeural');
@@ -68,6 +65,15 @@ export default function ContentFactory() {
   const [activeProJob, setActiveProJob] = useState(null);
   const [proSubmittingId, setProSubmittingId] = useState(null);
   const [proTargetAccounts, setProTargetAccounts] = useState([]);
+  const [seriesList, setSeriesList] = useState([]);
+  const [selectedSeriesId, setSelectedSeriesId] = useState('');
+  const [newSeriesTitle, setNewSeriesTitle] = useState('');
+  const [newSeriesCharacter, setNewSeriesCharacter] = useState('');
+  const [newAcctProvider, setNewAcctProvider] = useState('huggingface');
+  const [newAcctLabel, setNewAcctLabel] = useState('');
+  const [newAcctToken, setNewAcctToken] = useState('');
+  const [addingAcct, setAddingAcct] = useState(false);
+  const [refreshingPool, setRefreshingPool] = useState(false);
 
   const loadPipeline = async () => {
     setLoadingItems(true);
@@ -131,18 +137,21 @@ export default function ContentFactory() {
     if (!mountedRef.current || pollRef.current !== myRun) return;
     if (job?.status === 'completed') {
       showToast('Animated Reel MP4 ready! Review preview before posting.', 'success');
+      loadProStudio();
     } else if (job?.status === 'failed') {
       showToast(job.error || 'Video render failed.', 'error');
     }
   };
 
-  const loadProStudio = async () => {
+  const loadProStudio = async (refreshCredits = false) => {
     try {
-      const [p, v] = await Promise.all([
-        factoryService.getVideoProviders(),
+      const [p, v, s] = await Promise.all([
+        factoryService.getVideoProviders(refreshCredits),
         factoryService.getProVideos(),
+        factoryService.getVideoSeries().catch(() => ({ series: [] })),
       ]);
       setProvidersInfo(p);
+      setSeriesList(s.series || []);
       const jobs = v.jobs || [];
       setProJobs(jobs);
       if (!activeProJob && jobs.length > 0) {
@@ -1082,12 +1091,83 @@ export default function ContentFactory() {
               <div>
                 <h2 className="text-lg font-bold text-on-surface flex items-center gap-2">
                   <span className="material-symbols-outlined text-primary">movie_edit</span>
-                  60-Second Narrated AI Reel Studio
+                  Multi-Scene Narrated AI Reel &amp; Episode Studio
                 </h2>
                 <p className="text-xs text-on-surface-variant mt-0.5">
-                  Writes an 8-scene storyboard + character consistency bible via Gemini / Hugging Face / Pollinations Open-Source LLMs, records neural voiceover + word-highlighted karaoke subtitles, and renders 1080×1920 scenes with smooth crossfades and evolving ambient score.
+                  Renders fast-cut 14–24 scene animated stories (~4.5s per visual beat) with optional Episode 1 → Episode N continuity, multi-account Hugging Face auto-failover, neural voiceover, and clean lower-third subtitles.
                 </p>
               </div>
+
+              {/* Episodic Storytelling Series & Continuity Selector */}
+              {(() => {
+                const activeSeriesObj = seriesList.find((sr) => String(sr.id) === String(selectedSeriesId));
+                return (
+                  <div className="p-3.5 rounded-xl bg-surface-container border border-outline-variant/30 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[16px] text-primary">auto_stories</span>
+                        Story Continuity Mode
+                      </label>
+                      {activeSeriesObj && (
+                        <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[11px] font-bold">
+                          Next: Episode {(activeSeriesObj.episodes_count || 0) + 1}
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      value={selectedSeriesId}
+                      onChange={(e) => setSelectedSeriesId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-surface-container-lowest text-xs border border-outline-variant/30"
+                    >
+                      <option value="">Standalone Story Reel (Single Episode)</option>
+                      <option value="__new__">+ Start a New Episodic Series (Episode 1 → 2 → 3...)</option>
+                      {seriesList.map((sr) => (
+                        <option key={sr.id} value={String(sr.id)}>
+                          Series: {sr.title} ({sr.episodes_count || 0} episode{sr.episodes_count === 1 ? '' : 's'} — Create Ep {(sr.episodes_count || 0) + 1})
+                        </option>
+                      ))}
+                    </select>
+
+                    {selectedSeriesId === '__new__' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={newSeriesTitle}
+                          onChange={(e) => setNewSeriesTitle(e.target.value)}
+                          placeholder="Series Title (e.g. The Silent Builder)"
+                          className="px-3 py-2 rounded-xl bg-surface-container-lowest text-xs border border-outline-variant/30"
+                        />
+                        <input
+                          type="text"
+                          value={newSeriesCharacter}
+                          onChange={(e) => setNewSeriesCharacter(e.target.value)}
+                          placeholder="Main Character Look (optional — auto-locked from Ep 1)"
+                          className="px-3 py-2 rounded-xl bg-surface-container-lowest text-xs border border-outline-variant/30"
+                        />
+                      </div>
+                    )}
+
+                    {activeSeriesObj && (
+                      <div className="text-[11px] space-y-1.5 pt-1 text-on-surface-variant">
+                        {activeSeriesObj.last_cliffhanger && (
+                          <div className="p-2 rounded-lg bg-surface-container-lowest border border-outline-variant/30">
+                            <strong className="text-on-surface">Continuing from previous episode:</strong> {activeSeriesObj.last_cliffhanger}
+                          </div>
+                        )}
+                        {(activeSeriesObj.episodes_summary || []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeSeriesObj.episodes_summary.map((ep) => (
+                              <span key={ep.id} className="px-2 py-0.5 rounded-md bg-surface-container-lowest border border-outline-variant/30 font-semibold">
+                                Ep {ep.episode_number}: {ep.status}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="space-y-3">
                 <div>
@@ -1165,94 +1245,245 @@ export default function ContentFactory() {
                       onChange={(e) => setProTargetSec(Number(e.target.value))}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
-                      <option value={65}>~65 seconds (1 min+)</option>
-                      <option value={90}>~90 seconds (1.5 min)</option>
-                      <option value={115}>~115 seconds (~2 min)</option>
+                      <option value={65}>~65 seconds (14 scenes · 4.5s/beat)</option>
+                      <option value={90}>~90 seconds (19 scenes · 1.5 min)</option>
+                      <option value={115}>~115 seconds (24 scenes · ~2 min)</option>
                     </select>
                   </div>
                 </div>
 
                 <button
                   type="button"
-                  disabled={!proTopic.trim() || (activeProJob && !['completed', 'failed'].includes(activeProJob.status))}
+                  disabled={
+                    !proTopic.trim()
+                    || (selectedSeriesId === '__new__' && !newSeriesTitle.trim())
+                    || (activeProJob && !['completed', 'failed'].includes(activeProJob.status))
+                  }
                   onClick={async () => {
                     try {
-                      let job = await factoryService.generateProVideo({
+                      const payload = {
                         topic: proTopic.trim(),
                         style: proStyle,
                         provider: proProvider,
                         voice: proVoice,
                         target_seconds: proTargetSec,
-                      });
+                      };
+                      if (selectedSeriesId === '__new__' && newSeriesTitle.trim()) {
+                        payload.create_series_title = newSeriesTitle.trim();
+                        if (newSeriesCharacter.trim()) payload.series_character_sheet = newSeriesCharacter.trim();
+                      } else if (selectedSeriesId && selectedSeriesId !== '__new__') {
+                        payload.series_id = Number(selectedSeriesId);
+                      }
+                      let job = await factoryService.generateProVideo(payload);
+                      if (job.series && selectedSeriesId === '__new__') {
+                        setSelectedSeriesId(String(job.series));
+                        setNewSeriesTitle('');
+                        setNewSeriesCharacter('');
+                      }
                       setActiveProJob(job);
                       setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
-                      showToast('Rendering animated AI Reel scene-by-scene in background...', 'info');
+                      showToast('Rendering multi-scene animated AI Reel in background...', 'info');
                       await watchProJob(job);
                     } catch (e) {
-                      showToast(e?.response?.data?.error || 'Could not start 60s video render.', 'error');
+                      showToast(e?.response?.data?.error || 'Could not start video render.', 'error');
                     }
                   }}
                   className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-primary to-fuchsia-600 text-white text-sm font-bold cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
                 >
                   <span className="material-symbols-outlined text-[20px]">auto_awesome</span>
-                  Generate 60s Narrated Reel
+                  {selectedSeriesId ? 'Generate Next Episode Reel' : 'Generate Multi-Scene Animated Reel'}
                 </button>
               </div>
             </div>
 
-            {/* Provider Credentials Panel */}
-            <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-on-surface">Connect Hugging Face &amp; Pexels Video Providers</h3>
-                <div className="flex gap-1.5 text-[11px] font-bold">
-                  <span className={`px-2 py-0.5 rounded-full ${providersInfo?.hf_configured ? 'bg-emerald-500/15 text-emerald-700' : 'bg-surface-container text-on-surface-variant'}`}>
-                    HF: {providersInfo?.hf_configured ? 'Connected' : 'Not set'}
-                  </span>
-                  <span className={`px-2 py-0.5 rounded-full ${providersInfo?.pexels_configured ? 'bg-emerald-500/15 text-emerald-700' : 'bg-surface-container text-on-surface-variant'}`}>
-                    Pexels: {providersInfo?.pexels_configured ? 'Connected' : 'Not set'}
+            {/* Multi-Account AI Pool & Live Leftover Credits Monitor */}
+            <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-on-surface flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[18px] text-primary">hub</span>
+                    Multi-Account AI Pool &amp; Leftover Credits
+                  </h3>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Connect multiple Hugging Face accounts — if one account runs low or hits cooldown, rendering switches seamlessly to the next account (or free Pollinations / Wikimedia) and never stops.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={refreshingPool}
+                  onClick={async () => {
+                    setRefreshingPool(true);
+                    try {
+                      const res = await factoryService.refreshProviderAccount(0);
+                      setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
+                      showToast('Refreshed Hugging Face account plans & remaining credits.', 'success');
+                    } catch {
+                      showToast('Could not refresh credit status.', 'error');
+                    } finally {
+                      setRefreshingPool(false);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-surface-container text-[11px] font-bold text-on-surface hover:bg-surface-container-high cursor-pointer disabled:opacity-50"
+                >
+                  {refreshingPool ? 'Checking...' : 'Refresh Credits'}
+                </button>
+              </div>
+
+              {/* Aggregate Pool Leftover Credits Summary */}
+              {providersInfo?.pool?.summary && (
+                <div className="p-3 rounded-xl bg-surface-container border border-outline-variant/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-on-surface">
+                      {providersInfo.pool.summary.active_hf_accounts} Active HF Account{providersInfo.pool.summary.active_hf_accounts === 1 ? '' : 's'}
+                    </span>
+                    {providersInfo.pool.summary.cooldown_hf_accounts > 0 && (
+                      <span className="ml-2 text-amber-600 font-semibold">
+                        ({providersInfo.pool.summary.cooldown_hf_accounts} cooling down)
+                      </span>
+                    )}
+                    <p className="text-[11px] text-on-surface-variant mt-0.5">
+                      Leftover Capacity: <strong>~{providersInfo.pool.summary.total_estimated_scenes_left} Wan 2.2 animated scenes</strong> ({providersInfo.pool.summary.total_remaining_gpu_sec}s GPU) · Auto-Failover: <strong className="text-emerald-600">ON</strong>
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-bold">
+                    {providersInfo.pool.summary.estimated_65s_reels_left} Full Reels + Unlimited Fallback
                   </span>
                 </div>
+              )}
+
+              {/* Connected Accounts List with Individual Quota Bars */}
+              {(providersInfo?.pool?.accounts || []).length > 0 && (
+                <div className="space-y-2">
+                  {providersInfo.pool.accounts.map((acc) => (
+                    <div key={acc.id} className="p-2.5 rounded-xl bg-surface-container/60 border border-outline-variant/30 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[10px] font-bold uppercase">{acc.provider}</span>
+                          <span className="font-bold text-on-surface truncate">
+                            {acc.account_username ? `@${acc.account_username}` : acc.label}
+                          </span>
+                          <span className="text-[10.5px] text-on-surface-variant">{acc.masked_token}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-surface-container-highest text-[10px] font-semibold uppercase">{acc.plan_tier || 'free'}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            acc.status === 'active' && acc.is_active
+                              ? 'bg-emerald-500/15 text-emerald-700'
+                              : acc.status === 'cooldown'
+                                ? 'bg-amber-500/15 text-amber-700'
+                                : 'bg-error/15 text-error'
+                          }`}>
+                            {!acc.is_active ? 'Paused' : acc.status === 'active' ? `${acc.quota_pct_left}% Left (~${acc.estimated_scenes_left} scenes)` : acc.status}
+                          </span>
+                          {providersInfo?.can_edit && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await factoryService.updateProviderAccount(acc.id, {
+                                    is_active: !acc.is_active,
+                                    reset_cooldown: acc.status === 'cooldown',
+                                  });
+                                  setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
+                                }}
+                                className="px-2 py-0.5 rounded bg-surface-container-highest text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                {acc.is_active ? 'Pause' : 'Enable'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await factoryService.deleteProviderAccount(acc.id);
+                                  setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
+                                  showToast('Removed provider account.', 'info');
+                                }}
+                                className="px-2 py-0.5 rounded bg-error/10 text-error text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${acc.quota_pct_left > 35 ? 'bg-emerald-500' : acc.quota_pct_left > 10 ? 'bg-amber-500' : 'bg-error'}`}
+                          style={{ width: `${acc.quota_pct_left || 0}%` }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-between text-[10.5px] text-on-surface-variant">
+                        <span>
+                          GPU Used Today: {acc.gpu_seconds_used_today}s / {acc.daily_gpu_quota_sec}s · Total Scenes: {acc.scenes_generated}
+                          {acc.billing_credits_usd !== null && acc.billing_credits_usd !== undefined ? ` · Billing Credits: $${acc.billing_credits_usd}` : ''}
+                        </span>
+                        {acc.last_error && <span className="text-amber-700 truncate max-w-xs">{acc.last_error}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Add Another Account Form */}
+              <div className="pt-2 border-t border-outline-variant/20 space-y-2">
+                <p className="text-xs font-semibold text-on-surface">+ Add Hugging Face or Pexels Account to Pool</p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <select
+                    value={newAcctProvider}
+                    onChange={(e) => setNewAcctProvider(e.target.value)}
+                    className="px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                  >
+                    <option value="huggingface">Hugging Face (hf_...)</option>
+                    <option value="pexels">Pexels Video API</option>
+                    <option value="pixabay">Pixabay Video API</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newAcctLabel}
+                    onChange={(e) => setNewAcctLabel(e.target.value)}
+                    placeholder="Label (e.g. HF Account #2)"
+                    className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                  />
+                  <input
+                    type="password"
+                    value={newAcctToken}
+                    onChange={(e) => setNewAcctToken(e.target.value)}
+                    placeholder="Paste hf_... token or API key"
+                    className="sm:col-span-2 px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={addingAcct || !newAcctToken.trim() || !providersInfo?.can_edit}
+                  onClick={async () => {
+                    setAddingAcct(true);
+                    try {
+                      const res = await factoryService.addProviderAccount({
+                        provider: newAcctProvider,
+                        label: newAcctLabel.trim(),
+                        token: newAcctToken.trim(),
+                      });
+                      setProvidersInfo((prev) => ({
+                        ...(prev || {}),
+                        hf_configured: res.pool?.summary?.active_hf_accounts > 0 || prev?.hf_configured,
+                        pool: res.pool,
+                      }));
+                      setNewAcctLabel('');
+                      setNewAcctToken('');
+                      showToast(
+                        `Connected ${res.account_username ? `@${res.account_username}` : 'account'} (${res.plan_tier || 'active'}) to auto-failover pool!`,
+                        'success',
+                      );
+                    } catch (e) {
+                      showToast(e?.response?.data?.error || 'Could not add account.', 'error');
+                    } finally {
+                      setAddingAcct(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {addingAcct ? 'Verifying & Linking...' : 'Connect Account to Pool'}
+                </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="password"
-                  value={hfTokenInput}
-                  onChange={(e) => setHfTokenInput(e.target.value)}
-                  placeholder="Hugging Face Token (hf_... with Inference Providers)"
-                  className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
-                />
-                <input
-                  type="password"
-                  value={pexelsKeyInput}
-                  onChange={(e) => setPexelsKeyInput(e.target.value)}
-                  placeholder="Pexels Free Video API Key (HD vertical stock)"
-                  className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={savingProviders || !providersInfo?.can_edit}
-                onClick={async () => {
-                  setSavingProviders(true);
-                  try {
-                    const body = {};
-                    if (hfTokenInput.trim()) body.hf_token = hfTokenInput.trim();
-                    if (pexelsKeyInput.trim()) body.pexels_api_key = pexelsKeyInput.trim();
-                    const res = await factoryService.saveVideoProviders(body);
-                    setProvidersInfo(res);
-                    setHfTokenInput('');
-                    setPexelsKeyInput('');
-                    showToast('Video provider keys saved securely.', 'success');
-                  } catch (e) {
-                    showToast(e?.response?.data?.error || 'Could not save keys.', 'error');
-                  } finally {
-                    setSavingProviders(false);
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-surface-container-highest text-xs font-bold text-on-surface cursor-pointer disabled:opacity-50"
-              >
-                {savingProviders ? 'Saving...' : 'Save Provider Keys'}
-              </button>
             </div>
           </div>
 
@@ -1285,7 +1516,31 @@ export default function ContentFactory() {
                       </div>
                       <p className="text-[11px] text-on-surface-variant">
                         Duration: <strong>{activeProJob.output_media_detail.duration || '~60s'}</strong> · {activeProJob.output_media_detail.dimensions}
+                        {activeProJob.series_title ? ` · ${activeProJob.series_title} (Ep ${activeProJob.episode_number || 1})` : ''}
                       </p>
+                      {(activeProJob.episode_recap || activeProJob.cliffhanger_hook) && (
+                        <div className="p-2.5 rounded-xl bg-surface-container border border-outline-variant/30 text-[11px] space-y-1">
+                          {activeProJob.episode_recap && (
+                            <p><strong>Episode Recap:</strong> {activeProJob.episode_recap}</p>
+                          )}
+                          {activeProJob.cliffhanger_hook && (
+                            <p className="text-primary"><strong>Next Episode Hook:</strong> {activeProJob.cliffhanger_hook}</p>
+                          )}
+                          {activeProJob.series && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSeriesId(String(activeProJob.series));
+                                setProTopic(`Continue from Episode ${activeProJob.episode_number || 1}: ${activeProJob.cliffhanger_hook || activeProJob.topic_prompt}`);
+                                showToast(`Loaded Series Episode ${(activeProJob.episode_number || 1) + 1} continuation!`, 'info');
+                              }}
+                              className="mt-1 px-2.5 py-1 rounded-lg bg-primary text-on-primary text-[11px] font-bold cursor-pointer"
+                            >
+                              + Continue Story (Episode {(activeProJob.episode_number || 1) + 1})
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-1.5">
                         {accounts.map((acc) => {
                           const on = proTargetAccounts.includes(acc.id);
