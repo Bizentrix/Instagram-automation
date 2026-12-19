@@ -58,6 +58,7 @@ from apps.content.media_processing import process_video_file, resolve_ffmpeg_bin
 from apps.content.models import MediaAsset
 from .dark_ui_renderer import (
     render_2d_creator_avatar_png,
+    render_dark_ui_ae_scene_mp4,
     render_dark_ui_card_png,
     render_dark_ui_grid_bg,
     render_dark_ui_subtitle_png,
@@ -297,20 +298,22 @@ def plan_60s_reel_storyboard(
     topic_clean = (topic_prompt or '').strip() or 'A quiet comeback story of consistency changing everything'
     voice_cfg = BrandVoiceSettings.objects.filter(organization=org).first()
     tone = getattr(voice_cfg, 'tone', '') or 'Warm, emotional, human-first cinematic storytelling'
-    scene_count = 14 if target_seconds <= 75 else (19 if target_seconds <= 100 else 24)
-    words_target = max(145, min(300, int(target_seconds * 2.35)))
+    is_ae_mode = style == 'dark_ui_avatar'
+    scene_count = (12 if target_seconds <= 75 else (16 if target_seconds <= 100 else 20)) if is_ae_mode else (14 if target_seconds <= 75 else (19 if target_seconds <= 100 else 24))
+    words_target = max(95, min(160, int(target_seconds * 1.65))) if is_ae_mode else max(145, min(300, int(target_seconds * 2.35)))
     visual_style_instruction = STYLE_PRESETS.get(style) or STYLE_PRESETS['pixar_story']
 
     ep_block, locked_char, prev_cliff = _build_episode_continuity_context(series, episode_number)
     ep_num = int(episode_number or (series.episodes.count() + 1)) if series else None
     script_hint = f"\nAdapt or include the creator's script notes below:\n{custom_script[:1500]}\n" if custom_script.strip() else ""
     dark_ui_hint = (
-        "\nIMPORTANT FOR DARK UI AVATAR STYLE: Write punchy, direct first/second-person tech/creator explainer beats "
-        "(hook, workflow secrets, tool comparisons, analytics insights, clear takeaways). Give every scene a crisp 2-4 word `editorial_title` for its animated UI card header.\n"
-        if style == 'dark_ui_avatar'
+        "\nIMPORTANT FOR DARK UI AVATAR AFTER-EFFECTS STYLE: Write ultra-punchy 7-10 spoken word creator hooks/beats per scene "
+        "(zero long filler paragraphs — fast ~3.5s cuts totaling ~42-50s). Give EVERY scene a crisp 2-4 word `editorial_title` for its animated UI card.\n"
+        if is_ae_mode
         else ""
     )
-    prompt = f"""Create a vivid, deeply engaging {target_seconds}-second vertical Instagram Reel animated story (~{words_target} spoken words total, split into {scene_count} distinct fast-paced visual scenes of ~10-14 spoken words each so the visuals change every ~4.5 seconds!).
+    beat_words_hint = "7-10 punchy spoken words (~3.5s per visual cut)" if is_ae_mode else "~10-14 spoken words each so the visuals change every ~4.5 seconds"
+    prompt = f"""Create a vivid, deeply engaging {target_seconds}-second vertical Instagram Reel animated story (~{words_target} spoken words total, split into {scene_count} distinct fast-paced visual scenes of {beat_words_hint}!).
 TOPIC / STORY: {topic_clean}
 TONE: {tone}
 VISUAL STYLE: {visual_style_instruction}
@@ -743,6 +746,14 @@ Return STRICT JSON:
                 dedup_idx.append(idx_k)
         scenes = [scenes[i] for i in sorted(dedup_idx)[:scene_count]]
 
+    if is_ae_mode and not custom_script.strip():
+        for sc in scenes:
+            wds = (sc.get('narration') or '').split()
+            if len(wds) > 12:
+                sc['narration'] = ' '.join(wds[:11]).rstrip(',;:-') + '.'
+            if not (sc.get('editorial_title') or '').strip():
+                sc['editorial_title'] = ' '.join((sc.get('narration') or '').split()[:3]).strip(' .,!?:;')
+
     return {
         'title': (f"{series.title[:60]} · Ep {ep_num}: {topic_clean[:90]}" if (series and ep_num) else topic_clean)[:180],
         'character_sheet': char_prefix,
@@ -754,9 +765,9 @@ Return STRICT JSON:
     }
 
 
-async def _edge_tts_synthesize_scene(text: str, voice: str, out_mp3: str) -> list[dict]:
+async def _edge_tts_synthesize_scene(text: str, voice: str, out_mp3: str, rate: str = '-4%') -> list[dict]:
     import edge_tts
-    comm = edge_tts.Communicate(text, voice=voice, rate='-4%')
+    comm = edge_tts.Communicate(text, voice=voice, rate=rate)
     words = []
     with open(out_mp3, 'wb') as f:
         async for chunk in comm.stream():
@@ -890,6 +901,7 @@ def synthesize_scene_audio(
     ffmpeg_exe: str,
     chunk_size: int = 4,
     org=None,
+    rate: str = '-4%',
 ) -> tuple[float, list[dict], str]:
     """Generate ElevenLabs Studio narration (when linked) or Edge-TTS neural voiceover + timed subtitle cues."""
     words = None
@@ -904,7 +916,7 @@ def synthesize_scene_audio(
     if words is None:
         try:
             edge_voice = voice if ('-' in str(voice)) else 'en-US-AndrewNeural'
-            words = _run_async_safe(_edge_tts_synthesize_scene(text, edge_voice, out_mp3)) or []
+            words = _run_async_safe(_edge_tts_synthesize_scene(text, edge_voice, out_mp3, rate=rate)) or []
             voice_engine = 'edge_tts'
         except Exception as exc:
             logger.warning('edge-tts failed, using fallback silence: %s', exc)
@@ -2000,82 +2012,23 @@ def _render_dark_ui_avatar_scene(
     topic_prompt: str,
 ) -> tuple[str, str, bytes]:
     """
-    Render crisp `@dan.ai.telugu`-style Dark Engineering Grid + Floating Neon Acid-Lime UI Motion Card +
-    Persistent Bottom-Right Talking 2D Creator Avatar + Mid-Lower-Left Figma Word-Box Kinetic Subtitles.
+    Render genuine 30fps keyframed After Effects motion graphics (`after_effects_dark_ui`):
+      - Parallax grid + 6 animated UI compositions + audio-synced avatar + spring word-boxes + UI SFX.
     """
-    bg_png = render_dark_ui_grid_bg(os.path.join(tmpdir, f'dui_bg_{scene_idx}.png'), scene_idx)
-    card_png = render_dark_ui_card_png(scene, topic_prompt, org_name, scene_idx, os.path.join(tmpdir, f'dui_card_{scene_idx}.png'))
-    av_closed = render_2d_creator_avatar_png(scene_idx, False, os.path.join(tmpdir, f'dui_av0_{scene_idx}.png'))
-    av_open = render_2d_creator_avatar_png(scene_idx, True, os.path.join(tmpdir, f'dui_av1_{scene_idx}.png'))
-
-    cap_pngs = []
-    for p_idx, phr in enumerate(phrases or []):
-        wds = phr.get('words') or (phr.get('text') or '').split()
-        if wds:
-            png = render_dark_ui_subtitle_png(
-                wds,
-                int(phr.get('active_idx', 0)),
-                os.path.join(tmpdir, f'dui_cap_{scene_idx}_{p_idx}.png'),
-            )
-            cap_pngs.append((png, phr['start'], phr['end']))
-
     out_clip = os.path.join(tmpdir, f'clip_{scene_idx}.mp4')
-    cmd = [
-        ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
-        '-loop', '1', '-t', f'{duration:.2f}', '-i', bg_png,
-        '-i', audio_mp3,
-        '-loop', '1', '-t', f'{duration:.2f}', '-i', card_png,
-        '-loop', '1', '-t', f'{duration:.2f}', '-i', av_closed,
-        '-loop', '1', '-t', f'{duration:.2f}', '-i', av_open,
-    ]
-    filter_parts = [
-        '[0:v]fps=30,format=yuv420p[v0]',
-        "[v0][2:v]overlay=60:'195+10*sin(t*1.8)':shortest=1[vcard]",
-        "[vcard][3:v]overlay=625:1320:shortest=1[vav0]",
-        "[vav0][4:v]overlay=625:1320:enable='lt(mod(t,0.34),0.17)':shortest=1[vav1]",
-    ]
-    last_label = '[vav1]'
-    next_in_idx = 5
-
-    for idx, (png, st, en) in enumerate(cap_pngs[:24]):
-        cmd += ['-loop', '1', '-t', f'{duration:.2f}', '-i', png]
-        next_label = f'[vc_{scene_idx}_{idx}]'
-        filter_parts.append(
-            f"{last_label}[{next_in_idx}:v]overlay=64:1255:enable='between(t,{st:.2f},{en:.2f})':shortest=1{next_label}"
-        )
-        last_label = next_label
-        next_in_idx += 1
-
-    fade_out_v = max(0.25, duration - 0.14)
-    fade_out_a = max(0.25, duration - 0.08)
-    filter_parts.append(f"{last_label}fade=t=in:st=0:d=0.12,fade=t=out:st={fade_out_v:.2f}:d=0.14[vfinal]")
-    filter_parts.append(f"[1:a]afade=t=in:st=0:d=0.05,afade=t=out:st={fade_out_a:.2f}:d=0.08[afinal]")
-
-    cmd += [
-        '-filter_complex', ';'.join(filter_parts),
-        '-map', '[vfinal]', '-map', '[afinal]',
-        '-t', f'{duration:.2f}',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-        '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-        out_clip,
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
-    if proc.returncode != 0 or not os.path.exists(out_clip):
-        raise RuntimeError(f'Dark UI Scene {scene_idx} FFmpeg error: {(proc.stderr or "")[-300:]}')
-
-    preview_bytes = b''
-    try:
-        prev_jpg = os.path.join(tmpdir, f'liveprev_{scene_idx}.jpg')
-        subprocess.run(
-            [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-ss', '0.5', '-i', out_clip, '-vframes', '1', '-vf', 'scale=360:640', prev_jpg],
-            capture_output=True, text=True, timeout=20,
-        )
-        if os.path.exists(prev_jpg):
-            with open(prev_jpg, 'rb') as pf:
-                preview_bytes = pf.read()
-    except Exception:
-        pass
-    return out_clip, 'dark_ui_avatar', preview_bytes
+    _, preview_bytes = render_dark_ui_ae_scene_mp4(
+        scene_idx=scene_idx,
+        scene=scene,
+        duration=duration,
+        phrases=phrases,
+        audio_mp3=audio_mp3,
+        ffmpeg_exe=ffmpeg_exe,
+        tmpdir=tmpdir,
+        org_name=org_name,
+        topic_prompt=topic_prompt,
+        out_clip=out_clip,
+    )
+    return out_clip, 'after_effects_dark_ui', preview_bytes
 
 
 def _render_scene_video_with_captions(
@@ -2534,6 +2487,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
         job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
         chunk_len = 3 if style == 'dark_ui_avatar' else 4
+        voice_rate = '+10%' if style == 'dark_ui_avatar' else '-4%'
         scene_audio = []
         voice_engines = set()
         for idx, sc in enumerate(scenes):
@@ -2545,6 +2499,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 ffmpeg_exe,
                 chunk_size=chunk_len,
                 org=org,
+                rate=voice_rate,
             )
             voice_engines.add(v_eng)
             scene_audio.append((dur, phrases, amp3))

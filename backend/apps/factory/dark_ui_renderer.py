@@ -1,29 +1,36 @@
 """
-Procedural 9:16 Dark Tech Engineering Grid + Neon Acid-Lime UI Motion Cards +
-Persistent 2D Cartoon Creator Avatar + Figma Vector-Box Kinetic Subtitle renderer
-for the `dark_ui_avatar` Viral IG Explainer Reel style.
+30fps Keyframed After Effects Motion-Graphics Engine for the `dark_ui_avatar` Viral IG Explainer Style:
+  - Parallax moving Dark Engineering Grid canvas (`#0D0F0C`) with radial acid-lime spotlight
+  - 6 genuine keyframed After Effects UI motion compositions (`ease_out_back` springs, staggered pill/tile
+    reveals, sweeping Bezier cursor clicks, un-fanning 3D decks, sweeping KPI rings, ticking counters,
+    scrolling iPhone feed, rising benchmark bars, and traveling energy orbs)
+  - Audio-amplitude-synced, blinking, breathing, gesturing articulated 2D creator cartoon avatar
+  - Spring-popped Figma Neon Acid-Lime (`#B8F500`) kinetic word-box subtitles
+  - Procedural UI Whoosh & Pop/Click SFX synthesized cleanly per scene cut
 """
 from __future__ import annotations
 
 import math
+import os
 import re
+import struct
+import subprocess
+import wave
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 FONTS_DIR = Path(__file__).resolve().parent.parent / 'ai_images' / 'fonts'
 
-# Core palette matching @dan.ai.telugu engineering-grid aesthetic
 BG_TOP = (13, 15, 12)
 BG_BOTTOM = (20, 24, 18)
 GRID_MINOR = (28, 34, 26)
-GRID_MAJOR = (40, 49, 36)
+GRID_MAJOR = (42, 52, 38)
 LIME = (184, 245, 0, 255)
 LIME_SOFT = (184, 245, 0, 32)
-LIME_GLOW = (184, 245, 0, 52)
-GLASS_FILL = (22, 26, 21, 228)
-GLASS_CARD_DIM = (26, 31, 25, 210)
-GLASS_BORDER = (62, 74, 58, 200)
+GLASS_FILL = (22, 26, 21, 232)
+GLASS_CARD_DIM = (26, 31, 25, 214)
+GLASS_BORDER = (62, 74, 58, 210)
 TEXT_WHITE = (255, 255, 255, 255)
 TEXT_MUTED = (165, 174, 162, 245)
 TEXT_DARK = (14, 18, 13, 255)
@@ -36,6 +43,31 @@ STOPWORDS = {
     'without', 'right', 'because', 'turns', 'turning', 'inside', 'around',
     'what', 'why', 'how', 'wins', 'win',
 }
+
+
+def _clamp01(x: float) -> float:
+    return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+
+
+def _sub_t(t: float, t0: float, t1: float) -> float:
+    if t1 <= t0:
+        return 1.0 if t >= t0 else 0.0
+    return _clamp01((t - t0) / (t1 - t0))
+
+
+def _ease_out_cubic(p: float) -> float:
+    p = _clamp01(p)
+    return 1.0 - (1.0 - p) ** 3
+
+
+def _ease_in_out_cubic(p: float) -> float:
+    p = _clamp01(p)
+    return 4 * p * p * p if p < 0.5 else 1 - ((-2 * p + 2) ** 3) / 2
+
+
+def _ease_out_back(p: float, s: float = 1.65) -> float:
+    p = _clamp01(p)
+    return 1.0 + (s + 1.0) * ((p - 1.0) ** 3) + s * ((p - 1.0) ** 2)
 
 
 def _font(name: str, size: int) -> ImageFont.FreeTypeFont:
@@ -61,33 +93,34 @@ def extract_dark_ui_card_meta(scene: dict, topic: str, org_name: str, scene_idx:
     narration = (scene.get('narration') or '').strip()
     raw_topic = (topic or org_name or 'ai.workflow').strip()
 
-    # Extract meaningful content words for chips & fallback headline
     tokens = []
     seen = set()
     for word in re.findall(r'[A-Za-z0-9][A-Za-z0-9+\-]*', f'{raw_ed} {narration} {raw_topic}'):
         lw = word.lower()
         if len(lw) >= 3 and lw not in STOPWORDS and lw not in seen:
             seen.add(lw)
-            tokens.append(word[:15])
+            tokens.append(word[:14])
 
     headline = raw_ed or ' '.join(narration.split()[:4]).strip(' .,!?:;') or 'System Architecture'
-    if len(headline) > 32:
+    if len(headline) > 28:
         headline = ' '.join(headline.split()[:4])
 
     slug_base = (tokens[0] if tokens else 'system').lower()
     slug_names = [
         f'/{slug_base}.skills',
+        f'{slug_base}/analytics',
         'hooks.json',
         f'@{slug_base}.dev',
-        f'{slug_base}/analytics',
+        'outliers.v2',
         'workflow.pipeline',
-        'reach_outliers.v2',
     ]
 
-    # Pick explicit number from narration/title if available, otherwise clean benchmark
-    num_match = re.search(r'(\d+(?:\.\d+)?\s*(?:%|x|X|min|hr|K|M|\+))', f'{raw_ed} {narration}')
-    benchmarks = ['96%', '3.4x', '+340%', '2.8x', '99.2%', '24/7']
-    metric = num_match.group(1).replace(' ', '') if num_match else benchmarks[scene_idx % len(benchmarks)]
+    num_match = re.search(r'(\d+(?:\.\d+)?)\s*(%|x|X|min|hr|K|M|\+)', f'{raw_ed} {narration}')
+    benchmarks = [('96', '%'), ('3.4', 'x'), ('340', '%'), ('2.8', 'x'), ('99', '%'), ('24', 'h')]
+    if num_match:
+        m_val, m_suf = num_match.group(1), num_match.group(2)
+    else:
+        m_val, m_suf = benchmarks[scene_idx % len(benchmarks)]
 
     stamps = ['VIRAL', 'ACTIVE', 'PLANNED', 'SYNCED', 'READY', 'SCALE']
     chips = [f'/{t.lower()}' for t in tokens[:9]]
@@ -98,295 +131,484 @@ def extract_dark_ui_card_meta(scene: dict, topic: str, org_name: str, scene_idx:
         if d not in chips:
             chips.append(d)
 
-    sub_copy = narration[:54].strip()
-    if len(narration) > 54:
+    sub_copy = narration[:46].strip()
+    if len(narration) > 46:
         sub_copy = sub_copy.rsplit(' ', 1)[0] + '...'
 
     return {
         'slug': slug_names[scene_idx % len(slug_names)],
         'headline': headline,
-        'sub_copy': sub_copy or 'Optimized workflow architecture',
-        'metric': metric,
+        'sub_copy': sub_copy or 'Automated motion architecture',
+        'metric_val': float(m_val),
+        'metric_is_int': '.' not in m_val,
+        'metric_suf': m_suf,
+        'metric': f'{m_val}{m_suf}',
         'stamp': stamps[scene_idx % len(stamps)],
         'chips': chips[:9],
     }
 
 
 def render_dark_ui_grid_bg(out_png: str, scene_idx: int) -> str:
-    """1080x1920 dark matte engineering grid canvas with subtle neon lime ambient glow."""
-    img = Image.new('RGBA', (1080, 1920), (*BG_TOP, 255))
+    """1080x1920 matte dark engineering grid canvas (kept cleanly for preview/static export compatibility)."""
+    tile = _build_grid_tile(1080, 1920, cell=64, scene_idx=scene_idx)
+    crop = tile.crop((0, 0, 1080, 1920))
+    crop.save(out_png, 'PNG')
+    return out_png
+
+
+def _build_grid_tile(W: int, H: int, cell: int, scene_idx: int) -> Image.Image:
+    """Build tileable (W + cell*4, H + cell*4) engineering grid for smooth diagonal parallax panning."""
+    tw, th = W + cell * 4, H + cell * 4
+    img = Image.new('RGBA', (tw, th), (*BG_TOP, 255))
     draw = ImageDraw.Draw(img, 'RGBA')
 
-    # Vertical charcoal gradient
-    for y in range(0, 1920, 8):
-        t = y / 1920.0
-        col = tuple(int(BG_TOP[k] * (1 - t) + BG_BOTTOM[k] * t) for k in range(3)) + (255,)
-        draw.rectangle([0, y, 1080, y + 8], fill=col)
-
-    # Minor and major architectural grid lines
-    step = 64
-    for idx_x, x in enumerate(range(0, 1081, step)):
+    for idx_x, x in enumerate(range(0, tw + 1, cell)):
         col = GRID_MAJOR if idx_x % 4 == 0 else GRID_MINOR
-        draw.line([(x, 0), (x, 1920)], fill=(*col, 255), width=2 if idx_x % 4 == 0 else 1)
-    for idx_y, y in enumerate(range(0, 1921, step)):
+        draw.line([(x, 0), (x, th)], fill=(*col, 255), width=2 if idx_x % 4 == 0 else 1)
+    for idx_y, y in enumerate(range(0, th + 1, cell)):
         col = GRID_MAJOR if idx_y % 4 == 0 else GRID_MINOR
-        draw.line([(0, y), (1080, y)], fill=(*col, 255), width=2 if idx_y % 4 == 0 else 1)
+        draw.line([(0, y), (tw, y)], fill=(*col, 255), width=2 if idx_y % 4 == 0 else 1)
 
-    # Precision crosshairs on major grid nodes
-    for x in range(0, 1081, step * 4):
-        for y in range(0, 1921, step * 4):
-            draw.line([(x - 7, y), (x + 7, y)], fill=(184, 245, 0, 75), width=2)
-            draw.line([(x, y - 7), (x, y + 7)], fill=(184, 245, 0, 75), width=2)
+    for x in range(0, tw + 1, cell * 4):
+        for y in range(0, th + 1, cell * 4):
+            draw.line([(x - 5, y), (x + 5, y)], fill=(184, 245, 0, 75), width=2)
+            draw.line([(x, y - 5), (x, y + 5)], fill=(184, 245, 0, 75), width=2)
+    return img.convert('RGB')
 
-    # Soft radial neon-lime stage backlight & bottom-right avatar rim glow
-    glow = Image.new('RGBA', (1080, 1920), (0, 0, 0, 0))
-    gdraw = ImageDraw.Draw(glow, 'RGBA')
-    cx, cy = 540, 620
-    for r, a in ((460, 12), (340, 18), (220, 24)):
-        gdraw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(184, 245, 0, a))
-    ax, ay = 860, 1660
-    for r, a in ((310, 14), (210, 22)):
-        gdraw.ellipse([ax - r, ay - r, ax + r, ay + r], fill=(184, 245, 0, a))
-    img = Image.alpha_composite(img, glow)
 
-    # Decorative perimeter HUD vector accents shifted subtly per scene
-    d2 = ImageDraw.Draw(img, 'RGBA')
-    ring_x = 120 + (scene_idx * 47) % 160
-    ring_y = 148 + (scene_idx * 23) % 70
-    d2.ellipse([ring_x, ring_y, ring_x + 26, ring_y + 26], outline=(184, 245, 0, 110), width=2)
-    d2.ellipse([910 - (scene_idx * 31) % 90, 1080, 932 - (scene_idx * 31) % 90, 1102], outline=(255, 255, 255, 70), width=2)
+def _make_lime_stamp_sprite(label: str) -> Image.Image:
+    stamp = Image.new('RGBA', (240, 84), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(stamp, 'RGBA')
+    fnt = _font('Outfit-Bold.ttf', 30)
+    sd.rounded_rectangle([10, 12, 230, 72], radius=16, fill=LIME, outline=(12, 16, 11, 255), width=3)
+    tw = sd.textbbox((0, 0), label, font=fnt)[2]
+    sd.text(((240 - tw) // 2, 23), label, font=fnt, fill=TEXT_DARK)
+    return stamp.rotate(-10, resample=Image.Resampling.BICUBIC, expand=True)
 
-    # Top tiny status eyebrow bar inside safe margin
-    mono_sm = _font('Poppins-Medium.ttf', 22)
-    d2.ellipse([76, 112, 88, 124], fill=LIME)
-    d2.text((100, 103), f'BEAT #{scene_idx + 1:02d}  //  DARK UI ENGINE', font=mono_sm, fill=(184, 245, 0, 195))
 
-    img.convert('RGB').save(out_png, 'PNG')
-    return out_png
+def _make_cursor_sprite() -> Image.Image:
+    cur = Image.new('RGBA', (44, 48), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cur, 'RGBA')
+    pts = [(4, 4), (4, 36), (14, 27), (22, 42), (28, 39), (20, 24), (34, 24)]
+    cd.polygon(pts, fill=TEXT_WHITE, outline=(14, 16, 13, 255), width=3)
+    return cur
 
 
 def _draw_tilted_stamp(canvas: Image.Image, label: str, x: int, y: int) -> None:
-    """Draw @dan.ai.telugu style tilted neon-lime PLANNED/VIRAL pill badge."""
-    stamp = Image.new('RGBA', (320, 110), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(stamp, 'RGBA')
-    fnt = _font('Outfit-Bold.ttf', 40)
-    sd.rounded_rectangle([14, 16, 306, 94], radius=22, fill=LIME, outline=(12, 16, 11, 255), width=4)
-    tw = sd.textbbox((0, 0), label, font=fnt)[2]
-    sd.text(((320 - tw) // 2, 31), label, font=fnt, fill=TEXT_DARK)
-    rot = stamp.rotate(-10, resample=Image.Resampling.BICUBIC, expand=True)
+    rot = _make_lime_stamp_sprite(label)
     canvas.alpha_composite(rot, (x, y))
 
 
+def _paste_scaled(canvas: Image.Image, sprite: Image.Image, cx: int, cy: int, scale: float) -> None:
+    """Paste sprite centered at (cx, cy) with smooth bilinear scaling."""
+    if scale <= 0.04:
+        return
+    if abs(scale - 1.0) < 0.01:
+        canvas.paste(sprite, (cx - sprite.width // 2, cy - sprite.height // 2), sprite)
+        return
+    nw = max(2, int(sprite.width * scale))
+    nh = max(2, int(sprite.height * scale))
+    resized = sprite.resize((nw, nh), Image.Resampling.BILINEAR)
+    canvas.paste(resized, (cx - nw // 2, cy - nh // 2), resized)
+
+
 def render_dark_ui_card_png(scene: dict, topic: str, org_name: str, scene_idx: int, out_png: str) -> str:
-    """
-    Render crisp 2x supersampled (1920x2080 -> 960x1040) upper-stage frosted glass UI motion card
-    rotating cleanly through 6 @dan.ai.telugu archetypes.
-    """
-    W, H = 1920, 2080
+    """Static high-res (960x1040) frosted glass card render (used for previews & fallback thumbnails)."""
+    W, H = 960, 1040
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, 'RGBA')
-    meta = extract_dark_ui_card_meta(scene, topic, org_name, scene_idx)
-
-    f_title = _font('Outfit-Bold.ttf', 74)
-    f_head = _font('Poppins-Bold.ttf', 52)
-    f_body = _font('Poppins-Medium.ttf', 38)
-    f_mono = _font('Poppins-Bold.ttf', 34)
-    f_metric = _font('Outfit-Bold.ttf', 132)
-
-    mode = scene_idx % 6
-
-    if mode == 0:
-        # Archetype 0: Skill Modules Grid + Tilted Acid-Lime Stamp
-        draw.rounded_rectangle([90, 180, 1830, 1840], radius=56, fill=GLASS_FILL, outline=GLASS_BORDER, width=4)
-        for i, col in enumerate(((255, 95, 86, 220), (255, 189, 46, 220), (39, 201, 63, 220))):
-            draw.ellipse([160 + i * 44, 244, 186 + i * 44, 270], fill=col)
-        draw.text((330, 236), meta['slug'], font=f_mono, fill=TEXT_MUTED)
-        draw.line([(90, 320), (1830, 320)], fill=GLASS_BORDER, width=2)
-        draw.text((160, 370), _fit_text(draw, meta['headline'], f_title, 1520), font=f_title, fill=TEXT_WHITE)
-        draw.text((160, 472), _fit_text(draw, meta['sub_copy'], f_body, 1520), font=f_body, fill=TEXT_MUTED)
-
-        # 3x3 frosted skill/module grid with center pill lit in Neon Acid-Lime
-        cols_x = [160, 700, 1240]
-        rows_y = [600, 960, 1320]
-        idx_c = 0
-        for r in rows_y:
-            for c in cols_x:
-                active = idx_c == 4
-                fill_c = LIME if active else (34, 41, 32, 235)
-                bord_c = LIME if active else (76, 90, 72, 180)
-                t_col = TEXT_DARK if active else TEXT_WHITE
-                draw.rounded_rectangle([c, r, c + 500, r + 290], radius=38, fill=fill_c, outline=bord_c, width=4)
-                draw.ellipse([c + 42, r + 42, c + 88, r + 88], outline=TEXT_DARK if active else LIME, width=5)
-                if active:
-                    draw.ellipse([c + 56, r + 56, c + 74, r + 74], fill=TEXT_DARK)
-                lbl = _fit_text(draw, meta['chips'][idx_c], f_head, 420)
-                draw.text((c + 42, r + 150), lbl, font=f_head, fill=t_col)
-                idx_c += 1
-        _draw_tilted_stamp(img, meta['stamp'], 1310, 74)
-
-    elif mode == 1:
-        # Archetype 1: Fanned 3-Card Insights Deck (Background tilted + Foreground Lime-bordered Hero Card)
-        back_l = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-        ImageDraw.Draw(back_l, 'RGBA').rounded_rectangle([160, 320, 1080, 1680], radius=52, fill=GLASS_CARD_DIM, outline=GLASS_BORDER, width=4)
-        img.alpha_composite(back_l.rotate(7, center=(580, 1050), resample=Image.Resampling.BICUBIC))
-
-        back_r = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-        ImageDraw.Draw(back_r, 'RGBA').rounded_rectangle([840, 320, 1760, 1680], radius=52, fill=GLASS_CARD_DIM, outline=GLASS_BORDER, width=4)
-        img.alpha_composite(back_r.rotate(-7, center=(1340, 1050), resample=Image.Resampling.BICUBIC))
-
-        draw = ImageDraw.Draw(img, 'RGBA')
-        draw.rounded_rectangle([320, 220, 1600, 1820], radius=58, fill=GLASS_FILL, outline=LIME, width=6)
-        draw.rounded_rectangle([400, 300, 650, 382], radius=40, fill=LIME)
-        draw.text((442, 319), f"#{scene_idx + 1:02d} PICK", font=f_mono, fill=TEXT_DARK)
-        draw.text((400, 440), _fit_text(draw, meta['headline'], f_title, 1120), font=f_title, fill=TEXT_WHITE)
-        draw.text((400, 542), _fit_text(draw, meta['sub_copy'], f_body, 1120), font=f_body, fill=TEXT_MUTED)
-
-        # Big glowing KPI number + radial score arc
-        draw.text((400, 670), meta['metric'], font=f_metric, fill=LIME)
-        draw.arc([1240, 630, 1500, 890], start=0, end=360, fill=(52, 62, 50, 200), width=22)
-        draw.arc([1240, 630, 1500, 890], start=-90, end=215, fill=LIME, width=22)
-
-        # 3 crisp score progress rows
-        for bi, bar_pct in enumerate((0.92, 0.78, 0.85)):
-            by = 1040 + bi * 210
-            draw.text((400, by), meta['chips'][bi].upper(), font=f_mono, fill=TEXT_WHITE)
-            draw.rounded_rectangle([400, by + 64, 1500, by + 114], radius=24, fill=(38, 46, 36, 235))
-            draw.rounded_rectangle([400, by + 64, 400 + int(1100 * bar_pct), by + 114], radius=24, fill=LIME if bi == 0 else (130, 195, 50, 220))
-
-    elif mode == 2:
-        # Archetype 2: Dark hooks.json Highlighted 4x4 Matrix
-        draw.rounded_rectangle([90, 180, 1830, 1840], radius=56, fill=GLASS_FILL, outline=GLASS_BORDER, width=4)
-        draw.text((170, 244), meta['slug'], font=f_head, fill=TEXT_WHITE)
-        draw.rounded_rectangle([1320, 232, 1750, 316], radius=42, fill=LIME_SOFT, outline=LIME, width=3)
-        draw.text((1370, 253), '16 / 16 SYNCED', font=f_mono, fill=LIME)
-        draw.line([(90, 360), (1830, 360)], fill=GLASS_BORDER, width=2)
-        draw.text((170, 410), _fit_text(draw, meta['headline'], f_title, 1540), font=f_title, fill=LIME)
-
-        lit_cells = {1, 6, 10, (scene_idx * 3 + 5) % 16}
-        cell_i = 0
-        for r in range(4):
-            for c in range(4):
-                x0 = 170 + c * 405
-                y0 = 580 + r * 295
-                is_lit = cell_i in lit_cells
-                draw.rounded_rectangle(
-                    [x0, y0, x0 + 365, y0 + 250],
-                    radius=34,
-                    fill=LIME if is_lit else (32, 38, 30, 235),
-                    outline=LIME if is_lit else (66, 78, 62, 180),
-                    width=4,
-                )
-                draw.text((x0 + 34, y0 + 32), f'#{cell_i + 1:02d}', font=f_head, fill=TEXT_DARK if is_lit else LIME)
-                chip_txt = meta['chips'][cell_i % len(meta['chips'])].replace('/', '')[:9]
-                draw.text((x0 + 34, y0 + 135), chip_txt, font=f_body, fill=TEXT_DARK if is_lit else TEXT_MUTED)
-                cell_i += 1
-
-    elif mode == 3:
-        # Archetype 3: Sleek Centered Dark iPhone Mockup with Acid-Lime Callout Box
-        px0, py0, px1, py1 = 440, 120, 1480, 1920
-        draw.rounded_rectangle([px0, py0, px1, py1], radius=120, fill=(14, 17, 14, 248), outline=(88, 100, 84, 235), width=10)
-        draw.rounded_rectangle([px0 + 36, py0 + 36, px1 - 36, py1 - 36], radius=92, fill=(20, 24, 19, 255))
-        # Dynamic island notch
-        draw.rounded_rectangle([830, py0 + 74, 1090, py0 + 128], radius=27, fill=(6, 8, 6, 255))
-
-        # Creator profile row
-        draw.ellipse([540, 320, 680, 460], fill=LIME, outline=TEXT_WHITE, width=4)
-        draw.text((572, 355), (org_name or 'AI')[:2].upper(), font=f_head, fill=TEXT_DARK)
-        draw.text((715, 338), _fit_text(draw, meta['slug'], f_head, 680), font=f_head, fill=TEXT_WHITE)
-        draw.text((715, 412), 'Verified Creator Stack', font=f_body, fill=LIME)
-
-        # Figma-highlighted Neon Lime bio/hook box
-        draw.rounded_rectangle([540, 520, 1380, 840], radius=34, fill=LIME_SOFT, outline=LIME, width=5)
-        draw.rectangle([528, 508, 552, 532], fill=LIME)
-        draw.rectangle([1368, 508, 1392, 532], fill=LIME)
-        draw.text((585, 570), _fit_text(draw, meta['headline'], f_title, 750), font=f_title, fill=TEXT_WHITE)
-        draw.text((585, 675), _fit_text(draw, meta['sub_copy'], f_body, 750), font=f_body, fill=LIME)
-
-        # KPI strip
-        for ki, (kl, kv) in enumerate(((meta['metric'], 'IMPACT'), ('24/7', 'ENGINE'), ('#01', 'RANK'))):
-            kx = 540 + ki * 290
-            draw.rounded_rectangle([kx, 900, kx + 260, 1090], radius=28, fill=(31, 37, 29, 240), outline=GLASS_BORDER, width=2)
-            draw.text((kx + 30, 932), kv, font=_font('Poppins-Bold.ttf', 28), fill=TEXT_MUTED)
-            draw.text((kx + 30, 985), kl, font=f_head, fill=LIME if ki == 0 else TEXT_WHITE)
-
-        # 3x2 dark gallery feed tiles inside phone
-        for ri in range(2):
-            for ci in range(3):
-                tx = 540 + ci * 290
-                ty = 1150 + ri * 310
-                hl = (ri == 0 and ci == 1)
-                draw.rounded_rectangle([tx, ty, tx + 260, ty + 275], radius=26, fill=(34, 42, 32, 240), outline=LIME if hl else GLASS_BORDER, width=4 if hl else 2)
-                draw.text((tx + 24, ty + 185), meta['chips'][(ri * 3 + ci) % len(meta['chips'])][:8], font=_font('Poppins-Bold.ttf', 30), fill=LIME if hl else TEXT_MUTED)
-
-    elif mode == 4:
-        # Archetype 4: Outlier Analytics Benchmark Bar Chart
-        draw.rounded_rectangle([100, 180, 1820, 1820], radius=56, fill=GLASS_FILL, outline=GLASS_BORDER, width=4)
-        draw.text((180, 250), 'OUTLIER BENCHMARK', font=f_mono, fill=LIME)
-        draw.text((180, 325), _fit_text(draw, meta['headline'], f_title, 1520), font=f_title, fill=TEXT_WHITE)
-        draw.line([(180, 445), (1740, 445)], fill=GLASS_BORDER, width=2)
-
-        # Dashed baseline benchmark line
-        for dx in range(180, 1740, 44):
-            draw.line([(dx, 920), (dx + 22, 920)], fill=(184, 245, 0, 140), width=4)
-
-        bar_heights = [390, 520, 460, 1080, 560]
-        base_y = 1640
-        for bi, bh in enumerate(bar_heights):
-            bx = 220 + bi * 310
-            is_hero = bi == 3
-            draw.rounded_rectangle(
-                [bx, base_y - bh, bx + 220, base_y],
-                radius=34,
-                fill=LIME if is_hero else (46, 54, 44, 235),
-                outline=LIME if is_hero else (76, 90, 72, 160),
-                width=4,
-            )
-            if is_hero:
-                draw.rounded_rectangle([bx - 15, base_y - bh - 125, bx + 235, base_y - bh - 30], radius=45, fill=TEXT_WHITE)
-                draw.text((bx + 36, base_y - bh - 104), meta['metric'], font=f_head, fill=TEXT_DARK)
-            draw.text((bx + 30, base_y + 32), meta['chips'][bi][:7], font=f_mono, fill=LIME if is_hero else TEXT_MUTED)
-
-    else:
-        # Archetype 5: Connected 3-Step Workflow Node Pipeline
-        draw.rounded_rectangle([120, 180, 1800, 1840], radius=56, fill=GLASS_FILL, outline=GLASS_BORDER, width=4)
-        draw.text((200, 250), meta['slug'], font=f_mono, fill=LIME)
-        draw.text((200, 325), _fit_text(draw, meta['headline'], f_title, 1500), font=f_title, fill=TEXT_WHITE)
-
-        steps = [
-            ('01 // INPUT SIGNAL', meta['chips'][0], False),
-            ('02 // AI ENGINE ACTIVE', meta['headline'], True),
-            ('03 // VIRAL DEPLOY', meta['sub_copy'], False),
-        ]
-        for si, (tag, txt, is_act) in enumerate(steps):
-            sy = 510 + si * 430
-            if si < 2:
-                draw.line([(960, sy + 270), (960, sy + 430)], fill=LIME, width=8)
-                draw.polygon([(940, sy + 395), (980, sy + 395), (960, sy + 428)], fill=LIME)
-            draw.rounded_rectangle(
-                [240, sy, 1680, sy + 275],
-                radius=44,
-                fill=LIME if is_act else (32, 38, 30, 240),
-                outline=LIME if is_act else GLASS_BORDER,
-                width=5,
-            )
-            draw.text((310, sy + 42), tag, font=f_mono, fill=TEXT_DARK if is_act else LIME)
-            draw.text((310, sy + 122), _fit_text(draw, txt, f_head, 1280), font=f_head, fill=TEXT_DARK if is_act else TEXT_WHITE)
-        _draw_tilted_stamp(img, meta['stamp'], 1280, 90)
-
-    out_im = img.resize((960, 1040), Image.Resampling.LANCZOS)
-    out_im.save(out_png, 'PNG')
+    _draw_card_at_time(img, scene, topic, org_name, scene_idx, t=2.0, duration=4.0, w_scale=960 / 640.0)
+    img.save(out_png, 'PNG')
     return out_png
 
 
-def render_2d_creator_avatar_png(scene_idx: int, speaking: bool, out_png: str) -> str:
-    """
-    2x supersampled flat-vector bearded creator cartoon avatar in dark hoodie with
-    4 expressive gesture poses and talking mouth lip-sync states.
-    """
-    W, H = 900, 1200
-    img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img, 'RGBA')
+def _draw_card_at_time(
+    canvas: Image.Image,
+    scene: dict,
+    topic: str,
+    org_name: str,
+    scene_idx: int,
+    t: float,
+    duration: float,
+    w_scale: float = 1.0,
+) -> None:
+    """Draw animated UI card cleanly onto `canvas` using keyframed After Effects timelines."""
+    # Standalone static render helper (used by render_dark_ui_card_png)
+    spr = build_card_compositor(scene, topic, org_name, scene_idx, duration)(t)
+    if w_scale != 1.0:
+        spr = spr.resize((canvas.width, canvas.height), Image.Resampling.BILINEAR)
+    canvas.alpha_composite(spr, (0, 0))
 
+
+def build_card_compositor(scene: dict, topic: str, org_name: str, scene_idx: int, duration: float):
+    """
+    Build a fast per-frame AE card sprite renderer `(t_sec) -> RGBA(640, 680)` using cached static shapes
+    plus dynamic keyframed springs, sweeping arcs, scrolling viewports, cursor motion & stamp slam.
+    """
+    CW, CH = 640, 680
+    meta = extract_dark_ui_card_meta(scene, topic, org_name, scene_idx)
+    f_title = _font('Outfit-Bold.ttf', 28)
+    f_head = _font('Poppins-Bold.ttf', 20)
+    f_body = _font('Poppins-Medium.ttf', 15)
+    f_mono = _font('Poppins-Bold.ttf', 13)
+    f_metric = _font('Outfit-Bold.ttf', 48)
+    mode = scene_idx % 6
+
+    stamp_spr = _make_lime_stamp_sprite(meta['stamp'])
+    cursor_spr = _make_cursor_sprite()
+
+    if mode == 0:
+        # Mode 0: Staggered 3x3 Skill Modules Grid + Animated Cursor Click + Stamp Slam
+        base = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(base, 'RGBA')
+        bd.rounded_rectangle([24, 58, 616, 634], radius=24, fill=GLASS_FILL, outline=GLASS_BORDER, width=2)
+        for i, col in enumerate(((255, 95, 86, 220), (255, 189, 46, 220), (39, 201, 63, 220))):
+            bd.ellipse([48 + i * 16, 80, 58 + i * 16, 90], fill=col)
+        bd.text((110, 77), meta['slug'], font=f_mono, fill=TEXT_MUTED)
+        bd.line([(24, 108), (616, 108)], fill=GLASS_BORDER, width=1)
+        bd.text((48, 126), _fit_text(bd, meta['headline'], f_title, 540), font=f_title, fill=TEXT_WHITE)
+        bd.text((48, 162), _fit_text(bd, meta['sub_copy'], f_body, 540), font=f_body, fill=TEXT_MUTED)
+
+        # Pre-render the 9 module pill sprites cleanly
+        pills = []
+        for pi in range(9):
+            ps_off = Image.new('RGBA', (174, 114), (0, 0, 0, 0))
+            pd = ImageDraw.Draw(ps_off, 'RGBA')
+            pd.rounded_rectangle([2, 2, 172, 112], radius=16, fill=(34, 41, 32, 240), outline=(76, 90, 72, 200), width=2)
+            pd.ellipse([16, 16, 34, 34], outline=LIME, width=2)
+            pd.text((16, 60), _fit_text(pd, meta['chips'][pi], f_head, 142), font=f_head, fill=TEXT_WHITE)
+
+            ps_on = Image.new('RGBA', (174, 114), (0, 0, 0, 0))
+            pdo = ImageDraw.Draw(ps_on, 'RGBA')
+            pdo.rounded_rectangle([2, 2, 172, 112], radius=16, fill=LIME, outline=LIME, width=2)
+            pdo.ellipse([16, 16, 34, 34], outline=TEXT_DARK, width=2)
+            pdo.ellipse([21, 21, 29, 29], fill=TEXT_DARK)
+            pdo.text((16, 60), _fit_text(pdo, meta['chips'][pi], f_head, 142), font=f_head, fill=TEXT_DARK)
+            pills.append((ps_off, ps_on))
+
+        def _render_m0(t: float) -> Image.Image:
+            fr = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+            win_sc = 0.84 + 0.16 * _ease_out_back(_sub_t(t, 0.0, 0.32))
+            _paste_scaled(fr, base, CW // 2, CH // 2, win_sc)
+            if t < 0.10:
+                return fr
+            idx_c = 0
+            for r in range(3):
+                for c in range(3):
+                    t_start = 0.12 + idx_c * 0.055
+                    p_pill = _sub_t(t, t_start, t_start + 0.24)
+                    if p_pill > 0.0:
+                        cx = 48 + c * 184 + 87
+                        cy = 204 + r * 136 + 57
+                        is_center = idx_c == 4
+                        clicked = is_center and t >= 1.15
+                        sc = _ease_out_back(p_pill)
+                        if clicked:
+                            bounce = math.sin(min(1.0, (t - 1.15) / 0.25) * math.pi) * 0.08
+                            sc = 1.0 - bounce
+                        spr_use = pills[idx_c][1] if clicked else pills[idx_c][0]
+                        _paste_scaled(fr, spr_use, cx, cy, sc)
+                    idx_c += 1
+
+            # Animated vector cursor sweeping from corner -> center module & clicking
+            if 0.55 <= t <= 1.65:
+                cp = _ease_in_out_cubic(_sub_t(t, 0.55, 1.12))
+                cur_x = int(530 + (320 - 530) * cp)
+                cur_y = int(580 + (408 - 580) * cp)
+                if 1.12 <= t <= 1.28:
+                    # Click ripple halo
+                    rp = _sub_t(t, 1.12, 1.32)
+                    rad = int(12 + 34 * rp)
+                    alpha = int(180 * (1.0 - rp))
+                    ImageDraw.Draw(fr, 'RGBA').ellipse([320 - rad, 400 - rad, 320 + rad, 400 + rad], outline=(184, 245, 0, alpha), width=3)
+                fr.paste(cursor_spr, (cur_x, cur_y), cursor_spr)
+
+            # Stamp slam from large overshoot -> settled corner
+            if t >= 1.32:
+                sp = _sub_t(t, 1.32, 1.64)
+                s_sc = 2.3 - 1.3 * _ease_out_back(sp)
+                _paste_scaled(fr, stamp_spr, 515, 76, max(0.85, s_sc))
+            return fr
+
+        return _render_m0
+
+    if mode == 1:
+        # Mode 1: Dynamic Un-Fanning 3-Card Deck + Sweeping KPI Ring + Live Counting Number + Filling Bars
+        side_card = Image.new('RGBA', (320, 470), (0, 0, 0, 0))
+        ImageDraw.Draw(side_card, 'RGBA').rounded_rectangle([4, 4, 316, 466], radius=22, fill=GLASS_CARD_DIM, outline=GLASS_BORDER, width=2)
+        side_l = side_card.rotate(8, resample=Image.Resampling.BICUBIC, expand=True)
+        side_r = side_card.rotate(-8, resample=Image.Resampling.BICUBIC, expand=True)
+
+        hero = Image.new('RGBA', (440, 560), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hero, 'RGBA')
+        hd.rounded_rectangle([4, 4, 436, 556], radius=26, fill=GLASS_FILL, outline=LIME, width=3)
+        hd.rounded_rectangle([32, 32, 130, 62], radius=15, fill=LIME)
+        hd.text((48, 39), f'#{scene_idx + 1:02d} PICK', font=f_mono, fill=TEXT_DARK)
+        hd.text((32, 82), _fit_text(hd, meta['headline'], f_title, 375), font=f_title, fill=TEXT_WHITE)
+        hd.text((32, 118), _fit_text(hd, meta['sub_copy'], f_body, 375), font=f_body, fill=TEXT_MUTED)
+        for bi in range(3):
+            by = 328 + bi * 70
+            hd.text((32, by), meta['chips'][bi].upper(), font=f_mono, fill=TEXT_WHITE)
+            hd.rounded_rectangle([32, by + 24, 404, by + 44], radius=10, fill=(38, 46, 36, 240))
+
+        def _render_m1(t: float) -> Image.Image:
+            fr = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+            fan_p = _ease_out_back(_sub_t(t, 0.12, 0.52))
+            if fan_p > 0.02:
+                off = int(128 * fan_p)
+                fr.paste(side_l, (CW // 2 - side_l.width // 2 - off, 112), side_l)
+                fr.paste(side_r, (CW // 2 - side_r.width // 2 + off, 112), side_r)
+
+            h_sc = 0.78 + 0.22 * _ease_out_back(_sub_t(t, 0.0, 0.34))
+            hero_dyn = hero.copy()
+            d2 = ImageDraw.Draw(hero_dyn, 'RGBA')
+
+            # Animated KPI count-up + radial ring sweep
+            kp = _ease_out_cubic(_sub_t(t, 0.30, 1.30))
+            cur_val = meta['metric_val'] * kp
+            lbl_val = f'{int(round(cur_val))}{meta["metric_suf"]}' if meta['metric_is_int'] else f'{cur_val:.1f}{meta["metric_suf"]}'
+            d2.text((32, 185), lbl_val, font=f_metric, fill=LIME)
+            d2.arc([302, 172, 402, 272], start=0, end=360, fill=(52, 62, 50, 210), width=9)
+            d2.arc([302, 172, 402, 272], start=-90, end=-90 + int(305 * kp), fill=LIME, width=9)
+
+            # Staggered animated progress bar fills
+            for bi, target_pct in enumerate((0.92, 0.78, 0.85)):
+                bp = _ease_out_cubic(_sub_t(t, 0.42 + bi * 0.14, 1.15 + bi * 0.14))
+                by = 328 + bi * 70
+                fill_w = max(12, int(372 * target_pct * bp))
+                if bp > 0.01:
+                    d2.rounded_rectangle([32, by + 24, 32 + fill_w, by + 44], radius=10, fill=LIME if bi == 0 else (130, 195, 50, 230))
+
+            _paste_scaled(fr, hero_dyn, CW // 2, 340, h_sc)
+            return fr
+
+        return _render_m1
+
+    if mode == 2:
+        # Mode 2: hooks.json Tile Matrix — Rows Wave-In & Selected Cells Light Up Sequentially
+        win = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+        wd = ImageDraw.Draw(win, 'RGBA')
+        wd.rounded_rectangle([24, 58, 616, 634], radius=24, fill=GLASS_FILL, outline=GLASS_BORDER, width=2)
+        wd.text((52, 80), meta['slug'], font=f_head, fill=TEXT_WHITE)
+        wd.line([(24, 122), (616, 122)], fill=GLASS_BORDER, width=1)
+        wd.text((52, 138), _fit_text(wd, meta['headline'], f_title, 536), font=f_title, fill=LIME)
+
+        lit_order = [1, 6, 10, (scene_idx * 3 + 5) % 16, 14]
+        tiles = []
+        for ci in range(16):
+            t_off = Image.new('RGBA', (126, 90), (0, 0, 0, 0))
+            tdo = ImageDraw.Draw(t_off, 'RGBA')
+            tdo.rounded_rectangle([2, 2, 124, 88], radius=14, fill=(32, 38, 30, 240), outline=(66, 78, 62, 190), width=2)
+            tdo.text((14, 12), f'#{ci + 1:02d}', font=f_head, fill=LIME)
+            tdo.text((14, 48), meta['chips'][ci % len(meta['chips'])].replace('/', '')[:8], font=f_body, fill=TEXT_MUTED)
+
+            t_lit = Image.new('RGBA', (126, 90), (0, 0, 0, 0))
+            tdl = ImageDraw.Draw(t_lit, 'RGBA')
+            tdl.rounded_rectangle([2, 2, 124, 88], radius=14, fill=LIME, outline=LIME, width=2)
+            tdl.text((14, 12), f'#{ci + 1:02d}', font=f_head, fill=TEXT_DARK)
+            tdl.text((14, 48), meta['chips'][ci % len(meta['chips'])].replace('/', '')[:8], font=f_body, fill=TEXT_DARK)
+            tiles.append((t_off, t_lit))
+
+        def _render_m2(t: float) -> Image.Image:
+            fr = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+            sc = 0.85 + 0.15 * _ease_out_back(_sub_t(t, 0.0, 0.30))
+            wcopy = win.copy()
+            d2 = ImageDraw.Draw(wcopy, 'RGBA')
+            cnt = min(16, max(1, int(1 + 15 * _ease_out_cubic(_sub_t(t, 0.15, 1.4)))))
+            d2.rounded_rectangle([444, 76, 594, 108], radius=16, fill=LIME_SOFT, outline=LIME, width=2)
+            d2.text((462, 83), f'{cnt:02d} / 16 SYNCED', font=f_mono, fill=LIME)
+            _paste_scaled(fr, wcopy, CW // 2, CH // 2, sc)
+
+            for r in range(4):
+                for c in range(4):
+                    ci = r * 4 + c
+                    p_tile = _sub_t(t, 0.10 + ci * 0.032, 0.30 + ci * 0.032)
+                    if p_tile <= 0.0:
+                        continue
+                    lit_idx = lit_order.index(ci) if ci in lit_order else -1
+                    is_lit = lit_idx >= 0 and t >= (0.65 + lit_idx * 0.22)
+                    tsc = _ease_out_back(p_tile)
+                    if is_lit and t < (0.65 + lit_idx * 0.22 + 0.20):
+                        tsc = 1.0 + 0.10 * math.sin(((t - (0.65 + lit_idx * 0.22)) / 0.20) * math.pi)
+                    cx = 52 + c * 136 + 63
+                    cy = 198 + r * 102 + 45
+                    _paste_scaled(fr, tiles[ci][1] if is_lit else tiles[ci][0], cx, cy, tsc)
+            return fr
+
+        return _render_m2
+
+    if mode == 3:
+        # Mode 3: Spring Slide-Up iPhone + Live Scrolling Content Viewport + Dynamic Highlight Box
+        shell = Image.new('RGBA', (356, 624), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shell, 'RGBA')
+        sd.rounded_rectangle([4, 4, 352, 620], radius=44, fill=(14, 17, 14, 250), outline=(88, 100, 84, 240), width=4)
+        sd.rounded_rectangle([16, 16, 340, 608], radius=34, fill=(20, 24, 19, 255))
+        sd.rounded_rectangle([136, 28, 220, 46], radius=9, fill=(6, 8, 6, 255))
+        sd.ellipse([36, 74, 82, 120], fill=LIME, outline=TEXT_WHITE, width=2)
+        sd.text((46, 85), (org_name or 'AI')[:2].upper(), font=f_head, fill=TEXT_DARK)
+        sd.text((94, 78), _fit_text(sd, meta['slug'], f_head, 220), font=f_head, fill=TEXT_WHITE)
+        sd.text((94, 104), 'Verified Creator Stack', font=f_body, fill=LIME)
+
+        # Scrollable inner viewport canvas (height 420 -> scrolled cleanly inside 230px window!)
+        feed = Image.new('RGBA', (292, 420), (20, 24, 19, 255))
+        fd = ImageDraw.Draw(feed, 'RGBA')
+        for ri in range(4):
+            for ci in range(3):
+                tx = ci * 98
+                ty = ri * 102
+                hl = (ri in (0, 1) and ci == 1)
+                fd.rounded_rectangle([tx, ty, tx + 90, ty + 92], radius=12, fill=(34, 42, 32, 245), outline=LIME if hl else GLASS_BORDER, width=2 if hl else 1)
+                fd.text((tx + 10, ty + 62), meta['chips'][(ri * 3 + ci) % len(meta['chips'])][:7], font=f_mono, fill=LIME if hl else TEXT_MUTED)
+
+        badge = Image.new('RGBA', (168, 52), (0, 0, 0, 0))
+        ImageDraw.Draw(badge, 'RGBA').rounded_rectangle([2, 2, 166, 50], radius=24, fill=LIME, outline=TEXT_DARK, width=2)
+        ImageDraw.Draw(badge, 'RGBA').text((20, 14), f'{meta["metric"]} REACH', font=f_mono, fill=TEXT_DARK)
+
+        def _render_m3(t: float) -> Image.Image:
+            fr = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+            sp = _ease_out_back(_sub_t(t, 0.0, 0.42))
+            phone = shell.copy()
+            pd = ImageDraw.Draw(phone, 'RGBA')
+
+            # Animated Figma highlight box drawing open left -> right around bio banner
+            box_p = _ease_out_cubic(_sub_t(t, 0.28, 0.72))
+            if box_p > 0.02:
+                bw = int(288 * box_p)
+                pd.rounded_rectangle([34, 142, 34 + bw, 254], radius=14, fill=LIME_SOFT, outline=LIME, width=2)
+                if box_p > 0.65:
+                    pd.text((48, 158), _fit_text(pd, meta['headline'], f_title, 260), font=f_title, fill=TEXT_WHITE)
+                    pd.text((48, 198), _fit_text(pd, meta['sub_copy'], f_body, 260), font=f_body, fill=LIME)
+
+            # Live smooth feed scroll inside clipped phone screen window
+            scroll_y = int(min(180, max(0.0, (t - 0.35) * 48)))
+            cropped_feed = feed.crop((0, scroll_y, 292, scroll_y + 230))
+            phone.paste(cropped_feed, (32, 354))
+
+            cx = CW // 2
+            cy = int(CH // 2 + 120 * (1.0 - sp))
+            _paste_scaled(fr, phone, cx, cy, 0.88 + 0.12 * sp)
+
+            if t >= 0.75:
+                bp = _ease_out_back(_sub_t(t, 0.75, 1.05))
+                _paste_scaled(fr, badge, 495, 118, bp)
+            return fr
+
+        return _render_m3
+
+    if mode == 4:
+        # Mode 4: Outlier Analytics Bars — Threshold Wipe + Spring-Growing Columns + Floating Metric Pop
+        win = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+        wd = ImageDraw.Draw(win, 'RGBA')
+        wd.rounded_rectangle([28, 58, 612, 622], radius=24, fill=GLASS_FILL, outline=GLASS_BORDER, width=2)
+        wd.text((58, 84), 'OUTLIER BENCHMARK', font=f_mono, fill=LIME)
+        wd.text((58, 112), _fit_text(wd, meta['headline'], f_title, 520), font=f_title, fill=TEXT_WHITE)
+        wd.line([(58, 152), (582, 152)], fill=GLASS_BORDER, width=1)
+
+        pill = Image.new('RGBA', (110, 44), (0, 0, 0, 0))
+        ImageDraw.Draw(pill, 'RGBA').rounded_rectangle([2, 2, 108, 42], radius=20, fill=TEXT_WHITE)
+        ImageDraw.Draw(pill, 'RGBA').text((22, 10), meta['metric'], font=f_head, fill=TEXT_DARK)
+
+        bar_heights = [140, 185, 162, 360, 198]
+        base_y = 556
+
+        def _render_m4(t: float) -> Image.Image:
+            fr = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+            w_sc = 0.85 + 0.15 * _ease_out_back(_sub_t(t, 0.0, 0.30))
+            wcopy = win.copy()
+            d2 = ImageDraw.Draw(wcopy, 'RGBA')
+
+            # Threshold line wipes left -> right
+            lp = _ease_out_cubic(_sub_t(t, 0.22, 0.62))
+            max_x = int(58 + 520 * lp)
+            for dx in range(58, max_x, 18):
+                d2.line([(dx, 306), (min(max_x, dx + 9), 306)], fill=(184, 245, 0, 150), width=2)
+
+            # Bars grow cleanly upward with staggered spring easing
+            for bi, bh in enumerate(bar_heights):
+                bp = _ease_out_back(_sub_t(t, 0.30 + bi * 0.10, 0.90 + bi * 0.10), s=1.35)
+                bx = 68 + bi * 106
+                is_hero = bi == 3
+                cur_h = max(8, int(bh * bp))
+                if bp > 0.02:
+                    d2.rounded_rectangle(
+                        [bx, base_y - cur_h, bx + 78, base_y],
+                        radius=14,
+                        fill=LIME if is_hero else (46, 54, 44, 240),
+                        outline=LIME if is_hero else (76, 90, 72, 180),
+                        width=2,
+                    )
+                d2.text((bx + 8, base_y + 12), meta['chips'][bi][:7], font=f_mono, fill=LIME if is_hero else TEXT_MUTED)
+
+            _paste_scaled(fr, wcopy, CW // 2, CH // 2, w_sc)
+            if t >= 0.85:
+                pp = _ease_out_back(_sub_t(t, 0.85, 1.15))
+                _paste_scaled(fr, pill, 425, 174, pp)
+            return fr
+
+        return _render_m4
+
+    # Mode 5: Workflow Nodes — Sequential Slide-In + Glowing Traveling Signal Orbs
+    win = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+    wd = ImageDraw.Draw(win, 'RGBA')
+    wd.rounded_rectangle([32, 58, 608, 634], radius=24, fill=GLASS_FILL, outline=GLASS_BORDER, width=2)
+    wd.text((64, 84), meta['slug'], font=f_mono, fill=LIME)
+    wd.text((64, 112), _fit_text(wd, meta['headline'], f_title, 510), font=f_title, fill=TEXT_WHITE)
+
+    steps = [
+        ('01 // INPUT SIGNAL', meta['chips'][0]),
+        ('02 // AI ENGINE', meta['headline']),
+        ('03 // VIRAL DEPLOY', meta['sub_copy']),
+    ]
+    node_sprites = []
+    for si, (tag, txt) in enumerate(steps):
+        n_off = Image.new('RGBA', (496, 102), (0, 0, 0, 0))
+        ndo = ImageDraw.Draw(n_off, 'RGBA')
+        ndo.rounded_rectangle([2, 2, 494, 100], radius=18, fill=(32, 38, 30, 240), outline=GLASS_BORDER, width=2)
+        ndo.text((24, 16), tag, font=f_mono, fill=LIME)
+        ndo.text((24, 46), _fit_text(ndo, txt, f_head, 444), font=f_head, fill=TEXT_WHITE)
+
+        n_lit = Image.new('RGBA', (496, 102), (0, 0, 0, 0))
+        ndl = ImageDraw.Draw(n_lit, 'RGBA')
+        ndl.rounded_rectangle([2, 2, 494, 100], radius=18, fill=LIME, outline=LIME, width=2)
+        ndl.text((24, 16), tag, font=f_mono, fill=TEXT_DARK)
+        ndl.text((24, 46), _fit_text(ndl, txt, f_head, 444), font=f_head, fill=TEXT_DARK)
+        node_sprites.append((n_off, n_lit))
+
+    def _render_m5(t: float) -> Image.Image:
+        fr = Image.new('RGBA', (CW, CH), (0, 0, 0, 0))
+        w_sc = 0.85 + 0.15 * _ease_out_back(_sub_t(t, 0.0, 0.30))
+        _paste_scaled(fr, win, CW // 2, CH // 2, w_sc)
+        d2 = ImageDraw.Draw(fr, 'RGBA')
+
+        for si in range(3):
+            sy = 216 + si * 150
+            if si < 2 and t >= 0.25 + si * 0.45:
+                d2.line([(CW // 2, sy + 51), (CW // 2, sy + 148)], fill=GLASS_BORDER, width=4)
+                # Traveling glowing acid-lime pulse orb down pipe
+                op = _sub_t(t, 0.35 + si * 0.45, 0.75 + si * 0.45)
+                if 0.0 < op < 1.0:
+                    oy = int((sy + 52) + op * 96)
+                    d2.ellipse([CW // 2 - 9, oy - 9, CW // 2 + 9, oy + 9], fill=LIME)
+
+            np = _ease_out_back(_sub_t(t, 0.10 + si * 0.20, 0.38 + si * 0.20))
+            if np > 0.02:
+                is_lit = (si == 1 and t >= 0.70) or (si == 2 and t >= 1.15)
+                _paste_scaled(fr, node_sprites[si][1] if is_lit else node_sprites[si][0], CW // 2, sy, np)
+
+        if t >= 1.30:
+            sp = _sub_t(t, 1.30, 1.60)
+            _paste_scaled(fr, stamp_spr, 510, 78, max(0.85, 2.2 - 1.2 * _ease_out_back(sp)))
+        return fr
+
+    return _render_m5
+
+
+def _build_avatar_parts(scene_idx: int) -> dict:
+    """
+    Build clean 2x-supersampled articulated avatar parts at 720p target (`310x410` total box):
+      - `torso`: hoodie & drawstrings
+      - `heads`: 6 cached `(eyes_open, mouth_level 0..2)` frames (`closed`, `mid`, `wide`, blinking variants)
+      - `arm`: separate oscillating gesture hand/forearm sprite pivoted cleanly!
+    """
     skin = (224, 172, 138, 255)
     skin_shadow = (196, 142, 108, 255)
     hair = (24, 27, 34, 255)
@@ -394,90 +616,100 @@ def render_2d_creator_avatar_png(scene_idx: int, speaking: bool, out_png: str) -
     hoodie_hi = (45, 52, 62, 255)
     outline = (14, 16, 20, 255)
 
-    # Soft subtle lime rim halo behind shoulders
-    for r, a in ((320, 16), (220, 26)):
-        d.ellipse([480 - r, 780 - r, 480 + r, 780 + r], fill=(184, 245, 0, a))
+    # Torso sprite (620x460 -> 310x230)
+    torso = Image.new('RGBA', (620, 460), (0, 0, 0, 0))
+    td = ImageDraw.Draw(torso, 'RGBA')
+    for r, a in ((240, 14), (170, 22)):
+        td.ellipse([320 - r, 230 - r, 320 + r, 230 + r], fill=(184, 245, 0, a))
+    td.pieslice([40, 100, 600, 680], start=180, end=360, fill=hoodie, outline=outline, width=8)
+    td.rounded_rectangle([190, 68, 460, 180], radius=52, fill=hoodie_hi, outline=outline, width=7)
+    td.line([(285, 165), (275, 320)], fill=(185, 195, 188, 225), width=8)
+    td.line([(365, 165), (375, 312)], fill=(185, 195, 188, 225), width=8)
+    td.rounded_rectangle([266, 308, 286, 338], radius=7, fill=LIME)
+    td.rounded_rectangle([364, 300, 384, 330], radius=7, fill=LIME)
+    td.rounded_rectangle([280, 10, 372, 125], radius=34, fill=skin_shadow, outline=outline, width=7)
+    torso = torso.resize((310, 230), Image.Resampling.LANCZOS)
 
-    # Hoodie torso + hood collar
-    d.pieslice([110, 680, 890, 1520], start=180, end=360, fill=hoodie, outline=outline, width=10)
-    d.rounded_rectangle([300, 635, 670, 795], radius=68, fill=hoodie_hi, outline=outline, width=8)
-    # Hoodie drawstrings with subtle neon lime tips
-    d.line([(425, 760), (415, 960)], fill=(180, 190, 185, 220), width=10)
-    d.line([(545, 760), (555, 950)], fill=(180, 190, 185, 220), width=10)
-    d.rounded_rectangle([404, 945, 426, 982], radius=8, fill=LIME)
-    d.rounded_rectangle([544, 935, 566, 972], radius=8, fill=LIME)
+    # Head sprite states (420x440 -> 210x220): eye blink + 3 audio-reactive mouth visemes
+    heads = {}
+    for blink in (False, True):
+        for mouth_lvl in (0, 1, 2):
+            hd = Image.new('RGBA', (420, 440), (0, 0, 0, 0))
+            d = ImageDraw.Draw(hd, 'RGBA')
+            d.ellipse([70, 190, 120, 275], fill=skin_shadow, outline=outline, width=6)
+            d.ellipse([300, 190, 350, 275], fill=skin_shadow, outline=outline, width=6)
+            d.rounded_rectangle([94, 52, 326, 382], radius=110, fill=skin, outline=outline, width=8)
+            d.chord([84, 8, 336, 195], start=170, end=375, fill=hair, outline=outline, width=7)
+            d.polygon([(110, 92), (205, 22), (310, 62), (322, 130), (195, 106)], fill=hair)
+            d.chord([94, 196, 326, 384], start=5, end=175, fill=hair, outline=outline, width=6)
+            d.rounded_rectangle([94, 130, 118, 265], radius=10, fill=hair)
+            d.rounded_rectangle([302, 130, 326, 265], radius=10, fill=hair)
+            d.rounded_rectangle([148, 272, 272, 326], radius=24, fill=skin)
+            d.arc([138, 152, 192, 186], start=195, end=345, fill=hair, width=8)
+            d.arc([228, 152, 282, 186], start=195, end=345, fill=hair, width=8)
 
-    # Neck
-    d.rounded_rectangle([422, 550, 548, 705], radius=45, fill=skin_shadow, outline=outline, width=8)
+            for ex in (166, 254):
+                if blink:
+                    d.arc([ex - 18, 186, ex + 18, 206], start=10, end=170, fill=outline, width=6)
+                else:
+                    d.ellipse([ex - 20, 178, ex + 20, 212], fill=(255, 255, 255, 255), outline=outline, width=4)
+                    d.ellipse([ex - 10, 184, ex + 10, 206], fill=(28, 30, 38, 255))
+                    d.ellipse([ex - 3, 188, ex + 4, 195], fill=(255, 255, 255, 255))
 
-    # Ears
-    d.ellipse([305, 360, 365, 465], fill=skin_shadow, outline=outline, width=7)
-    d.ellipse([605, 360, 665, 465], fill=skin_shadow, outline=outline, width=7)
+            d.arc([198, 204, 224, 254], start=250, end=85, fill=outline, width=5)
 
-    # Head shape
-    d.rounded_rectangle([332, 195, 638, 605], radius=145, fill=skin, outline=outline, width=9)
+            if mouth_lvl == 0:
+                d.arc([184, 282, 238, 310], start=10, end=170, fill=outline, width=6)
+            elif mouth_lvl == 1:
+                d.chord([180, 276, 242, 316], start=0, end=180, fill=(135, 36, 46, 255), outline=outline, width=5)
+                d.rectangle([192, 290, 230, 298], fill=(255, 255, 255, 255))
+            else:
+                d.ellipse([178, 274, 244, 326], fill=(125, 30, 42, 255), outline=outline, width=5)
+                d.rectangle([190, 284, 232, 296], fill=(255, 255, 255, 255))
 
-    # Stylish dark top hair sweep
-    d.chord([320, 130, 650, 365], start=170, end=375, fill=hair, outline=outline, width=8)
-    d.polygon([(350, 235), (470, 145), (610, 195), (625, 285), (455, 255)], fill=hair)
+            heads[(blink, mouth_lvl)] = hd.resize((210, 220), Image.Resampling.LANCZOS)
 
-    # Crisp dark sculpted beard + jaw contour + sideburns
-    d.chord([332, 365, 638, 610], start=5, end=175, fill=hair, outline=outline, width=7)
-    d.rounded_rectangle([332, 285, 362, 465], radius=12, fill=hair)
-    d.rounded_rectangle([608, 285, 638, 465], radius=12, fill=hair)
-    d.rounded_rectangle([402, 462, 568, 528], radius=32, fill=skin)
-
-    # Confident dark brows + expressive eyes
-    d.arc([388, 308, 458, 355], start=195, end=345, fill=hair, width=10)
-    d.arc([508, 308, 578, 355], start=195, end=345, fill=hair, width=10)
-    for ex in (425, 542):
-        d.ellipse([ex - 26, 344, ex + 26, 390], fill=(255, 255, 255, 255), outline=outline, width=5)
-        d.ellipse([ex - 13, 352, ex + 13, 382], fill=(28, 30, 38, 255))
-        d.ellipse([ex - 4, 357, ex + 5, 366], fill=(255, 255, 255, 255))
-
-    # Nose bridge
-    d.arc([466, 378, 502, 444], start=250, end=85, fill=outline, width=6)
-
-    # Animated lip-sync mouth state
-    if speaking:
-        d.chord([440, 468, 530, 524], start=0, end=180, fill=(135, 36, 46, 255), outline=outline, width=6)
-        d.rectangle([455, 488, 515, 502], fill=(255, 255, 255, 255))
-    else:
-        d.arc([448, 474, 522, 512], start=10, end=170, fill=outline, width=7)
-
-    # 4 Distinct Hand Gesture Poses
+    # Articulated Forearm/Hand Gesture Sprite (260x340 -> 130x170)
+    arm = Image.new('RGBA', (260, 340), (0, 0, 0, 0))
+    ad = ImageDraw.Draw(arm, 'RGBA')
     pose = scene_idx % 4
     if pose == 0:
-        # Pointing index upward toward the UI card
-        d.line([(295, 845), (210, 625)], fill=hoodie_hi, width=74)
-        d.ellipse([160, 545, 260, 650], fill=skin, outline=outline, width=7)
-        d.rounded_rectangle([188, 435, 224, 565], radius=18, fill=skin, outline=outline, width=7)
+        ad.line([(165, 315), (102, 165)], fill=hoodie_hi, width=56)
+        ad.ellipse([64, 102, 142, 180], fill=skin, outline=outline, width=6)
+        ad.rounded_rectangle([88, 24, 114, 118], radius=13, fill=skin, outline=outline, width=6)
     elif pose == 1:
-        # Holding 4 fingers up cleanly (signature explainer beat)
-        d.line([(295, 835), (220, 610)], fill=hoodie_hi, width=74)
-        d.rounded_rectangle([155, 535, 262, 645], radius=34, fill=skin, outline=outline, width=7)
-        for fx in (162, 188, 214, 240):
-            d.rounded_rectangle([fx, 445, fx + 22, 548], radius=11, fill=skin, outline=outline, width=6)
+        ad.line([(168, 315), (110, 155)], fill=hoodie_hi, width=56)
+        ad.rounded_rectangle([62, 95, 142, 178], radius=26, fill=skin, outline=outline, width=6)
+        for fx in (68, 87, 106, 125):
+            ad.rounded_rectangle([fx, 28, fx + 17, 106], radius=8, fill=skin, outline=outline, width=5)
     elif pose == 2:
-        # Hand touching beard thoughtfully (chin-think)
-        d.line([(295, 845), (345, 630)], fill=hoodie_hi, width=72)
-        d.rounded_rectangle([325, 535, 422, 625], radius=28, fill=skin, outline=outline, width=7)
-        d.rounded_rectangle([365, 478, 396, 560], radius=14, fill=skin, outline=outline, width=6)
+        ad.line([(155, 315), (138, 170)], fill=hoodie_hi, width=54)
+        ad.rounded_rectangle([96, 104, 172, 172], radius=22, fill=skin, outline=outline, width=6)
+        ad.rounded_rectangle([120, 58, 144, 120], radius=11, fill=skin, outline=outline, width=5)
     else:
-        # Open presenting palm gesturing toward kinetic captions on the left
-        d.line([(285, 860), (155, 695)], fill=hoodie_hi, width=74)
-        d.ellipse([96, 610, 214, 718], fill=skin, outline=outline, width=7)
-        d.arc([78, 592, 140, 668], start=110, end=270, fill=LIME, width=6)
+        ad.line([(175, 315), (84, 195)], fill=hoodie_hi, width=56)
+        ad.ellipse([42, 128, 132, 212], fill=skin, outline=outline, width=6)
+        ad.arc([24, 112, 74, 172], start=110, end=270, fill=LIME, width=5)
+    arm_spr = arm.resize((130, 170), Image.Resampling.LANCZOS)
 
-    out_im = img.resize((450, 600), Image.Resampling.LANCZOS)
-    out_im.save(out_png, 'PNG')
+    return {'torso': torso, 'heads': heads, 'arm': arm_spr}
+
+
+def render_2d_creator_avatar_png(scene_idx: int, speaking: bool, out_png: str) -> str:
+    """Backward-compatible single composite avatar PNG helper (`450x600`)."""
+    parts = _build_avatar_parts(scene_idx)
+    canvas = Image.new('RGBA', (310, 410), (0, 0, 0, 0))
+    canvas.alpha_composite(parts['torso'], (0, 180))
+    canvas.alpha_composite(parts['heads'][(False, 1 if speaking else 0)], (55, 0))
+    canvas.alpha_composite(parts['arm'], (0, 118))
+    canvas.resize((450, 600), Image.Resampling.LANCZOS).save(out_png, 'PNG')
     return out_png
 
 
 def render_dark_ui_subtitle_png(words: list[str], active_idx: int, out_png: str) -> str:
     """
     Mid-lower-left kinetic bold sans subtitles (1-3 words, NO pill backdrop) with
-    a bright Neon Acid-Lime (#B8F500) Figma bounding box & corner anchors around the keyword.
+    bright Neon Acid-Lime (#B8F500) Figma bounding box & corner anchors around the keyword.
     """
     img = Image.new('RGBA', (700, 260), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, 'RGBA')
@@ -489,7 +721,7 @@ def render_dark_ui_subtitle_png(words: list[str], active_idx: int, out_png: str)
     cur_w = 0
     for idx, w in enumerate(words):
         w_px = draw.textbbox((0, 0), w, font=font)[2]
-        if cur and cur_w + space_w + w_px > 560:
+        if cur and cur_w + space_w + w_px > 540:
             lines.append(cur)
             cur = [(w, idx == active_idx, w_px)]
             cur_w = w_px
@@ -513,7 +745,6 @@ def render_dark_ui_subtitle_png(words: list[str], active_idx: int, out_png: str)
                 pad_x, pad_y = 12, 8
                 bx0, by0, bx1, by1 = x - pad_x + 8, y - pad_y, x + w_px + pad_x + 8, y + 60 + pad_y
                 draw.rectangle([bx0, by0, bx1, by1], fill=(184, 245, 0, 26), outline=LIME, width=3)
-                # Figma-style 4 corner selection anchors
                 for cx, cy in ((bx0, by0), (bx1, by0), (bx0, by1), (bx1, by1)):
                     draw.rectangle([cx - 5, cy - 5, cx + 5, cy + 5], fill=LIME)
                 text_x = x + 8
@@ -529,3 +760,198 @@ def render_dark_ui_subtitle_png(words: list[str], active_idx: int, out_png: str)
 
     img.save(out_png, 'PNG')
     return out_png
+
+
+def _extract_voice_envelope(audio_mp3: str, ffmpeg_exe: str, total_frames: int, fps: int = 30) -> list[float]:
+    """Decode voice track into per-frame normalized speech energy [0..1] for syllable lip-sync."""
+    if audio_mp3 and os.path.exists(audio_mp3) and os.path.getsize(audio_mp3) > 256:
+        try:
+            proc = subprocess.run(
+                [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-i', audio_mp3, '-f', 's16le', '-ac', '1', '-ar', str(fps), 'pipe:1'],
+                capture_output=True,
+                timeout=20,
+            )
+            if proc.returncode == 0 and len(proc.stdout) >= 4:
+                n_samp = len(proc.stdout) // 2
+                raw = struct.unpack(f'<{n_samp}h', proc.stdout[:n_samp * 2])
+                peak = max(1200, max(abs(v) for v in raw))
+                env = []
+                for f in range(total_frames):
+                    i0 = max(0, f - 1)
+                    i1 = min(n_samp, f + 2)
+                    seg = raw[i0:i1] or (0,)
+                    val = max(abs(x) for x in seg) / peak
+                    env.append(min(1.0, val))
+                return env
+        except Exception:
+            pass
+    # Rhythmic fallback envelope when synthetic test silence is passed
+    return [0.5 * (1.0 + math.sin(f * 0.45)) for f in range(total_frames)]
+
+
+def generate_ui_sfx_wav(duration: float, pop_times: list[float], out_wav: str) -> str:
+    """Synthesize subtle After Effects transition whoosh + UI click/stamp pop SFX WAV cleanly in Python."""
+    sr = 22050
+    n_samples = max(sr, int(round(duration * sr)))
+    buf = [0.0] * n_samples
+    two_pi = 2.0 * math.pi
+
+    # Opening whip-whoosh sweep (0.00s -> 0.24s)
+    whoosh_n = min(n_samples, int(0.24 * sr))
+    for i in range(whoosh_n):
+        t = i / sr
+        env = math.sin(math.pi * (i / max(1, whoosh_n))) ** 1.3
+        freq = 95.0 + 360.0 * math.sin(math.pi * (i / max(1, whoosh_n)))
+        noise = math.sin(i * 1.93) * math.cos(i * 0.71) * 0.35
+        buf[i] += env * 0.16 * (0.65 * math.sin(two_pi * freq * t) + noise)
+
+    # Tactile UI pop/thud markers synced to stamp slam & cursor clicks
+    for pt in pop_times:
+        start_i = int(round(pt * sr))
+        pop_n = int(0.08 * sr)
+        for k in range(pop_n):
+            idx = start_i + k
+            if 0 <= idx < n_samples:
+                t = k / sr
+                env = math.exp(-t * 48.0)
+                f = 520.0 * math.exp(-t * 14.0) + 140.0
+                buf[idx] += env * 0.22 * math.sin(two_pi * f * t)
+
+    pcm = bytearray()
+    for s in buf:
+        v = max(-32767, min(32767, int(s * 32767)))
+        pcm += struct.pack('<hh', v, v)
+    with wave.open(out_wav, 'wb') as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(pcm))
+    return out_wav
+
+
+def render_dark_ui_ae_scene_mp4(
+    *,
+    scene_idx: int,
+    scene: dict,
+    duration: float,
+    phrases: list[dict],
+    audio_mp3: str,
+    ffmpeg_exe: str,
+    tmpdir: str,
+    org_name: str,
+    topic_prompt: str,
+    out_clip: str,
+) -> tuple[str, bytes]:
+    """
+    Render a true 30fps keyframed After Effects scene clip (`1080x1920` via crisp 720x1280 LANCZOS pipe)
+    with parallax grid, dynamic UI card timeline, audio-synced blinking/gesturing avatar, spring captions & SFX.
+    """
+    fps = 30
+    total_frames = max(30, int(round(duration * fps)))
+    W, H = 720, 1280
+    cell = 44
+
+    grid_tile = _build_grid_tile(W, H, cell=cell, scene_idx=scene_idx)
+    card_at = build_card_compositor(scene, topic_prompt, org_name, scene_idx, duration)
+    av_parts = _build_avatar_parts(scene_idx)
+    env = _extract_voice_envelope(audio_mp3, ffmpeg_exe, total_frames, fps=fps)
+
+    # Pre-render subtitle sprites cleanly scaled for 720x1280 stage
+    cap_items = []
+    for p_idx, phr in enumerate(phrases or []):
+        wds = phr.get('words') or (phr.get('text') or '').split()
+        if not wds:
+            continue
+        p_full = os.path.join(tmpdir, f'ae_cap_{scene_idx}_{p_idx}.png')
+        render_dark_ui_subtitle_png(wds, int(phr.get('active_idx', 0)), p_full)
+        with Image.open(p_full).convert('RGBA') as raw_cap:
+            spr = raw_cap.resize((466, 174), Image.Resampling.BILINEAR)
+        cap_items.append((spr, float(phr['start']), float(phr['end'])))
+
+    sfx_wav = generate_ui_sfx_wav(duration, [0.42, min(duration - 0.3, 1.25)], os.path.join(tmpdir, f'sfx_{scene_idx}.wav'))
+
+    cmd = [
+        ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
+        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(fps), '-i', 'pipe:0',
+        '-i', audio_mp3,
+        '-i', sfx_wav,
+        '-filter_complex',
+        '[0:v]scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p[vout];'
+        '[1:a]volume=1.0[va];[2:a]volume=0.35[sa];'
+        '[va][sa]amix=inputs=2:duration=first:dropout_transition=1[aout]',
+        '-map', '[vout]', '-map', '[aout]',
+        '-t', f'{duration:.2f}',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19',
+        '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+        out_clip,
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    # Eyebrow badge drawn statically into small sprite
+    eyebrow = Image.new('RGBA', (320, 34), (0, 0, 0, 0))
+    ed = ImageDraw.Draw(eyebrow, 'RGBA')
+    ed.ellipse([2, 10, 10, 18], fill=LIME)
+    ed.text((18, 4), f'BEAT #{scene_idx + 1:02d}  //  MOTION UI', font=_font('Poppins-Medium.ttf', 15), fill=(184, 245, 0, 210))
+
+    prev_frame_img = None
+    mid_preview_idx = max(12, min(total_frames - 2, int(total_frames * 0.45)))
+
+    try:
+        for f in range(total_frames):
+            t = f / fps
+            dx = int(t * 24) % cell
+            dy = int(t * 16) % cell
+            frame = grid_tile.crop((dx, dy, dx + W, dy + H))
+
+            # Subtle scene entry whip-slide across first 0.14s
+            entry_p = _ease_out_cubic(_sub_t(t, 0.0, 0.14))
+            whip_y = int((1.0 - entry_p) * 38)
+
+            frame.paste(eyebrow, (46, 72 + whip_y), eyebrow)
+
+            # Animated After Effects UI card stage
+            card_spr = card_at(t)
+            float_y = int(6 * math.sin(t * 1.9))
+            frame.paste(card_spr, (40, 128 + float_y + whip_y), card_spr)
+
+            # Articulated, audio-amplitude-synced, blinking 2D avatar at bottom-right
+            vol = env[f]
+            mouth_lvl = 2 if vol > 0.34 else (1 if vol > 0.10 else 0)
+            blink = ((t + scene_idx * 0.4) % 2.7) > 2.58
+            breath_y = int(3 * math.sin(t * 2.5))
+            arm_y = int(5 * math.sin(t * 3.8))
+            av_x, av_y = 410, 870 + breath_y
+            frame.paste(av_parts['torso'], (av_x, av_y + 180), av_parts['torso'])
+            frame.paste(av_parts['arm'], (av_x - 8, av_y + 114 + arm_y), av_parts['arm'])
+            frame.paste(av_parts['heads'][(blink, mouth_lvl)], (av_x + 54, av_y), av_parts['heads'][(blink, mouth_lvl)])
+
+            # Active spring-popped kinetic subtitle beat (mid-lower-left)
+            for cap_spr, st, en in cap_items:
+                if st <= t <= en:
+                    sp = _ease_out_back(_sub_t(t, st, st + 0.13))
+                    dy_sub = int((1.0 - _sub_t(t, st, st + 0.13)) * 16)
+                    _paste_scaled(frame, cap_spr, 42 + 233, 845 + 87 + dy_sub, sp)
+                    break
+
+            if f == mid_preview_idx:
+                prev_frame_img = frame.copy()
+
+            proc.stdin.write(frame.tobytes())
+    finally:
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+        stderr_out = proc.stderr.read().decode('utf-8', errors='replace') if proc.stderr else ''
+        rc = proc.wait(timeout=180)
+        if rc != 0 or not os.path.exists(out_clip):
+            raise RuntimeError(f'AE Dark UI Scene {scene_idx} error: {stderr_out[-300:]}')
+
+    preview_bytes = b''
+    if prev_frame_img is not None:
+        import io
+        buf = io.BytesIO()
+        prev_frame_img.resize((360, 640), Image.Resampling.BILINEAR).save(buf, 'JPEG', quality=82)
+        preview_bytes = buf.getvalue()
+    return out_clip, preview_bytes

@@ -520,3 +520,32 @@ class ContentFactoryAndApprovalsTests(APITestCase):
             spath = render_dark_ui_subtitle_png(['Great', 'hook', 'systems'], 1, os.path.join(tmpd, 'sub.png'))
             with Image.open(spath) as sim:
                 self.assertEqual(sim.size, (700, 260))
+
+            # 3. Verify 30fps Keyframed After Effects MP4 Pipe + UI SFX end-to-end
+            import subprocess
+            from apps.content.media_processing import resolve_ffmpeg_binary
+            from apps.factory.dark_ui_renderer import render_dark_ui_ae_scene_mp4
+            ff = resolve_ffmpeg_binary()
+            silence_mp3 = os.path.join(tmpd, 'test_voice.mp3')
+            subprocess.run(
+                [ff, '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-t', '2.0', '-i', 'anullsrc=r=44100:cl=stereo', '-c:a', 'libmp3lame', '-b:a', '128k', silence_mp3],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            ae_clip = os.path.join(tmpd, 'ae_scene.mp4')
+            _, prev_jpg = render_dark_ui_ae_scene_mp4(
+                scene_idx=0,
+                scene={'editorial_title': 'Hosur AI Surge', 'narration': 'Hosur turns 20min proximity into 3.4x faster AI output.'},
+                duration=2.0,
+                phrases=[{'words': ['3.4x', 'faster', 'AI'], 'active_idx': 0, 'start': 0.0, 'end': 1.9}],
+                audio_mp3=silence_mp3,
+                ffmpeg_exe=ff,
+                tmpdir=tmpd,
+                org_name='SocialSync',
+                topic_prompt='StartupHosur IT Hub',
+                out_clip=ae_clip,
+            )
+            self.assertTrue(os.path.exists(ae_clip))
+            self.assertGreater(os.path.getsize(ae_clip), 15_000)
+            self.assertGreater(len(prev_jpg), 2_000)
