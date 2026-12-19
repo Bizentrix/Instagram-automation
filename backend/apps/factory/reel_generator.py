@@ -1339,8 +1339,8 @@ def _fetch_pollinations_flux_image(prompt: str, out_jpg: str, idx: int) -> tuple
         try:
             with _POLLINATIONS_IMG_LOCK:
                 elapsed = time.time() - _LAST_POLLINATIONS_AT['ts']
-                if elapsed < 2.2 and not _is_testing_env():
-                    time.sleep(2.2 - elapsed)
+                if elapsed < 4.2 and not _is_testing_env():
+                    time.sleep(4.2 - elapsed)
                 _LAST_POLLINATIONS_AT['ts'] = time.time()
             q_model = f'&model={pmodel}' if pmodel else ''
             seed = 200 + idx + attempt_no * 37
@@ -1465,6 +1465,51 @@ def _fetch_wikimedia_open_video(query: str, tmpdir: str, idx: int) -> str | None
             return vp
     except Exception as exc:
         logger.info('Wikimedia open video skipped: %s', exc)
+    return None
+
+
+def _fetch_wikimedia_open_image(query: str, out_jpg: str, idx: int) -> str | None:
+    """Free Open-Source Wikimedia Commons Bitmap/Photo API (Creative Commons / Public Domain, zero API key)."""
+    for q in (query, 'India technology', 'city sunset', 'sunrise landscape'):
+        q_clean = re.sub(r'[^A-Za-z0-9 ]+', ' ', q or '').strip()
+        if not q_clean:
+            continue
+        try:
+            resp = requests.get(
+                'https://commons.wikimedia.org/w/api.php',
+                params={
+                    'action': 'query',
+                    'generator': 'search',
+                    'gsrnamespace': 6,
+                    'gsrsearch': f'{q_clean} filetype:bitmap',
+                    'gsrlimit': 6,
+                    'prop': 'imageinfo',
+                    'iiprop': 'url|mime|size',
+                    'iiurlwidth': 1080,
+                    'format': 'json',
+                },
+                headers={'User-Agent': img_sources.UA},
+                timeout=12,
+            )
+            if resp.status_code != 200:
+                continue
+            pages = ((resp.json() or {}).get('query') or {}).get('pages') or {}
+            urls = []
+            for p in pages.values():
+                ii = (p.get('imageinfo') or [{}])[0]
+                u = ii.get('thumburl') or ii.get('url') or ''
+                mime = (ii.get('mime') or '').lower()
+                if u and ('jpeg' in mime or 'jpg' in mime or 'png' in mime):
+                    urls.append(u)
+            if urls:
+                chosen = urls[idx % len(urls)]
+                ir = requests.get(chosen, headers={'User-Agent': img_sources.UA}, timeout=18)
+                if ir.status_code == 200 and len(ir.content) > 8000:
+                    with Image.open(io.BytesIO(ir.content)) as im:
+                        im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out_jpg, 'JPEG', quality=92)
+                        return out_jpg
+        except Exception as exc:
+            logger.info('Wikimedia image skipped: %s', exc)
     return None
 
 
@@ -1803,6 +1848,12 @@ def _render_scene_video_with_captions(
         if vid_src:
             used = 'wikimedia_cc_video'
 
+    if not vid_src and not img_src and provider in ('wikimedia', 'auto', 'pollinations_flux'):
+        wimg = _fetch_wikimedia_open_image(pquery, os.path.join(tmpdir, f'wiki_{scene_idx}.jpg'), scene_idx)
+        if wimg:
+            img_src = wimg
+            used = 'wikimedia_cc_photo'
+
     # 7. Procedural Cinema Canvas Fallback
     if not vid_src and not img_src:
         img_src, used = _render_fallback_scene_image(scene, os.path.join(tmpdir, f'scene_{scene_idx}.jpg'), scene_idx, org_name=org_name)
@@ -1885,9 +1936,19 @@ def _render_scene_video_with_captions(
         last_label = next_label
         next_in_idx += 1
 
+    # Add smooth cinema dip fade-in/out per scene clip so 14-24 scene concat plays seamlessly
+    fade_out_v = max(0.25, duration - 0.16)
+    fade_out_a = max(0.25, duration - 0.08)
+    filter_parts.append(
+        f"{last_label}fade=t=in:st=0:d=0.14,fade=t=out:st={fade_out_v:.2f}:d=0.16[vfinal]"
+    )
+    filter_parts.append(
+        f"[1:a]afade=t=in:st=0:d=0.05,afade=t=out:st={fade_out_a:.2f}:d=0.08[afinal]"
+    )
+
     cmd += [
         '-filter_complex', ';'.join(filter_parts),
-        '-map', last_label, '-map', '1:a',
+        '-map', '[vfinal]', '-map', '[afinal]',
         '-t', f'{duration:.2f}',
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
         '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
@@ -1920,37 +1981,40 @@ def _render_scene_video_with_captions(
 
 
 def _assemble_with_xfade(ffmpeg_exe: str, clips: list[str], clip_durs: list[float], out_mp4: str) -> bool:
-    """Stitch scene clips with smooth 0.35s cross-dissolve video + audio transitions."""
-    if len(clips) < 2 or min(clip_durs) < 1.2:
+    """Stitch scene clips with 0.35s cross-dissolve for <=6 scenes, or fast concat for 7-24 scene stories."""
+    if len(clips) < 2 or len(clips) > 6 or min(clip_durs) < 1.2:
         return False
-    fade_d = 0.35
-    cmd = [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error']
-    for cp in clips:
-        cmd += ['-i', cp]
-    v_filters = []
-    a_filters = []
-    prev_v = '[0:v]'
-    prev_a = '[0:a]'
-    offset = max(0.2, clip_durs[0] - fade_d)
-    for i in range(1, len(clips)):
-        trans = TRANSITION_TYPES[(i - 1) % len(TRANSITION_TYPES)]
-        nv = f'[vx{i}]' if i < len(clips) - 1 else '[vout]'
-        na = f'[ax{i}]' if i < len(clips) - 1 else '[aout]'
-        v_filters.append(f'{prev_v}[{i}:v]xfade=transition={trans}:duration={fade_d}:offset={offset:.2f}{nv}')
-        a_filters.append(f'{prev_a}[{i}:a]acrossfade=d={fade_d}{na}')
-        prev_v = nv
-        prev_a = na
-        offset += max(0.2, clip_durs[i] - fade_d)
+    try:
+        fade_d = 0.35
+        cmd = [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error']
+        for cp in clips:
+            cmd += ['-i', cp]
+        v_filters = []
+        a_filters = []
+        prev_v = '[0:v]'
+        prev_a = '[0:a]'
+        offset = max(0.2, clip_durs[0] - fade_d)
+        for i in range(1, len(clips)):
+            trans = TRANSITION_TYPES[(i - 1) % len(TRANSITION_TYPES)]
+            nv = f'[vx{i}]' if i < len(clips) - 1 else '[vout]'
+            na = f'[ax{i}]' if i < len(clips) - 1 else '[aout]'
+            v_filters.append(f'{prev_v}[{i}:v]xfade=transition={trans}:duration={fade_d}:offset={offset:.2f}{nv}')
+            a_filters.append(f'{prev_a}[{i}:a]acrossfade=d={fade_d}{na}')
+            prev_v = nv
+            prev_a = na
+            offset += max(0.2, clip_durs[i] - fade_d)
 
-    cmd += [
-        '-filter_complex', ';'.join(v_filters + a_filters),
-        '-map', '[vout]', '-map', '[aout]',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-        '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-        out_mp4,
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-    return proc.returncode == 0 and os.path.exists(out_mp4)
+        cmd += [
+            '-filter_complex', ';'.join(v_filters + a_filters),
+            '-map', '[vout]', '-map', '[aout]',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+            '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+            out_mp4,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        return proc.returncode == 0 and os.path.exists(out_mp4)
+    except Exception:
+        return False
 
 
 def generate_60s_reel_job(job) -> MediaAsset:
