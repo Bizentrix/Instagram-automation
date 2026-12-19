@@ -455,7 +455,17 @@ class ContentFactoryAndApprovalsTests(APITestCase):
 
         self.client.force_authenticate(user=self.admin)
 
-        # 1. Connect ElevenLabs, fal.ai, and Replicate API accounts cleanly
+        # 1. Connect Claude, Google Gemini, ElevenLabs, fal.ai, and Replicate API accounts cleanly
+        rc1 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'anthropic',
+            'label': 'Claude Main',
+            'token': 'sk-ant-test-claude-1234',
+        }, format='json')
+        rg1 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'gemini',
+            'label': 'Gemini Studio',
+            'token': 'AIzaSyTestGeminiKey5678',
+        }, format='json')
         re1 = self.client.post('/api/factory/providers/accounts/', {
             'provider': 'elevenlabs',
             'label': 'ElevenLabs Main',
@@ -471,21 +481,29 @@ class ContentFactoryAndApprovalsTests(APITestCase):
             'label': 'Replicate Wan',
             'token': 'r8_replicate_test_7777',
         }, format='json')
+        self.assertEqual(rc1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(rg1.status_code, status.HTTP_201_CREATED)
         self.assertEqual(re1.status_code, status.HTTP_201_CREATED)
         self.assertEqual(re2.status_code, status.HTTP_201_CREATED)
         self.assertEqual(re3.status_code, status.HTTP_201_CREATED)
 
-        # Verify GET /api/factory/providers/ exposes dark_ui_avatar + ElevenLabs voices + cloud flags
+        # Verify GET /api/factory/providers/ exposes dark_ui_avatar + Claude/Gemini/ElevenLabs/Cloud flags
         pinfo = self.client.get('/api/factory/providers/').data
         style_ids = [s['id'] for s in pinfo['styles']]
         voice_ids = [v['id'] for v in pinfo['voices']]
         self.assertIn('dark_ui_avatar', style_ids)
         self.assertIn('eleven_adam', voice_ids)
+        self.assertTrue(pinfo['claude_configured'])
+        self.assertTrue(pinfo['gemini_configured'])
         self.assertTrue(pinfo['elevenlabs_configured'])
         self.assertTrue(pinfo['fal_configured'])
         self.assertTrue(pinfo['replicate_configured'])
+        self.assertEqual(pinfo['pool']['summary']['active_claude_accounts'], 1)
+        self.assertEqual(pinfo['pool']['summary']['active_gemini_accounts'], 1)
         self.assertEqual(pinfo['pool']['summary']['active_elevenlabs_accounts'], 1)
         self.assertEqual(pinfo['pool']['summary']['active_video_api_accounts'], 2)
+        self.assertNotIn('sk-ant-test-claude-1234', str(pinfo))
+        self.assertNotIn('AIzaSyTestGeminiKey5678', str(pinfo))
 
         # Ensure ElevenLabs character balance decrements accurately
         el_cands = get_provider_candidates(self.org, 'elevenlabs')

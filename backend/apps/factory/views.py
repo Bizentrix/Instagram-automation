@@ -509,6 +509,14 @@ class VideoProvidersView(views.APIView):
             a.get('provider') == 'elevenlabs' and a.get('is_active') and a.get('status') == 'active'
             for a in pool_data['accounts']
         )
+        claude_active = any(
+            a.get('provider') == 'anthropic' and a.get('is_active') and a.get('status') == 'active'
+            for a in pool_data['accounts']
+        )
+        gemini_active = any(
+            a.get('provider') == 'gemini' and a.get('is_active') and a.get('status') == 'active'
+            for a in pool_data['accounts']
+        )
         fal_active = any(
             a.get('provider') == 'fal_ai' and a.get('is_active') and a.get('status') == 'active'
             for a in pool_data['accounts']
@@ -520,6 +528,8 @@ class VideoProvidersView(views.APIView):
         return {
             'hf_configured': hf_active,
             'pexels_configured': px_active,
+            'claude_configured': claude_active,
+            'gemini_configured': gemini_active,
             'elevenlabs_configured': el_active,
             'fal_configured': fal_active,
             'replicate_configured': rep_active,
@@ -590,7 +600,7 @@ class ProviderAccountsView(views.APIView):
                             status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         provider = (request.data.get('provider') or 'huggingface').strip().lower()
-        if provider not in ('elevenlabs', 'fal_ai', 'replicate', 'huggingface', 'pexels', 'pixabay'):
+        if provider not in ('anthropic', 'gemini', 'elevenlabs', 'fal_ai', 'replicate', 'huggingface', 'pexels', 'pixabay'):
             return Response({'error': 'Unsupported provider type.'}, status=status.HTTP_400_BAD_REQUEST)
         token = str(request.data.get('token') or request.data.get('api_key') or '').strip()
         label = str(request.data.get('label') or '').strip()

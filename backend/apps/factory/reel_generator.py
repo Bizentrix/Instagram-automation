@@ -212,6 +212,45 @@ def _llm_pollinations_storyboard(prompt: str) -> tuple[dict | None, str]:
     return None, ''
 
 
+def _llm_claude_storyboard(prompt: str, api_key: str) -> tuple[dict | None, str, int | None, str]:
+    """Anthropic Claude Messages API storyboard planner (`claude-sonnet-4` / `claude-3-5-sonnet` / `claude-3-5-haiku`)."""
+    if not api_key:
+        return None, '', None, 'missing key'
+    last_code, last_msg = None, ''
+    headers = {
+        'x-api-key': api_key,
+        'anthropic-version': '2023-06-01',
+        'Content-Type': 'application/json',
+    }
+    for model_id in ('claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219', 'claude-3-5-haiku-20241022'):
+        try:
+            r = requests.post(
+                'https://api.anthropic.com/v1/messages',
+                headers=headers,
+                json={
+                    'model': model_id,
+                    'max_tokens': 3000,
+                    'system': 'Return ONLY strict valid JSON with no markdown commentary.',
+                    'messages': [{'role': 'user', 'content': prompt}],
+                },
+                timeout=35,
+            )
+            if r.status_code == 200:
+                blocks = (r.json() or {}).get('content') or []
+                txt = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict))
+                parsed = _extract_json_block(txt)
+                if parsed and len(parsed.get('scenes') or []) >= 4:
+                    return parsed, f'claude_{model_id.split("-202")[0]}', 200, ''
+            else:
+                last_code, last_msg = r.status_code, r.text[:200]
+                if r.status_code in (401, 402, 429):
+                    return None, '', last_code, last_msg
+        except Exception as exc:
+            last_msg = str(exc)[:180]
+            logger.info('Claude storyboard (%s) skipped: %s', model_id, exc)
+    return None, '', last_code, last_msg
+
+
 def _llm_hf_storyboard(prompt: str, hf_token: str) -> tuple[dict | None, str]:
     """Open-source Hugging Face LLMs (`Qwen2.5-72B` / `Llama-3.3-70B`) via HF router HTTP API + optional SDK."""
     if not hf_token:
@@ -365,25 +404,53 @@ Return STRICT JSON:
             'generator': generator_name,
         }
 
-    # 1. Google Gemini
-    if _gemini_configured():
-        client = get_gemini_client()
-        for model_name in FLASH_MODELS:
-            try:
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type='application/json'),
-                )
-                data = _extract_json_block(getattr(resp, 'text', '') or '')
-                if data:
-                    finalized = _finalize_board(data, model_name)
-                    if finalized:
-                        return finalized
-            except Exception as exc:
-                logger.info('Gemini storyboard failed on %s: %s', model_name, exc)
+    # 1. Anthropic Claude API (rotates across connected `anthropic` pool accounts)
+    claude_cands = get_provider_candidates(org, 'anthropic') if org else []
+    for cred_id, ctok, _ in claude_cands:
+        cdata, cgen, ccode, cmsg = _llm_claude_storyboard(prompt, ctok)
+        if cdata:
+            finalized = _finalize_board(cdata, cgen)
+            if finalized:
+                if cred_id:
+                    record_credential_usage(cred_id, units=1)
+                return finalized
+        should_fo, is_inv = is_quota_or_auth_error(ccode, cmsg)
+        if should_fo and cred_id:
+            mark_credential_issue(cred_id, cmsg or f'Claude HTTP {ccode}', is_invalid=is_inv)
 
-    # 2. Hugging Face Open-Source LLM (rotates across connected HF accounts)
+    # 2. Google Gemini API (pooled `gemini` workspace keys first, then `.env` fallback)
+    gemini_cands = get_provider_candidates(org, 'gemini') if org else []
+    if not gemini_cands and _gemini_configured():
+        gemini_cands = [(None, None, 'env_gemini')]
+    for cred_id, gtok, _ in gemini_cands:
+        try:
+            from google import genai as _genai
+            client = _genai.Client(api_key=gtok) if gtok else get_gemini_client()
+            for model_name in FLASH_MODELS:
+                try:
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(response_mime_type='application/json'),
+                    )
+                    data = _extract_json_block(getattr(resp, 'text', '') or '')
+                    if data:
+                        finalized = _finalize_board(data, model_name)
+                        if finalized:
+                            if cred_id:
+                                record_credential_usage(cred_id, units=1)
+                            return finalized
+                except Exception as exc:
+                    err_s = str(exc)
+                    logger.info('Gemini storyboard failed on %s: %s', model_name, err_s)
+                    should_fo, is_inv = is_quota_or_auth_error(None, err_s)
+                    if should_fo and cred_id:
+                        mark_credential_issue(cred_id, err_s[:220], is_invalid=is_inv)
+                        break
+        except Exception as exc:
+            logger.info('Gemini client init skipped: %s', exc)
+
+    # 3. Hugging Face Open-Source LLM (rotates across connected HF accounts)
     hf_cands = get_hf_candidates(org) if org else []
     for cred_id, hf_tok, _ in hf_cands:
         hf_data, hf_gen = _llm_hf_storyboard(prompt, hf_tok)
@@ -942,46 +1009,64 @@ def synthesize_scene_audio(
     return dur, events, voice_engine
 
 
-def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int) -> str | None:
-    """Google Gemini Imagen 3/4 & Flash Image generator."""
-    if not _gemini_configured():
+def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int, org=None) -> str | None:
+    """Google Gemini Imagen 3/4 & Flash Image generator using pooled `gemini` keys or `.env` fallback."""
+    cands = get_provider_candidates(org, 'gemini') if org else []
+    if not cands and _gemini_configured():
+        cands = [(None, None, 'env_gemini')]
+    if not cands:
         return None
-    client = get_gemini_client()
 
-    for im_model in ('imagen-3.0-generate-002', 'imagen-4.0-fast-generate-001'):
+    from google import genai as _genai
+    for cred_id, gtok, _ in cands:
         try:
-            res = client.models.generate_images(
-                model=im_model,
-                prompt=prompt,
-                config=types.GenerateImagesConfig(number_of_images=1, aspect_ratio='9:16'),
-            )
-            gen = (getattr(res, 'generated_images', None) or [])
-            if gen and getattr(gen[0], 'image', None) and getattr(gen[0].image, 'image_bytes', None):
-                out = os.path.join(tmpdir, f'gemini_im_{idx}.jpg')
-                with Image.open(io.BytesIO(gen[0].image.image_bytes)) as im:
-                    im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out, 'JPEG', quality=92)
-                return out
-        except Exception as exc:
-            logger.info('Gemini Imagen (%s) unavailable: %s', im_model, exc)
+            client = _genai.Client(api_key=gtok) if gtok else get_gemini_client()
+        except Exception:
+            continue
 
-    for g_model in ('gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'):
-        try:
-            resp = client.models.generate_content(
-                model=g_model,
-                contents=f'Generate a vertical 9:16 image: {prompt}',
-                config=types.GenerateContentConfig(response_modalities=['IMAGE']),
-            )
-            for cand in getattr(resp, 'candidates', None) or []:
-                for part in getattr(getattr(cand, 'content', None), 'parts', None) or []:
-                    inline = getattr(part, 'inline_data', None)
-                    if inline and getattr(inline, 'data', None):
-                        raw = inline.data if isinstance(inline.data, (bytes, bytearray)) else base64.b64decode(inline.data)
-                        out = os.path.join(tmpdir, f'gemini_flash_{idx}.jpg')
-                        with Image.open(io.BytesIO(raw)) as im:
-                            im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out, 'JPEG', quality=92)
-                        return out
-        except Exception as exc:
-            logger.info('Gemini Flash Image (%s) unavailable: %s', g_model, exc)
+        for im_model in ('imagen-3.0-generate-002', 'imagen-4.0-fast-generate-001'):
+            try:
+                res = client.models.generate_images(
+                    model=im_model,
+                    prompt=prompt,
+                    config=types.GenerateImagesConfig(number_of_images=1, aspect_ratio='9:16'),
+                )
+                gen = (getattr(res, 'generated_images', None) or [])
+                if gen and getattr(gen[0], 'image', None) and getattr(gen[0].image, 'image_bytes', None):
+                    out = os.path.join(tmpdir, f'gemini_im_{idx}.jpg')
+                    with Image.open(io.BytesIO(gen[0].image.image_bytes)) as im:
+                        im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out, 'JPEG', quality=92)
+                    if cred_id:
+                        record_credential_usage(cred_id, units=1)
+                    return out
+            except Exception as exc:
+                logger.info('Gemini Imagen (%s) unavailable: %s', im_model, exc)
+
+        for g_model in ('gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'):
+            try:
+                resp = client.models.generate_content(
+                    model=g_model,
+                    contents=f'Generate a vertical 9:16 image: {prompt}',
+                    config=types.GenerateContentConfig(response_modalities=['IMAGE']),
+                )
+                for cand in getattr(resp, 'candidates', None) or []:
+                    for part in getattr(getattr(cand, 'content', None), 'parts', None) or []:
+                        inline = getattr(part, 'inline_data', None)
+                        if inline and getattr(inline, 'data', None):
+                            raw = inline.data if isinstance(inline.data, (bytes, bytearray)) else base64.b64decode(inline.data)
+                            out = os.path.join(tmpdir, f'gemini_flash_{idx}.jpg')
+                            with Image.open(io.BytesIO(raw)) as im:
+                                im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out, 'JPEG', quality=92)
+                            if cred_id:
+                                record_credential_usage(cred_id, units=1)
+                            return out
+            except Exception as exc:
+                err_s = str(exc)
+                logger.info('Gemini Flash Image (%s) unavailable: %s', g_model, err_s)
+                should_fo, is_inv = is_quota_or_auth_error(None, err_s)
+                if should_fo and cred_id:
+                    mark_credential_issue(cred_id, err_s[:220], is_invalid=is_inv)
+                    break
 
     return None
 
@@ -2115,9 +2200,9 @@ def _render_scene_video_with_captions(
                 break
             # Check if InferenceClient hit quota; keep trying remaining accounts cleanly
 
-    # 2. Gemini Imagen 3/4 + Flash Image
+    # 2. Gemini Imagen 3/4 + Flash Image (uses pooled `gemini` accounts cleanly)
     if not vid_src and not img_src and provider in ('auto', 'huggingface'):
-        img_src = _fetch_gemini_image(vprompt, tmpdir, scene_idx)
+        img_src = _fetch_gemini_image(vprompt, tmpdir, scene_idx, org=org)
         if img_src:
             used = 'gemini_imagen'
             if hf_candidates:

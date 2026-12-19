@@ -1343,9 +1343,15 @@ export default function ContentFactory() {
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-on-surface">
+                        AI Script Brain: {providersInfo.pool.summary.active_claude_accounts > 0 ? 'Claude' : '—'}
+                        {' / '}
+                        {providersInfo.pool.summary.active_gemini_accounts > 0 ? 'Gemini' : '—'}
+                      </span>
+                      <span className="text-on-surface-variant">·</span>
+                      <span className="font-bold text-on-surface">
                         Voice: {providersInfo.pool.summary.active_elevenlabs_accounts > 0
                           ? `ElevenLabs Studio (${(providersInfo.pool.summary.elevenlabs_chars_left || 0).toLocaleString()} chars left)`
-                          : 'Free Edge-TTS (Link ElevenLabs API for Studio Voice)'}
+                          : 'Free Edge-TTS'}
                       </span>
                       <span className="text-on-surface-variant">·</span>
                       <span className="font-bold text-on-surface">
@@ -1449,23 +1455,27 @@ export default function ContentFactory() {
                   <p className="text-xs font-semibold text-on-surface">+ Link Voice AI, Cloud Video AI, or Stock Video API Key</p>
                   <a
                     href={
-                      newAcctProvider === 'elevenlabs'
-                        ? 'https://elevenlabs.io/app/settings/api-keys'
-                        : newAcctProvider === 'fal_ai'
-                          ? 'https://fal.ai/dashboard/keys'
-                          : newAcctProvider === 'replicate'
-                            ? 'https://replicate.com/account/api-tokens'
-                            : newAcctProvider === 'pexels'
-                              ? 'https://www.pexels.com/api/new/'
-                              : newAcctProvider === 'pixabay'
-                                ? 'https://pixabay.com/api/docs/'
-                                : 'https://huggingface.co/settings/tokens'
+                      newAcctProvider === 'anthropic'
+                        ? 'https://console.anthropic.com/settings/keys'
+                        : newAcctProvider === 'gemini'
+                          ? 'https://aistudio.google.com/apikey'
+                          : newAcctProvider === 'elevenlabs'
+                            ? 'https://elevenlabs.io/app/settings/api-keys'
+                            : newAcctProvider === 'fal_ai'
+                              ? 'https://fal.ai/dashboard/keys'
+                              : newAcctProvider === 'replicate'
+                                ? 'https://replicate.com/account/api-tokens'
+                                : newAcctProvider === 'pexels'
+                                  ? 'https://www.pexels.com/api/new/'
+                                  : newAcctProvider === 'pixabay'
+                                    ? 'https://pixabay.com/api/docs/'
+                                    : 'https://huggingface.co/settings/tokens'
                     }
                     target="_blank"
                     rel="noreferrer"
                     className="text-[11px] font-bold text-primary hover:underline"
                   >
-                    Get {newAcctProvider.replace('_', '.')} API Key ↗
+                    Get {newAcctProvider === 'anthropic' ? 'Claude' : newAcctProvider === 'gemini' ? 'Google Gemini' : newAcctProvider.replace('_', '.')} API Key ↗
                   </a>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -1474,6 +1484,8 @@ export default function ContentFactory() {
                     onChange={(e) => setNewAcctProvider(e.target.value)}
                     className="px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   >
+                    <option value="anthropic">Claude AI (Anthropic · sk-ant-...)</option>
+                    <option value="gemini">Google Gemini AI (AIza... · Flash &amp; Imagen)</option>
                     <option value="elevenlabs">ElevenLabs Voice AI (10k free chars/mo)</option>
                     <option value="fal_ai">fal.ai Cloud Video (Wan 2.2 / Kling / LTX)</option>
                     <option value="replicate">Replicate AI Video (Wan 2.2 / Minimax)</option>

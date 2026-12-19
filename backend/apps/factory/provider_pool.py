@@ -43,6 +43,8 @@ _QUOTA_TOKENS = (
 )
 
 PROVIDER_VERIFIER_URLS = {
+    'anthropic',
+    'gemini',
     'elevenlabs',
     'fal_ai',
     'replicate',
@@ -242,7 +244,61 @@ def verify_stock_token(provider: str, raw_token: str) -> dict:
     return {'valid': True, 'plan_tier': 'free', 'daily_gpu_quota_sec': 500}
 
 
+def verify_anthropic_token(raw_token: str) -> dict:
+    """Validate an Anthropic Claude `sk-ant-...` API key cleanly via `/v1/models`."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty Claude API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'Claude Sonnet 4', 'plan_tier': 'api', 'daily_gpu_quota_sec': 500}
+    try:
+        r = requests.get(
+            'https://api.anthropic.com/v1/models',
+            headers={'x-api-key': token, 'anthropic-version': '2023-06-01'},
+            timeout=10,
+        )
+        if r.status_code == 401:
+            return {'valid': False, 'status_code': 401, 'error': 'Invalid Anthropic Claude API key.'}
+        if r.status_code in (402, 429):
+            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 500, 'quota_exhausted': True}
+        if r.status_code == 200:
+            models = [m.get('id') for m in ((r.json() or {}).get('data') or []) if isinstance(m, dict)]
+            top_m = next((m for m in models if 'sonnet' in (m or '')), models[0] if models else 'Claude API')
+            return {'valid': True, 'username': str(top_m)[:60], 'plan_tier': 'claude_api', 'daily_gpu_quota_sec': 500}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 500}
+    return {'valid': True, 'username': 'Claude API', 'plan_tier': 'claude_api', 'daily_gpu_quota_sec': 500}
+
+
+def verify_gemini_token(raw_token: str) -> dict:
+    """Validate a Google Gemini (`AIza...`) API key via `/v1beta/models`."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty Google Gemini API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'Gemini 2.5 Flash', 'plan_tier': 'api', 'daily_gpu_quota_sec': 1500}
+    try:
+        r = requests.get(
+            'https://generativelanguage.googleapis.com/v1beta/models',
+            params={'key': token, 'pageSize': 5},
+            timeout=10,
+        )
+        if r.status_code in (400, 401, 403):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid or unauthorized Google Gemini API key.'}
+        if r.status_code == 429:
+            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 1500, 'quota_exhausted': True}
+        if r.status_code == 200:
+            return {'valid': True, 'username': 'Google Gemini 2.5 / Imagen', 'plan_tier': 'gemini_api', 'daily_gpu_quota_sec': 1500}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 1500}
+    return {'valid': True, 'username': 'Google Gemini', 'plan_tier': 'gemini_api', 'daily_gpu_quota_sec': 1500}
+
+
 def _verify_provider_token(provider: str, raw_token: str) -> dict:
+    if provider == 'anthropic':
+        return verify_anthropic_token(raw_token)
+    if provider == 'gemini':
+        return verify_gemini_token(raw_token)
     if provider == 'huggingface':
         return verify_huggingface_token(raw_token)
     if provider == 'elevenlabs':
@@ -452,6 +508,8 @@ def get_provider_candidates(org, provider: str) -> list[tuple[int | None, str, s
     out = [(cid, tok, lbl) for _, _, cid, tok, lbl in ready]
 
     env_map = {
+        'anthropic': str(getattr(settings, 'ANTHROPIC_API_KEY', '') or '').strip(),
+        'gemini': str(getattr(settings, 'GEMINI_API_KEY', '') or '').strip(),
         'huggingface': (org.get_hf_token() or '').strip(),
         'pexels': (org.get_pexels_api_key() or '').strip(),
         'elevenlabs': str(getattr(settings, 'ELEVENLABS_API_KEY', '') or '').strip(),
@@ -536,6 +594,8 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
     eleven_chars_left = 0
     active_eleven = 0
     active_video_apis = 0
+    active_claude = 0
+    active_gemini = 0
 
     for c in creds:
         dirty = False
@@ -575,11 +635,17 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             eleven_chars_left += rem_units
         elif c.provider in ('fal_ai', 'replicate') and c.is_active and c.status == 'active':
             active_video_apis += 1
+        elif c.provider == 'anthropic' and c.is_active and c.status == 'active':
+            active_claude += 1
+        elif c.provider == 'gemini' and c.is_active and c.status == 'active':
+            active_gemini += 1
 
         if c.provider == 'huggingface':
             quota_label = f'{rem_units}s / {quota}s GPU'
         elif c.provider == 'elevenlabs':
             quota_label = f'{rem_units:,} / {quota:,} chars'
+        elif c.provider in ('anthropic', 'gemini'):
+            quota_label = f'{c.scenes_generated} AI calls · {c.status.upper()}'
         elif c.provider in ('fal_ai', 'replicate'):
             quota_label = f'{c.scenes_generated} clips run · {c.status.upper()}'
         else:
@@ -615,6 +681,8 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'total_hf_accounts': total_hf,
             'active_hf_accounts': active_hf,
             'cooldown_hf_accounts': cooldown_hf,
+            'active_claude_accounts': active_claude,
+            'active_gemini_accounts': active_gemini,
             'active_elevenlabs_accounts': active_eleven,
             'elevenlabs_chars_left': eleven_chars_left,
             'active_video_api_accounts': active_video_apis,
