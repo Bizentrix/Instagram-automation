@@ -149,8 +149,10 @@ def _extract_json_block(txt: str) -> dict | None:
 
 
 def _llm_pollinations_storyboard(prompt: str) -> tuple[dict | None, str]:
-    """Free zero-key Open-Source LLM router via Pollinations Text API."""
-    for model in ('openai', 'mistral'):
+    """Free zero-key Open-Source LLM router via Pollinations Text API (`openai-fast`)."""
+    for attempt_wait, model in ((0, 'openai-fast'), (9, 'openai-fast'), (2, 'mistral')):
+        if attempt_wait:
+            time.sleep(attempt_wait)
         try:
             resp = requests.post(
                 'https://text.pollinations.ai/openai',
@@ -177,30 +179,33 @@ def _llm_pollinations_storyboard(prompt: str) -> tuple[dict | None, str]:
 
 
 def _llm_hf_storyboard(prompt: str, hf_token: str) -> tuple[dict | None, str]:
-    """Open-source Hugging Face LLMs (Qwen2.5-72B / Llama-3.3-70B) for storyboard scripting."""
+    """Open-source Hugging Face LLMs (`Qwen2.5-72B` / `Llama-3.3-70B`) via HF router HTTP API + optional SDK."""
     if not hf_token:
         return None, ''
-    try:
-        from huggingface_hub import InferenceClient
-        client = InferenceClient(provider='auto', api_key=hf_token)
-        for model_id in ('Qwen/Qwen2.5-72B-Instruct', 'meta-llama/Llama-3.3-70B-Instruct', 'mistralai/Mixtral-8x7B-Instruct-v0.1'):
-            try:
-                out = client.chat_completion(
-                    model=model_id,
-                    messages=[
+    # Direct OpenAI-compatible router endpoint (works cleanly without huggingface_hub version quirks)
+    for model_id in ('Qwen/Qwen2.5-72B-Instruct', 'meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'):
+        try:
+            r = requests.post(
+                'https://router.huggingface.co/v1/chat/completions',
+                headers={'Authorization': f'Bearer {hf_token}', 'Content-Type': 'application/json'},
+                json={
+                    'model': model_id,
+                    'messages': [
                         {'role': 'system', 'content': 'Return ONLY strict valid JSON.'},
                         {'role': 'user', 'content': prompt},
                     ],
-                    max_tokens=2000,
-                )
-                txt = ((out.choices[0].message.content) if out and out.choices else '') or ''
+                    'max_tokens': 2400,
+                    'temperature': 0.7,
+                },
+                timeout=35,
+            )
+            if r.status_code == 200:
+                txt = (((r.json().get('choices') or [{}])[0].get('message') or {}).get('content') or '')
                 parsed = _extract_json_block(txt)
                 if parsed and len(parsed.get('scenes') or []) >= 4:
                     return parsed, f'hf_{model_id.split("/")[-1]}'
-            except Exception as exc:
-                logger.info('HF LLM (%s) skipped: %s', model_id, exc)
-    except Exception as exc:
-        logger.info('HF chat client failed: %s', exc)
+        except Exception as exc:
+            logger.info('HF router LLM (%s) skipped: %s', model_id, exc)
     return None, ''
 
 
@@ -353,199 +358,341 @@ Return STRICT JSON:
             if finalized:
                 return finalized
 
-    # 4. Structured 24-beat cinematic storytelling fallback (~4.5s per visual cut + episode continuity)
+    # 4. Structured 24-beat topic-smart storytelling fallback (~4.5s per visual cut + episode continuity)
     px = visual_style_instruction
-    if locked_char:
-        char_prefix = f'{px}, {locked_char}' if px[:18].lower() not in locked_char.lower() else locked_char
-    else:
-        char_prefix = f'{px}, relatable young hero protagonist in warm olive jacket with expressive eyes'
-    opening_narration = (
-        f"Previously, our journey paused right at a crossroads — and now in Episode {ep_num}, {topic_clean} begins to unfold."
-        if (series and ep_num and ep_num > 1)
-        else f"Sometimes life changes quietly before anyone around you even notices what is happening inside with {topic_clean}."
-    )
-    opening_title = f"Episode {ep_num}: *New chapter.*" if (series and ep_num) else ''
-    cliff_narration = (
-        f"Just when everything seemed settled, an unexpected message lit up the dark — setting up Episode {ep_num + 1}."
-        if (series and ep_num)
-        else "If you are in the middle of that quiet chapter right now, keep going. Share this with someone who needs it today."
-    )
-    cliff_hook = (
-        f"An unexpected call changed everything at dawn — leading straight into Episode {ep_num + 1}."
-        if (series and ep_num)
-        else "A quiet daily habit unlocked a completely new chapter."
-    )
+    topic_words = [w for w in re.split(r'\s+', topic_clean) if w]
+    short_topic = ' '.join(topic_words[:7]).strip(' .,:;-') or 'this silent journey'
+    low_topic = topic_clean.lower()
 
-    scenes = [
-        {
-            'narration': opening_narration,
-            'editorial_title': opening_title,
-            'visual_prompt': f'{char_prefix}, wide shot looking thoughtfully out of a dimly lit bedroom window as rain falls softly',
-            'motion_prompt': 'subtle head turn and gentle blink, soft window rain streaks, slow camera push in',
-            'pexels_query': 'person window rain',
-        },
-        {
-            'narration': "Every quiet morning starts long before the city wakes up, with only doubts echoing in the silence.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, close-up checking glowing wristwatch in cool pre-dawn blue bedroom light',
-            'motion_prompt': 'fingers tap softly on desk, eyes narrow with quiet determination, slow focus pull',
-            'pexels_query': 'morning alarm bedroom',
-        },
-        {
-            'narration': "You look in the mirror wondering why months of unseen effort still feel invisible to everyone else.",
-            'editorial_title': 'The *silent* struggle.',
-            'visual_prompt': f'{char_prefix}, intimate mirror reflection under soft warm bathroom bulb light, deep thoughtful expression',
-            'motion_prompt': 'breathes deeply looking into mirror, subtle eye movement, gentle zoom in',
-            'pexels_query': 'person looking mirror',
-        },
-        {
-            'narration': "On a cluttered wooden desk, half-finished sketches and cold tea tell the story nobody applauds.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, over-the-shoulder angle leaning over glowing laptop screen and handwritten notes at night',
-            'motion_prompt': 'hands typing steadily, soft warm desk lamp flicker, gentle camera pan',
-            'pexels_query': 'late night laptop desk',
-        },
-        {
-            'narration': "Outside, crowded streets rush past with noisy certainty while you keep walking steadily toward a quiet dream.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, medium tracking shot walking through golden-hour busy city crosswalk with glowing lanterns',
-            'motion_prompt': 'character walks smoothly forward through blurred city crowd lights',
-            'pexels_query': 'busy city street',
-        },
-        {
-            'narration': "A passing train reflects your tired eyes in the glass, reminding you how far you have already traveled.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, moody subway window shot with warm neon reflections gliding across hero face',
-            'motion_prompt': 'passing city lights sweep softly across window reflection, subtle head nod',
-            'pexels_query': 'train window night lights',
-        },
-        {
-            'narration': "There are evenings when closing the notebook feels easier than writing one more imperfect page.",
-            'editorial_title': 'Heavy *doubt.*',
-            'visual_prompt': f'{char_prefix}, low-angle side profile resting chin on hand beside flickering candle and closed journal',
-            'motion_prompt': 'subtle exhale and gentle blink, warm candlelight shimmer',
-            'pexels_query': 'person tired studying',
-        },
-        {
-            'narration': "Then a trusted friend looks across the table and reminds you why you started before anyone cared.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, cozy cafe corner conversation across two steaming cups with warm amber bokeh',
-            'motion_prompt': 'warm subtle nod while listening attentively, coffee steam drifting upward',
-            'pexels_query': 'friends coffee cafe',
-        },
-        {
-            'narration': "Back in your room at midnight, a single breakthrough line sparks on the screen in golden light.",
-            'editorial_title': "The *turning point.*",
-            'visual_prompt': f'{char_prefix}, dramatic close-up illuminated by glowing screen light, eyes widening with sudden clarity',
-            'motion_prompt': 'eyes light up with excitement, slow dramatic push in on face',
-            'pexels_query': 'night workspace breakthrough',
-        },
-        {
-            'narration': "Suddenly the chaos untangles — one clear decision replaces weeks of hesitation and noise.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, dynamic angled shot pinning crisp glowing sticky notes onto a dark studio corkboard',
-            'motion_prompt': 'confident hand movement arranging cards on board, crisp cinema focus',
-            'pexels_query': 'creative studio planning',
-        },
-        {
-            'narration': f"Small daily rituals around {topic_clean} stop feeling forced and start building quiet momentum.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, serene montage frame watering a tiny desk plant under warm morning sunbeams',
-            'motion_prompt': 'sunlight beams drift across leaves as hero smiles gently',
-            'pexels_query': 'morning sunlight window',
-        },
-        {
-            'narration': "Storm clouds roll away as golden sunrise light floods across the rooftop above the sleeping town.",
-            'editorial_title': 'Small steps *compounded.*',
-            'visual_prompt': f'{char_prefix}, sweeping rooftop wide shot standing in warm sunrise breeze overlooking misty golden rooftops',
-            'motion_prompt': 'hair and jacket sway softly in morning wind, clouds glide brightly',
-            'pexels_query': 'sunrise rooftop city',
-        },
-        {
-            'narration': "Pages fill cleanly, melodies align, and what once felt impossible begins taking unmistakable shape.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, bright sunlit workshop desk crafting with confident posture, golden dust motes floating',
-            'motion_prompt': 'smooth camera arc around creative desk bathed in golden particles',
-            'pexels_query': 'warm sunlit studio',
-        },
-        {
-            'narration': "Even on ordinary afternoons along tree-lined paths, calm confidence walks softly beside you.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, joyful walk down sunlit green tree-lined park avenue with glowing leaves overhead',
-            'motion_prompt': 'relaxed stride forward, golden dappled leaf shadows dancing',
-            'pexels_query': 'sunlit garden walk',
-        },
-        {
-            'narration': "Then the first notification arrives — strangers miles away found hope in what you built alone.",
-            'editorial_title': 'First *proof.*',
-            'visual_prompt': f'{char_prefix}, warm close-up holding glowing phone outdoors at dusk, gentle disbelieving smile',
-            'motion_prompt': 'warm phone glow on smiling face, soft evening bokeh twinkling',
-            'pexels_query': 'person smiling phone dusk',
-        },
-        {
-            'narration': "Soon doors you once knocked on quietly swing wide open before you even say a word.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, stepping confidently through grand sunlit wooden double doors into a warm hall',
-            'motion_prompt': 'steady forward camera dolly as golden light pours through doorway',
-            'pexels_query': 'opening bright doorway',
-        },
-        {
-            'narration': "Around a warm evening table, laughter replaces every silent hour you wondered if it mattered.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, warm rooftop string-light dinner surrounded by smiling teammates raising glasses',
-            'motion_prompt': 'warm genuine laughter and gently swaying string lights overhead',
-            'pexels_query': 'rooftop friends warm lights',
-        },
-        {
-            'narration': "People call it overnight luck — only you remember the quiet rain outside that bedroom window.",
-            'editorial_title': 'Proof over *promises.*',
-            'visual_prompt': f'{char_prefix}, artistic split reflection in calm rain puddle showing warm lanterns above street',
-            'motion_prompt': 'gentle ripples across golden street reflection, slow upward tilt',
-            'pexels_query': 'rain puddle city reflection',
-        },
-        {
-            'narration': "Every honest hour spent crafting in the dark became the foundation supporting everything today.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, peaceful coastal cliff overlooking glowing ocean horizon at golden hour',
-            'motion_prompt': 'ocean waves shimmer below while hero gazes peacefully toward horizon',
-            'pexels_query': 'ocean cliff sunrise',
-        },
-        {
-            'narration': "You straighten your jacket, take a deep calm breath, and realize the journey has barely started.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, heroic low-angle portrait adjusting jacket collar against crisp twilight skyline',
-            'motion_prompt': 'subtle confident nod, twilight city lights glowing softly behind',
-            'pexels_query': 'twilight skyline portrait',
-        },
-        {
-            'narration': "Because mastery belongs to whoever keeps showing up cleanly long after the initial excitement fades.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, peaceful library lantern aisle lined with timeless glowing leather notebooks',
-            'motion_prompt': 'slow atmospheric glide through warm sunlit dust motes',
-            'pexels_query': 'warm library lights',
-        },
-        {
-            'narration': "Somewhere across the city, someone else is looking out their rainy window tonight — just like you.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, silhouette overlooking glowing twilight city bridges from quiet high balcony',
-            'motion_prompt': 'slow pull-out camera reveal showing glowing city skyline',
-            'pexels_query': 'city skyline dusk balcony',
-        },
-        {
-            'narration': "And every small step you take tomorrow quietly invites them to begin their own story too.",
-            'editorial_title': '',
-            'visual_prompt': f'{char_prefix}, radiant sunrise beaming over open calm valley while protagonist smiles warmly',
-            'motion_prompt': 'warm golden rays blossom gently across sky and face',
-            'pexels_query': 'sunrise valley hopeful',
-        },
-        {
-            'narration': cliff_narration,
-            'editorial_title': 'To be *continued...*' if (series and ep_num) else 'Your chapter *is turning.*',
-            'visual_prompt': f'{char_prefix}, dramatic close-up bathed in warm dawn light as a glowing notification appears in hand',
-            'motion_prompt': 'eyes widen slightly with intrigue, warm golden glow intensifying smoothly',
-            'pexels_query': 'dramatic sunrise close up',
-        },
-    ]
+    if any(k in low_topic for k in ('hosur', 'startup', 'tech', 'it ', 'it industry', 'saas', 'founder', 'developer', 'ecosystem', 'silicon')):
+        place_tag = 'Hosur' if 'hosur' in low_topic else short_topic
+        brand_tag = 'StartupHosur' if ('startuphosur' in low_topic or 'startup hosur' in low_topic) else 'local tech builders'
+        if locked_char:
+            char_prefix = f'{px}, {locked_char}' if px[:18].lower() not in locked_char.lower() else locked_char
+        else:
+            char_prefix = f'{px}, energetic young Indian software founder wearing smart olive jacket and glasses'
+
+        opening_narration = (
+            f"Episode {ep_num} picks up right across {place_tag}'s skyline as {brand_tag} spark a bold new IT wave."
+            if (series and ep_num and ep_num > 1)
+            else f"Everyone talks about overcrowded tech capitals, while {place_tag} is quietly building India's next viral IT powerhouse."
+        )
+        opening_title = f"Episode {ep_num}: *{place_tag} Rising.*" if (series and ep_num) else f"*{place_tag}'s* Quiet Boom."
+        cliff_narration = (
+            f"Right as investors dial into {brand_tag}, a midnight launch alert lights up Episode {ep_num + 1}."
+            if (series and ep_num)
+            else f"Follow this movement around {brand_tag} and share it with a builder watching the future unfold."
+        )
+        cliff_hook = (
+            f"Global founders noticed {place_tag}'s IT ecosystem — next comes Episode {ep_num + 1}."
+            if (series and ep_num)
+            else f"{brand_tag} is proving world-class IT products start right from {place_tag}."
+        )
+        scenes = [
+            {
+                'narration': opening_narration,
+                'editorial_title': opening_title,
+                'visual_prompt': f'{char_prefix}, aerial golden sunrise over lush green hills meeting sleek futuristic glass IT parks in {place_tag}',
+                'motion_prompt': 'cinematic drone push forward over misty green hills and glowing tech campus',
+                'pexels_query': 'tech city sunrise hills',
+            },
+            {
+                'narration': "Just twenty minutes from Electronic City, founders trade three-hour traffic jams for deep uninterrupted focus.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, smooth expressway flowing beside misty green eucalyptus trees toward modern illuminated software towers',
+                'motion_prompt': 'fast sleek camera glide along sunny highway toward glass skyscrapers',
+                'pexels_query': 'highway modern city sunrise',
+            },
+            {
+                'narration': "Cool mountain-breeze mornings fuel marathon coding sprints without exhausting city burn rates.",
+                'editorial_title': 'Zero *Gridlock.*',
+                'visual_prompt': f'{char_prefix}, smiling developer sipping warm filter coffee beside open terrace looking over cool misty valley with glowing laptop',
+                'motion_prompt': 'steaming coffee and breeze moving leaves, hero turns warmly toward laptop',
+                'pexels_query': 'developer laptop morning coffee',
+            },
+            {
+                'narration': f"Look closer at {place_tag}: world-class manufacturing giants stand shoulder-to-shoulder with cutting-edge AI engineers.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, high-tech EV robotics facility seamlessly merging with holographic software dashboards and glowing circuit lines',
+                'motion_prompt': 'robotic arms gliding precisely beside luminous holographic UI panels',
+                'pexels_query': 'robotics technology futuristic lab',
+            },
+            {
+                'narration': "Inside thriving SIPCOT hubs and cozy neighborhood studios, young teams ship SaaS products to global clients daily.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, bright modern glass startup loft filled with energetic engineers collaborating around dual curved monitors',
+                'motion_prompt': 'dynamic camera pan past glowing monitors and lively team discussion',
+                'pexels_query': 'software engineers office team',
+            },
+            {
+                'narration': "When you slash infrastructure costs in half, startups can invest twice as deeply in bold product experiments.",
+                'editorial_title': '2× *Runway.*',
+                'visual_prompt': f'{char_prefix}, confident founder pointing at upward rising holographic growth charts in moody emerald studio lighting',
+                'motion_prompt': 'glowing growth graphs animate upward smoothly while founder smiles',
+                'pexels_query': 'analytics chart startup screen',
+            },
+            {
+                'narration': f"That exact spark gave birth to {brand_tag} — turning quiet individual builders into an unstoppable startup family.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, packed evening startup demo night inside warm auditorium with founders pitching on stage',
+                'motion_prompt': 'warm stage spotlight sweeping across clapping audience and smiling speaker',
+                'pexels_query': 'startup pitch stage conference',
+            },
+            {
+                'narration': "Fresh engineering talent from local campuses no longer has to abandon home just to build world-changing software.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, excited college students unboxing laptops together on sunlit tree-shaded university courtyard',
+                'motion_prompt': 'happy students opening laptops and pointing enthusiastically at code',
+                'pexels_query': 'students coding campus laptops',
+            },
+            {
+                'narration': "From AI agents to electric mobility cloud stacks, complex systems are being architected right here at midnight.",
+                'editorial_title': 'Built at *11 PM.*',
+                'visual_prompt': f'{char_prefix}, close-up of sparkling eyes reflecting crisp lines of futuristic code illuminated in amber and teal light',
+                'motion_prompt': 'typing fingers blur cleanly, code light reflects across glasses and face',
+                'pexels_query': 'coding night dark screen',
+            },
+            {
+                'narration': "Investors who once ignored tier-two hubs are suddenly booking morning drives down to see these products live.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, crisp architectural glass boardroom overlooking green hills as prototype tablet glows between mentors',
+                'motion_prompt': 'camera pushes smoothly toward glowing tablet prototype on oak table',
+                'pexels_query': 'tech meeting glass room',
+            },
+            {
+                'narration': "Global SaaS deployments, clean energy data clouds, and automation agencies now carry a proud local signature.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, cinematic earth globe hologram lighting up glowing connection arcs stretching out from South India',
+                'motion_prompt': 'luminous data arcs pulse outward smoothly across night horizon',
+                'pexels_query': 'global network technology map',
+            },
+            {
+                'narration': "This isn't hype or temporary noise — every new IT park and founder meetup multiplies the momentum.",
+                'editorial_title': f'The *{place_tag}* Era.',
+                'visual_prompt': f'{char_prefix}, sleek sunlit tech park promenade with founders walking cheerfully past fountains and solar glass',
+                'motion_prompt': 'smooth forward tracking shot past vibrant campus and smiling creators',
+                'pexels_query': 'modern tech campus walking',
+            },
+            {
+                'narration': "The next iconic Indian software brand doesn't need crowded metros when focus, talent, and hunger live right here.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, heroic portrait standing on open evening balcony looking out at sparkling hillside IT city lights',
+                'motion_prompt': 'wind ripples jacket subtly as hero turns toward glowing evening skyline',
+                'pexels_query': 'evening skyline portrait city',
+            },
+            {
+                'narration': cliff_narration,
+                'editorial_title': 'To be *continued...*' if (series and ep_num) else 'Join *the wave.*',
+                'visual_prompt': f'{char_prefix}, dramatic golden-hour close-up holding glowing smartphone launching a brand-new product to the world',
+                'motion_prompt': 'golden rays flare behind smiling founder as camera orbits smoothly',
+                'pexels_query': 'founder sunset celebration phone',
+            },
+        ]
+        # Repeat/expand cleanly with distinct angles if 19 or 24 scenes requested
+        while len(scenes) < scene_count:
+            extra_idx = len(scenes)
+            scenes.insert(
+                -1,
+                {
+                    'narration': f"Every sprint, hackathon, and midnight deployment pushes {place_tag}'s IT revolution one giant leap forward.",
+                    'editorial_title': '',
+                    'visual_prompt': f'{char_prefix}, vibrant hackathon studio scene #{extra_idx} with glowing monitors and enthusiastic builders',
+                    'motion_prompt': 'smooth dolly glide past energized creators sketching architectures on glass wall',
+                    'pexels_query': 'hackathon developers studio',
+                },
+            )
+    else:
+        if locked_char:
+            char_prefix = f'{px}, {locked_char}' if px[:18].lower() not in locked_char.lower() else locked_char
+        else:
+            char_prefix = f'{px}, relatable young hero protagonist in warm olive jacket with expressive eyes'
+        opening_narration = (
+            f"Previously we stood at a crossroads — now in Episode {ep_num}, {short_topic} unfolds."
+            if (series and ep_num and ep_num > 1)
+            else f"Sometimes everything changes quietly before anyone sees what is happening inside {short_topic}."
+        )
+        opening_title = f"Episode {ep_num}: *New chapter.*" if (series and ep_num) else ''
+        cliff_narration = (
+            f"Just when everything seemed settled, a midnight signal lit up the dark — setting up Episode {ep_num + 1}."
+            if (series and ep_num)
+            else "If you are in that quiet chapter right now, keep going. Share this with someone today."
+        )
+        cliff_hook = (
+            f"An unexpected call changed everything at dawn — leading straight into Episode {ep_num + 1}."
+            if (series and ep_num)
+            else "A quiet daily habit unlocked a completely new chapter."
+        )
+
+        scenes = [
+            {
+                'narration': opening_narration,
+                'editorial_title': opening_title,
+                'visual_prompt': f'{char_prefix}, wide shot looking thoughtfully out of a dimly lit bedroom window as rain falls softly',
+                'motion_prompt': 'subtle head turn and gentle blink, soft window rain streaks, slow camera push in',
+                'pexels_query': 'person window rain',
+            },
+            {
+                'narration': "Every quiet morning starts long before the city wakes up, with only doubts echoing in the silence.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, close-up checking glowing wristwatch in cool pre-dawn blue bedroom light',
+                'motion_prompt': 'fingers tap softly on desk, eyes narrow with quiet determination, slow focus pull',
+                'pexels_query': 'morning alarm bedroom',
+            },
+            {
+                'narration': "You look in the mirror wondering why months of unseen effort still feel invisible to everyone else.",
+                'editorial_title': 'The *silent* struggle.',
+                'visual_prompt': f'{char_prefix}, intimate mirror reflection under soft warm bathroom bulb light, deep thoughtful expression',
+                'motion_prompt': 'breathes deeply looking into mirror, subtle eye movement, gentle zoom in',
+                'pexels_query': 'person looking mirror',
+            },
+            {
+                'narration': "On a cluttered wooden desk, half-finished sketches and cold tea tell the story nobody applauds.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, over-the-shoulder angle leaning over glowing laptop screen and handwritten notes at night',
+                'motion_prompt': 'hands typing steadily, soft warm desk lamp flicker, gentle camera pan',
+                'pexels_query': 'late night laptop desk',
+            },
+            {
+                'narration': "Outside, crowded streets rush past with noisy certainty while you keep walking steadily toward a quiet dream.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, medium tracking shot walking through golden-hour busy city crosswalk with glowing lanterns',
+                'motion_prompt': 'character walks smoothly forward through blurred city crowd lights',
+                'pexels_query': 'busy city street',
+            },
+            {
+                'narration': "A passing train reflects your tired eyes in the glass, reminding you how far you have already traveled.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, moody subway window shot with warm neon reflections gliding across hero face',
+                'motion_prompt': 'passing city lights sweep softly across window reflection, subtle head nod',
+                'pexels_query': 'train window night lights',
+            },
+            {
+                'narration': "There are evenings when closing the notebook feels easier than writing one more imperfect page.",
+                'editorial_title': 'Heavy *doubt.*',
+                'visual_prompt': f'{char_prefix}, low-angle side profile resting chin on hand beside flickering candle and closed journal',
+                'motion_prompt': 'subtle exhale and gentle blink, warm candlelight shimmer',
+                'pexels_query': 'person tired studying',
+            },
+            {
+                'narration': "Then a trusted friend looks across the table and reminds you why you started before anyone cared.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, cozy cafe corner conversation across two steaming cups with warm amber bokeh',
+                'motion_prompt': 'warm subtle nod while listening attentively, coffee steam drifting upward',
+                'pexels_query': 'friends coffee cafe',
+            },
+            {
+                'narration': "Back in your room at midnight, a single breakthrough line sparks on the screen in golden light.",
+                'editorial_title': "The *turning point.*",
+                'visual_prompt': f'{char_prefix}, dramatic close-up illuminated by glowing screen light, eyes widening with sudden clarity',
+                'motion_prompt': 'eyes light up with excitement, slow dramatic push in on face',
+                'pexels_query': 'night workspace breakthrough',
+            },
+            {
+                'narration': "Suddenly the chaos untangles — one clear decision replaces weeks of hesitation and noise.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, dynamic angled shot pinning crisp glowing sticky notes onto a dark studio corkboard',
+                'motion_prompt': 'confident hand movement arranging cards on board, crisp cinema focus',
+                'pexels_query': 'creative studio planning',
+            },
+            {
+                'narration': f"Small daily rituals around {short_topic} stop feeling forced and start building quiet momentum.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, serene montage frame watering a tiny desk plant under warm morning sunbeams',
+                'motion_prompt': 'sunlight beams drift across leaves as hero smiles gently',
+                'pexels_query': 'morning sunlight window',
+            },
+            {
+                'narration': "Storm clouds roll away as golden sunrise light floods across the rooftop above the sleeping town.",
+                'editorial_title': 'Small steps *compounded.*',
+                'visual_prompt': f'{char_prefix}, sweeping rooftop wide shot standing in warm sunrise breeze overlooking misty golden rooftops',
+                'motion_prompt': 'hair and jacket sway softly in morning wind, clouds glide brightly',
+                'pexels_query': 'sunrise rooftop city',
+            },
+            {
+                'narration': "Pages fill cleanly, melodies align, and what once felt impossible begins taking unmistakable shape.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, bright sunlit workshop desk crafting with confident posture, golden dust motes floating',
+                'motion_prompt': 'smooth camera arc around creative desk bathed in golden particles',
+                'pexels_query': 'warm sunlit studio',
+            },
+            {
+                'narration': "Even on ordinary afternoons along tree-lined paths, calm confidence walks softly beside you.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, joyful walk down sunlit green tree-lined park avenue with glowing leaves overhead',
+                'motion_prompt': 'relaxed stride forward, golden dappled leaf shadows dancing',
+                'pexels_query': 'sunlit garden walk',
+            },
+            {
+                'narration': "Then the first notification arrives — strangers miles away found hope in what you built alone.",
+                'editorial_title': 'First *proof.*',
+                'visual_prompt': f'{char_prefix}, warm close-up holding glowing phone outdoors at dusk, gentle disbelieving smile',
+                'motion_prompt': 'warm phone glow on smiling face, soft evening bokeh twinkling',
+                'pexels_query': 'person smiling phone dusk',
+            },
+            {
+                'narration': "Soon doors you once knocked on quietly swing wide open before you even say a word.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, stepping confidently through grand sunlit wooden double doors into a warm hall',
+                'motion_prompt': 'steady forward camera dolly as golden light pours through doorway',
+                'pexels_query': 'opening bright doorway',
+            },
+            {
+                'narration': "Around a warm evening table, laughter replaces every silent hour you wondered if it mattered.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, warm rooftop string-light dinner surrounded by smiling teammates raising glasses',
+                'motion_prompt': 'warm genuine laughter and gently swaying string lights overhead',
+                'pexels_query': 'rooftop friends warm lights',
+            },
+            {
+                'narration': "People call it overnight luck — only you remember the quiet rain outside that bedroom window.",
+                'editorial_title': 'Proof over *promises.*',
+                'visual_prompt': f'{char_prefix}, artistic split reflection in calm rain puddle showing warm lanterns above street',
+                'motion_prompt': 'gentle ripples across golden street reflection, slow upward tilt',
+                'pexels_query': 'rain puddle city reflection',
+            },
+            {
+                'narration': "Every honest hour spent crafting in the dark became the foundation supporting everything today.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, peaceful coastal cliff overlooking glowing ocean horizon at golden hour',
+                'motion_prompt': 'ocean waves shimmer below while hero gazes peacefully toward horizon',
+                'pexels_query': 'ocean cliff sunrise',
+            },
+            {
+                'narration': "You straighten your jacket, take a deep calm breath, and realize the journey has barely started.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, heroic low-angle portrait adjusting jacket collar against crisp twilight skyline',
+                'motion_prompt': 'subtle confident nod, twilight city lights glowing softly behind',
+                'pexels_query': 'twilight skyline portrait',
+            },
+            {
+                'narration': "Because mastery belongs to whoever keeps showing up cleanly long after the initial excitement fades.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, peaceful library lantern aisle lined with timeless glowing leather notebooks',
+                'motion_prompt': 'slow atmospheric glide through warm sunlit dust motes',
+                'pexels_query': 'warm library lights',
+            },
+            {
+                'narration': "Somewhere across the city, someone else is looking out their rainy window tonight — just like you.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, silhouette overlooking glowing twilight city bridges from quiet high balcony',
+                'motion_prompt': 'slow pull-out camera reveal showing glowing city skyline',
+                'pexels_query': 'city skyline dusk balcony',
+            },
+            {
+                'narration': "And every small step you take tomorrow quietly invites them to begin their own story too.",
+                'editorial_title': '',
+                'visual_prompt': f'{char_prefix}, radiant sunrise beaming over open calm valley while protagonist smiles warmly',
+                'motion_prompt': 'warm golden rays blossom gently across sky and face',
+                'pexels_query': 'sunrise valley hopeful',
+            },
+            {
+                'narration': cliff_narration,
+                'editorial_title': 'To be *continued...*' if (series and ep_num) else 'Your chapter *is turning.*',
+                'visual_prompt': f'{char_prefix}, dramatic close-up bathed in warm dawn light as a glowing notification appears in hand',
+                'motion_prompt': 'eyes widen slightly with intrigue, warm golden glow intensifying smoothly',
+                'pexels_query': 'dramatic sunrise close up',
+            },
+        ]
     if len(scenes) > scene_count:
         # Keep opening hook, evenly spaced middle story beats, and ending cliffhanger/CTA
         keep_idx = [0] + [int(round(i * (len(scenes) - 2) / max(1, scene_count - 2))) for i in range(1, scene_count - 1)] + [len(scenes) - 1]
@@ -782,18 +929,27 @@ def _fetch_hf_video_or_image(prompt: str, motion_prompt: str, hf_token: str, tmp
 
 _GRADIO_INFO_CACHE: dict[str, dict] = {}
 _GRADIO_INFO_LOCK = threading.Lock()
+_POLLINATIONS_IMG_LOCK = threading.Lock()
+_LAST_POLLINATIONS_AT = {'ts': 0.0}
 
 HF_IMAGE_SPACES = (
     ('hf_z_image_turbo', 'https://tongyi-mai-z-image-turbo.hf.space', '/generate', {'resolution': '720x1280 ( 9:16 )', 'steps': 8}),
     ('hf_flux_schnell', 'https://black-forest-labs-flux-1-schnell.hf.space', '/infer', {'width': 720, 'height': 1280, 'num_inference_steps': 4, 'randomize_seed': True}),
 )
 
+# Multi-Model AI Video Fleet + Native Gradio MCP endpoints (`/gradio_api/mcp/schema`)
 HF_VIDEO_SPACES = (
-    ('hf_wan2_2_aoti', 'https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
-    ('hf_wan2_2_upsampler', 'https://upsampler-wan-2-2-14b-image-to-video.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
-    ('hf_wan2_2_lightning', 'https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5}),
-    ('hf_wan2_2_preview', 'https://r3gm-wan2-2-fp8da-aoti-preview.hf.space', '/generate_video', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
-    ('hf_wan2_1_fast', 'https://multimodalart-wan2-1-fast.hf.space', '/generate_video', {'width': 512, 'height': 896, 'duration_seconds': 3.5}),
+    ('hf_wan2_2_aoti', 'https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space', '/generate_video', 'input_image', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
+    ('hf_hunyuan_video_1_5', 'https://multimodalart-hunyuan-video-1-5.hf.space', '/generate', 'input_image', {'steps': 12}),
+    ('hf_wan2_2_lightning', 'https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space', '/generate_video', 'input_image', {'steps': 6, 'duration_seconds': 4.5}),
+    ('hf_pyramid_flow', 'https://pyramid-flow-pyramid-flow.hf.space', '/generate_video', 'image', {'duration': 3, 'frames_per_second': 24}),
+    ('hf_wan2_2_upsampler', 'https://upsampler-wan-2-2-14b-image-to-video.hf.space', '/generate_video', 'input_image', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
+    ('hf_wan2_2_preview', 'https://r3gm-wan2-2-fp8da-aoti-preview.hf.space', '/generate_video', 'input_image', {'steps': 6, 'duration_seconds': 4.5, 'randomize_seed': True}),
+    ('hf_wan2_1_fast', 'https://multimodalart-wan2-1-fast.hf.space', '/generate_video', 'input_image', {'width': 512, 'height': 896, 'duration_seconds': 3.5}),
+)
+
+HF_T2V_SPACES = (
+    ('hf_cogvideox_2b', 'https://zai-org-cogvideox-2b-space.hf.space', '/generate', {'num_inference_steps': 30}),
 )
 
 
@@ -1032,15 +1188,17 @@ def _animate_via_hf_video_spaces(
     hf_candidates: list[tuple[int | None, str, str]] | None = None,
 ) -> tuple[str | None, str]:
     """
-    Turn any 9:16 AI keyframe into a real animated MP4 clip via Hugging Face's free
-    ZeroGPU Wan 2.2 / Wan 2.1 Spaces (rotates & fails over seamlessly across all HF accounts).
+    Combine & rotate across ALL open-source Hugging Face ZeroGPU video models
+    (`Wan 2.2 AOTI`, `Hunyuan-Video 1.5`, `Wan 2.2 Lightning`, `Pyramid-Flow`,
+    `Wan 2.2 Upsampler`, `Wan 2.1 Fast`, `Lightricks LTX-Video`, and `CogVideoX-2B`)
+    with automatic multi-account quota failover.
     """
     if not img_path or not os.path.exists(img_path):
         return None, ''
     cands = hf_candidates if hf_candidates is not None else ([(None, hf_token, 'hf')] if hf_token else [])
     anim_prompt = re.sub(r'\s+', ' ', f'{motion_prompt or "smooth natural cinema animation, gentle character movement, blinking eyes"}, {visual_prompt[:140]}').strip(' ,')
     order = [HF_VIDEO_SPACES[(idx + k) % len(HF_VIDEO_SPACES)] for k in range(len(HF_VIDEO_SPACES))]
-    for engine_name, host, endpoint, extra in order:
+    for engine_name, host, endpoint, img_param, extra in order:
         try:
             overrides = {'prompt': anim_prompt[:280], 'seed': 42 + idx, **extra}
             media_url, used_tok, _ = _gradio_call_with_failover(
@@ -1048,10 +1206,10 @@ def _animate_via_hf_video_spaces(
                 endpoint,
                 overrides,
                 upload_image_path=img_path,
-                upload_param_name='input_image',
+                upload_param_name=img_param,
                 hf_candidates=cands,
                 scene_idx=idx,
-                timeout_sec=120,
+                timeout_sec=110,
                 gpu_cost_sec=18,
             )
             if media_url:
@@ -1082,7 +1240,7 @@ def _animate_via_hf_video_spaces(
             upload_param_name='input_image_filepath',
             hf_candidates=cands,
             scene_idx=idx,
-            timeout_sec=120,
+            timeout_sec=110,
             gpu_cost_sec=18,
         )
         if media_url:
@@ -1094,6 +1252,28 @@ def _animate_via_hf_video_spaces(
                 return vp, 'hf_ltx_video_space'
     except Exception as exc:
         logger.info('HF LTX-Video Space skipped: %s', exc)
+
+    # CogVideoX-2B Text-to-Video Space fallback
+    for engine_name, host, endpoint, extra in HF_T2V_SPACES:
+        try:
+            media_url, used_tok, _ = _gradio_call_with_failover(
+                host,
+                endpoint,
+                {'prompt': anim_prompt[:260], **extra},
+                hf_candidates=cands,
+                scene_idx=idx,
+                timeout_sec=110,
+                gpu_cost_sec=20,
+            )
+            if media_url:
+                vr = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=45)
+                if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
+                    vp = os.path.join(tmpdir, f'{engine_name}_{idx}.mp4')
+                    with open(vp, 'wb') as out:
+                        out.write(vr.content)
+                    return vp, engine_name
+        except Exception as exc:
+            logger.info('HF T2V Space (%s) skipped: %s', engine_name, exc)
 
     return None, ''
 
@@ -1145,22 +1325,30 @@ def _fetch_ai_horde_image(prompt: str, tmpdir: str, idx: int) -> str | None:
 
 
 def _fetch_pollinations_flux_image(prompt: str, out_jpg: str, idx: int) -> tuple[str | None, str]:
-    """Free zero-key Open-Source Pollinations Image engine (`sana`) with retry backoff."""
+    """
+    Free zero-key Open-Source Pollinations Image engine (`sana`), spaced safely
+    across worker threads so parallel scene workers never trigger burst HTTP 429 limits.
+    """
     clean_p = re.sub(r'\s+', ' ', prompt or '').strip()[:260]
     if not clean_p:
         return None, ''
-    attempts = (('sana', 0), ('sana', 1.8), ('', 2.5))
+    attempts = (('sana', 0), ('sana', 2.0), ('', 2.5))
     for attempt_no, (pmodel, wait_s) in enumerate(attempts):
         if wait_s:
             time.sleep(wait_s)
         try:
+            with _POLLINATIONS_IMG_LOCK:
+                elapsed = time.time() - _LAST_POLLINATIONS_AT['ts']
+                if elapsed < 2.2 and not _is_testing_env():
+                    time.sleep(2.2 - elapsed)
+                _LAST_POLLINATIONS_AT['ts'] = time.time()
             q_model = f'&model={pmodel}' if pmodel else ''
             seed = 200 + idx + attempt_no * 37
             url = (
                 f'https://image.pollinations.ai/prompt/{quote(clean_p)}'
                 f'?width=720&height=1280&nologo=true{q_model}&seed={seed}'
             )
-            r = requests.get(url, timeout=22, headers={'User-Agent': img_sources.UA})
+            r = requests.get(url, timeout=24, headers={'User-Agent': img_sources.UA})
             if r.status_code == 200 and r.content and len(r.content) > 5000:
                 with Image.open(io.BytesIO(r.content)) as im:
                     rgb = im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS)
@@ -1169,6 +1357,10 @@ def _fetch_pollinations_flux_image(prompt: str, out_jpg: str, idx: int) -> tuple
         except Exception as exc:
             logger.info('Pollinations (%s, try %s) skipped: %s', pmodel or 'auto', attempt_no + 1, exc)
     return None, ''
+
+
+def _is_testing_env() -> bool:
+    return bool(getattr(settings, 'TESTING', False) or ('test' in sys.argv))
 
 
 def _fetch_pexels_vertical_video(query: str, pexels_key: str, tmpdir: str, idx: int) -> str | None:
@@ -1430,9 +1622,9 @@ def _camera_zoompan_expr(move: str, total_frames: int, fps: int) -> str:
         x = "iw/2-(iw/zoom/2)"
         y = "ih/2-(ih/zoom/2)"
     return (
-        f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-        f"zoompan=z='{z}':d={d}:x='{x}':y='{y}':s=1080x1920:fps={fps},"
-        f"eq=contrast=1.05:saturation=1.10,vignette=PI/7,setsar=1,format=yuv420p"
+        f"scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,"
+        f"zoompan=z='{z}':d={d}:x='{x}':y='{y}':s=720x1280:fps={min(24, fps)},"
+        f"scale=1080:1920:flags=bilinear,eq=contrast=1.05:saturation=1.10,vignette=PI/7,setsar=1,fps={fps},format=yuv420p"
     )
 
 
@@ -1553,22 +1745,14 @@ def _render_scene_video_with_captions(
     if org:
         hf_candidates = get_hf_candidates(org)
 
-    # 4. Obtain crisp 9:16 AI Keyframe for ALL AI / Auto modes (HF ZeroGPU Image Spaces -> Pollinations Sana -> AI Horde)
+    # 4. Credit-Optimized Keyframe Generation:
+    #    Use ZERO-COST engines (`Pollinations Sana` -> `AI Horde`) FIRST so 100% of connected
+    #    Hugging Face ZeroGPU quota is saved exclusively for AI Video Models (`Wan 2.2`, `Hunyuan`, `Pyramid-Flow`, etc.)!
     if not vid_src and not img_src and provider in ('huggingface', 'auto', 'pollinations_flux', 'ai_horde'):
         if provider == 'ai_horde':
             img_src = _fetch_ai_horde_image(vprompt, tmpdir, scene_idx)
             if img_src:
                 used = 'ai_horde_open'
-        if not img_src:
-            img_src, hs_used = _fetch_hf_space_image(
-                vprompt,
-                os.path.join(tmpdir, f'hfsp_{scene_idx}.jpg'),
-                scene_idx,
-                hf_token=hf_token,
-                hf_candidates=hf_candidates,
-            )
-            if img_src:
-                used = hs_used
         if not img_src:
             img_src, pused = _fetch_pollinations_flux_image(
                 vprompt, os.path.join(tmpdir, f'poll_{scene_idx}.jpg'), scene_idx
@@ -1579,6 +1763,17 @@ def _render_scene_video_with_captions(
             img_src = _fetch_ai_horde_image(vprompt, tmpdir, scene_idx)
             if img_src:
                 used = 'ai_horde_open'
+        # Use HF Image Spaces only if free keyframe generators were temporarily unreachable
+        if not img_src:
+            img_src, hs_used = _fetch_hf_space_image(
+                vprompt,
+                os.path.join(tmpdir, f'hfsp_{scene_idx}.jpg'),
+                scene_idx,
+                hf_token=hf_token,
+                hf_candidates=hf_candidates,
+            )
+            if img_src:
+                used = hs_used
 
     # 5. Animate EVERY Scene Keyframe into Real Moving AI Video (Wan 2.2 / Wan 2.1 / LTX-Video ZeroGPU Spaces with Pool Failover)
     if org:
@@ -1698,10 +1893,30 @@ def _render_scene_video_with_captions(
         '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
         out_clip,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
     if proc.returncode != 0 or not os.path.exists(out_clip):
         raise RuntimeError(f'Scene {scene_idx} FFmpeg error: {(proc.stderr or "")[-300:]}')
-    return out_clip, used
+
+    # Build lightweight JPEG preview bytes for real-time live rendering filmstrip
+    preview_bytes = b''
+    try:
+        prev_jpg = os.path.join(tmpdir, f'liveprev_{scene_idx}.jpg')
+        if img_src and os.path.exists(img_src):
+            with Image.open(img_src) as pim:
+                buf = io.BytesIO()
+                pim.convert('RGB').resize((360, 640), Image.Resampling.BILINEAR).save(buf, 'JPEG', quality=78)
+                preview_bytes = buf.getvalue()
+        else:
+            subprocess.run(
+                [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-ss', '0.4', '-i', out_clip, '-vframes', '1', '-vf', 'scale=360:640', prev_jpg],
+                capture_output=True, text=True, timeout=20,
+            )
+            if os.path.exists(prev_jpg):
+                with open(prev_jpg, 'rb') as pf:
+                    preview_bytes = pf.read()
+    except Exception:
+        pass
+    return out_clip, used, preview_bytes
 
 
 def _assemble_with_xfade(ffmpeg_exe: str, clips: list[str], clip_durs: list[float], out_mp4: str) -> bool:
@@ -1799,15 +2014,16 @@ def generate_60s_reel_job(job) -> MediaAsset:
 
         job.status = 'rendering_scenes'
         job.progress_pct = 50
-        job.step_label = f'Generating {len(scenes)} animated AI video scenes (Wan 2.2 / Z-Image / FLUX)...'
+        job.step_label = f'Generating {len(scenes)} animated AI scenes (Wan 2.2 / Hunyuan / CogVideoX / PyramidFlow / Sana)...'
         job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
         progress_lock = threading.Lock()
         done_scenes = {'count': 0}
+        live_previews: list[dict] = []
 
         def _render_one(idx):
             dur, phrases, amp3 = scene_audio[idx]
-            clip_path, eng_used = _render_scene_video_with_captions(
+            clip_path, eng_used, prev_bytes = _render_scene_video_with_captions(
                 scene_idx=idx,
                 scene=scenes[idx],
                 duration=dur,
@@ -1821,19 +2037,38 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 org_name=org.name,
                 org=org,
             )
+            prev_url = ''
+            if prev_bytes:
+                try:
+                    prev_rel = default_storage.save(f'frames/live_{job.id}_{idx}.jpg', ContentFile(prev_bytes))
+                    prev_url = default_storage.url(prev_rel)
+                except Exception:
+                    prev_url = ''
+            is_ai_video = any(k in (eng_used or '') for k in ('wan', 'hunyuan', 'cogvideo', 'pyramid', 'ltx', 'video', 'i2v', 't2v'))
             with progress_lock:
                 done_scenes['count'] += 1
                 n_done = done_scenes['count']
+                if prev_url or scenes[idx].get('narration'):
+                    live_previews.append({
+                        'scene_idx': idx,
+                        'narration': (scenes[idx].get('narration') or '')[:100],
+                        'engine': eng_used,
+                        'preview_url': prev_url,
+                        'is_video': is_ai_video,
+                    })
+                    live_previews.sort(key=lambda x: x['scene_idx'])
+                    board['live_previews'] = list(live_previews)
+                    job.storyboard = dict(board)
                 pct = 50 + int((n_done / max(1, len(scenes))) * 35)
                 job.progress_pct = min(85, pct)
                 job.step_label = f'Animated Scene {n_done}/{len(scenes)} ({eng_used})...'
                 try:
-                    job.save(update_fields=['progress_pct', 'step_label', 'updated_at'])
+                    job.save(update_fields=['storyboard', 'progress_pct', 'step_label', 'updated_at'])
                 except Exception:
                     pass
             return clip_path, eng_used
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             rendered = list(pool.map(_render_one, range(len(scenes))))
 
         clips = [c for c, _ in rendered]

@@ -422,7 +422,16 @@ class ContentFactoryAndApprovalsTests(APITestCase):
                 series=series,
                 episode_number=2,
             )
+            hosur_board = plan_60s_reel_storyboard(
+                self.org,
+                'Why StartupHosur is turning Hosur into a booming IT Industry hub right near Electronic City with founders building SaaS daily',
+                style='pixar_story',
+            )
         self.assertIn('Ep 2', ep2_board['title'])
         self.assertIn('Episode 2', ep2_board['scenes'][0]['narration'])
         self.assertIn('Aarav wearing warm olive jacket', ep2_board['scenes'][0]['visual_prompt'])
         self.assertEqual(len(ep2_board['scenes']), 14)
+
+        self.assertEqual(len(hosur_board['scenes']), 14)
+        self.assertIn('Hosur', hosur_board['scenes'][0]['narration'])
+        self.assertLess(len(hosur_board['scenes'][0]['narration'].split()), 26)

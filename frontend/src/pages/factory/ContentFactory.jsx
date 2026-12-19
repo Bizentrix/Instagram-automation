@@ -1509,6 +1509,38 @@ export default function ContentFactory() {
                     <p className="text-xs text-error bg-error/10 p-2.5 rounded-xl">{activeProJob.error}</p>
                   )}
 
+                  {/* Live Scene-by-Scene Visual Preview While Rendering */}
+                  {!activeProJob.output_media_detail?.file_url && (activeProJob.storyboard?.live_previews || []).length > 0 && (
+                    <div className="p-3 rounded-xl bg-surface-container border border-outline-variant/30 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-on-surface flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[15px] text-primary animate-pulse">live_tv</span>
+                          Live Scene Previews ({activeProJob.storyboard.live_previews.length} / {(activeProJob.storyboard.scenes || []).length || 14} ready)
+                        </span>
+                        <span className="text-on-surface-variant">Streaming while rendering...</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+                        {activeProJob.storyboard.live_previews.map((lp) => (
+                          <div key={lp.scene_idx} className="rounded-lg overflow-hidden bg-surface-container-lowest border border-outline-variant/30 flex flex-col">
+                            <div className="relative aspect-[9/16] bg-black">
+                              {lp.preview_url ? (
+                                <img src={lp.preview_url} alt={`Scene ${lp.scene_idx + 1}`} className="w-full h-full object-cover" />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[10px] text-white/60">Rendering</div>
+                              )}
+                              <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-white text-[9px] font-bold">
+                                #{lp.scene_idx + 1} · {lp.is_video ? 'VIDEO' : 'MOTION'}
+                              </span>
+                            </div>
+                            <p className="p-1 text-[9.5px] text-on-surface-variant truncate" title={lp.engine}>
+                              {lp.engine}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {activeProJob.output_media_detail?.file_url && (
                     <>
                       <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-80 mx-auto">
