@@ -348,6 +348,10 @@ def handle_postback(account: SocialAccount, sender_id: str, payload: str) -> DMF
     if not run.clicked_at:
         run.clicked_at = timezone.now()
     recipient = {'id': run.recipient_id}
+    if run.link_sent_at:
+        # Already delivered: repeat taps (and Meta's webhook retries) must not resend it.
+        run.save(update_fields=['recipient_id', 'clicked_at'])
+        return run
     try:
         gate = flow.get('follow_gate') or {}
         if gate.get('enabled') and not _is_following(account, run.recipient_id):
@@ -356,7 +360,18 @@ def handle_postback(account: SocialAccount, sender_id: str, payload: str) -> DMF
                             'payload': f'{POSTBACK_PREFIX}{run.id}'}])
             run.stage = 'follow_gate'
         else:
-            _send_link(run, flow, recipient)
+            # Atomic claim: only one concurrent tap gets to send the link.
+            claimed = DMFlowRun.objects.filter(pk=run.pk, link_sent_at__isnull=True).update(
+                link_sent_at=timezone.now())
+            if not claimed:
+                run.refresh_from_db()
+                return run
+            try:
+                _send_link(run, flow, recipient)
+            except Exception:
+                DMFlowRun.objects.filter(pk=run.pk).update(link_sent_at=None)
+                run.link_sent_at = None
+                raise
         run.error = ''
     except MetaCommentGraphError as exc:
         run.stage = 'failed'
@@ -378,12 +393,21 @@ def _handle_file_postback(account: SocialAccount, sender_id: str, payload: str) 
     run.recipient_id = sender_id or run.recipient_id
     if not run.clicked_at:
         run.clicked_at = timezone.now()
+    if not (isinstance(link.get('file'), dict) and link['file'].get('path')):
+        run.save()
+        return run
+    # Send the file once: repeat taps and webhook retries are ignored.
+    claimed = DMFlowRun.objects.filter(pk=run.pk, file_sent_at__isnull=True).update(file_sent_at=timezone.now())
+    if not claimed:
+        run.save(update_fields=['recipient_id', 'clicked_at'])
+        return run
+    run.file_sent_at = timezone.now()
     try:
-        if isinstance(link.get('file'), dict) and link['file'].get('path'):
-            _send_file(account, {'id': run.recipient_id}, link['file'])
+        _send_file(account, {'id': run.recipient_id}, link['file'])
         run.error = ''
     except MetaCommentGraphError as exc:
         run.error = getattr(exc, 'message', str(exc))
+        run.file_sent_at = None  # let them tap again
     run.save()
     return run
 

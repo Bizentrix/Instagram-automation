@@ -12,7 +12,7 @@ from google.genai import errors, types
 
 _LAST_GEMINI_FAILURE = 0
 _CIRCUIT_COOLDOWN_SECONDS = 60
-_GEMINI_TIMEOUT_SECONDS = 2.5
+_GEMINI_TIMEOUT_SECONDS = 15.0
 
 
 class GeminiConfigError(Exception):
@@ -117,16 +117,24 @@ def _call_gemini_with_fallback(client, contents, config=None):
                 raise exc
         raise GeminiServiceError('All Gemini candidate models returned unavailable.')
 
+    # No `with` block: its __exit__ waits for the worker thread, which would make the
+    # deadline meaningless. shutdown(wait=False) lets us return as soon as it expires.
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(_execute)
-            return future.result(timeout=_GEMINI_TIMEOUT_SECONDS)
+        future = executor.submit(_execute)
+        return future.result(timeout=_GEMINI_TIMEOUT_SECONDS)
     except concurrent.futures.TimeoutError:
         _LAST_GEMINI_FAILURE = time.time()
         raise GeminiServiceError(f'Gemini call exceeded {_GEMINI_TIMEOUT_SECONDS}s deadline.')
     except Exception as exc:
-        _LAST_GEMINI_FAILURE = time.time()
+        # Only trip the global circuit breaker on outage-type failures (rate limits / 5xx /
+        # unavailable), not on a single bad request.
+        code = getattr(exc, 'code', None) or getattr(exc, 'status_code', None)
+        if _is_rate_limit_error(exc) or (isinstance(code, int) and code >= 500) or 'unavailable' in str(exc).lower():
+            _LAST_GEMINI_FAILURE = time.time()
         raise exc
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _strip_code_fence(text):
@@ -217,118 +225,6 @@ def collect_media_parts(media_asset=None, media_url='', direct_file=None):
             if raw and mime and mime.startswith('image/'):
                 parts.append(types.Part.from_bytes(data=raw, mime_type=mime))
         return parts[:5]
-
-
-def _handle_gemini_exception(exc, default_message='Gemini API request failed.'):
-    if isinstance(exc, GeminiServiceError) or isinstance(exc, GeminiRateLimitError) or isinstance(exc, GeminiConfigError):
-        raise exc
-    if isinstance(exc, json.JSONDecodeError):
-        raise GeminiServiceError('Gemini returned an unexpected response format. Please try again.') from exc
-    if isinstance(exc, errors.APIError):
-        if _is_rate_limit_error(exc):
-            raise GeminiRateLimitError('Gemini API rate limit exceeded. Please wait a moment and try again.') from exc
-        raise GeminiServiceError(f"Gemini API error: {exc}") from exc
-    if _is_rate_limit_error(exc):
-        raise GeminiRateLimitError('Gemini API rate limit exceeded. Please wait a moment and try again.') from exc
-    raise GeminiServiceError(f"{default_message}: {exc}") from exc
-
-
-def _normalize_insight_items(raw_items, *, default_category='content'):
-    normalized = []
-    if not isinstance(raw_items, list):
-        return normalized
-    for item in raw_items:
-        if isinstance(item, str):
-            text = item.strip()
-            if text:
-                normalized.append({
-                    'title': text[:80],
-                    'desc': text,
-                    'delta': '',
-                    'category': default_category,
-                    'impact': 'high',
-                })
-            continue
-        if not isinstance(item, dict):
-            continue
-        title = (item.get('title') or '').strip()
-        desc = (item.get('desc') or item.get('description') or '').strip()
-        if not title and not desc:
-            continue
-        cat_raw = (item.get('category') or default_category).strip().lower()
-        category = 'timing' if 'time' in cat_raw or 'timing' in cat_raw or 'cadence' in cat_raw else 'content'
-        imp_raw = (item.get('impact') or item.get('priority') or 'high').strip().lower()
-        impact = 'high' if 'high' in imp_raw else 'medium'
-        normalized.append({
-            'title': title or desc[:72],
-            'desc': desc or title,
-            'delta': str(item.get('delta') or '').strip(),
-            'category': category,
-            'impact': impact,
-        })
-    return normalized
-
-
-def _normalize_recommendations(raw_recs):
-    normalized = []
-    if not isinstance(raw_recs, list):
-        return normalized
-    for item in raw_recs:
-        if isinstance(item, str):
-            text = item.strip()
-            if text:
-                normalized.append({
-                    'title': text[:80],
-                    'desc': text,
-                    'priority': 'high',
-                    'impact': 'high',
-                    'category': 'content',
-                })
-            continue
-        if not isinstance(item, dict):
-            continue
-        title = (item.get('title') or item.get('action') or '').strip()
-        desc = (item.get('desc') or item.get('description') or item.get('rationale') or '').strip()
-        if not title and not desc:
-            continue
-        prio_raw = (item.get('priority') or item.get('impact') or 'high').strip().lower()
-        priority = 'high' if 'high' in prio_raw else 'medium'
-        cat_raw = (item.get('category') or 'content').strip().lower()
-        category = 'timing' if 'time' in cat_raw or 'timing' in cat_raw or 'cadence' in cat_raw else 'content'
-        normalized.append({
-            'title': title or desc[:80],
-            'desc': desc or title,
-            'priority': priority,
-            'impact': priority,
-            'category': category,
-        })
-    return normalized
-
-
-def _normalize_content_ideas(raw_ideas):
-    normalized = []
-    if not isinstance(raw_ideas, list):
-        return normalized
-    for idx, item in enumerate(raw_ideas, start=1):
-        if not isinstance(item, dict):
-            continue
-        title = (item.get('title') or '').strip()
-        hook = (item.get('hook') or item.get('caption_draft') or '').strip()
-        if not title and not hook:
-            continue
-        imp_raw = (item.get('impact') or 'High').strip().lower()
-        cat_raw = (item.get('category') or 'Content Strategy').strip()
-        normalized.append({
-            'id': item.get('id') or idx,
-            'title': title or f'Content Idea #{idx}',
-            'format': (item.get('format') or 'Reel (9:16 • 30s)').strip(),
-            'hook': hook or title,
-            'caption_draft': (item.get('caption_draft') or hook or title).strip(),
-            'expectedLift': (item.get('expectedLift') or item.get('expected_lift') or item.get('predicted_reach') or 'Estimated Lift').strip(),
-            'category': cat_raw,
-            'impact': 'high' if 'high' in imp_raw else 'medium',
-        })
-    return normalized
 
     if media_url:
         raw, mime = _read_storage_url_bytes(media_url)
@@ -641,6 +537,9 @@ def generate_comment_reply(
             raise GeminiServiceError('Gemini returned an empty reply.')
         return reply
     except Exception as exc:
+        if getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            from .local_ai import local_reply
+            return local_reply(comment_text, author_name=author_name, sentiment=sentiment, post_title=post_title)
         _handle_gemini_exception(exc, 'Gemini reply generation failed')
 
 
@@ -684,6 +583,9 @@ Return STRICTLY valid JSON (no markdown fences):
         parsed = json.loads(raw_text)
         label = str((parsed or {}).get('sentiment') or 'neutral').strip().lower()
     except Exception as exc:
+        if getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            from .local_ai import local_sentiment
+            return local_sentiment(clean_text)
         _handle_gemini_exception(exc, 'Gemini sentiment classification failed')
 
     if label in ('positive', 'inquiry', 'spam', 'neutral'):
@@ -781,6 +683,9 @@ Provide 2-3 items each for positive_momentum, bottlenecks, recommendations, and 
         raw_text = _strip_code_fence(getattr(response, 'text', '') or '')
         parsed = json.loads(raw_text)
     except Exception as exc:
+        if getattr(settings, 'AI_LOCAL_FALLBACK', True):
+            from .local_ai import local_insights
+            return local_insights(analytics_context)
         _handle_gemini_exception(exc, 'Gemini analytics insights request failed')
 
     if not isinstance(parsed, dict):

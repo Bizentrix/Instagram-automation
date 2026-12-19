@@ -19,6 +19,7 @@ from .services import (
     resolve_tz,
     serialize_calendar_event,
 )
+from .services import cancel_schedule_jobs, move_post_to_draft
 from .tasks import execute_scheduled_dispatch
 
 
@@ -65,7 +66,7 @@ class ScheduledPostDetailView(views.APIView):
                 return Response({'error': 'Approve this post first before sharing now.'}, status=status.HTTP_400_BAD_REQUEST)
             if getattr(org, 'publishing_paused', False):
                 return Response({'error': 'Workspace publishing is paused.'}, status=status.HTTP_400_BAD_REQUEST)
-            results = execute_scheduled_dispatch(schedule)
+            results = execute_scheduled_dispatch(schedule, manual_now=True)
             schedule.refresh_from_db()
             data = ScheduledPostSerializer(schedule).data
             data['results'] = results
@@ -74,13 +75,7 @@ class ScheduledPostDetailView(views.APIView):
         if action == 'move_to_draft':
             post = schedule.post
             post_id = post.id if post else None
-            if post:
-                post.status = 'draft'
-                post.scheduled_at = None
-                post.save(update_fields=['status', 'scheduled_at', 'updated_at'])
-                post.targets.update(status='draft', scheduled_at=None)
-            ScheduledJob.objects.filter(scheduled_post=schedule).update(status='cancelled')
-            schedule.delete()
+            move_post_to_draft(post, schedule)
             return Response(
                 {'success': True, 'moved_to_draft': True, 'post_id': post_id},
                 status=status.HTTP_200_OK,
@@ -100,9 +95,16 @@ class ScheduledPostDetailView(views.APIView):
             return Response(data, status=status.HTTP_200_OK)
 
         if 'status' in request.data:
+            if not is_workspace_admin(request.user):
+                return Response({'error': 'Only workspace admins can change a schedule status.'},
+                                status=status.HTTP_403_FORBIDDEN)
             new_st = str(request.data['status'] or '').strip()
-            if new_st not in dict(ScheduledPost.STATUS_CHOICES):
-                return Response({'error': 'Invalid schedule status.'}, status=status.HTTP_400_BAD_REQUEST)
+            # Publishing outcomes (completed, publishing, ...) are set by the publisher, not by hand.
+            if new_st not in ('queued', 'cancelled'):
+                return Response({'error': 'Status can only be set to queued or cancelled.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if new_st == 'cancelled':
+                cancel_schedule_jobs(schedule)
             schedule.status = new_st
             schedule.save(update_fields=['status', 'updated_at'])
 

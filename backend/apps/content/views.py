@@ -432,18 +432,14 @@ class PostDetailView(views.APIView):
                 return Response({'error': 'Approve this post first before sharing now.'}, status=status.HTTP_400_BAD_REQUEST)
             if getattr(org, 'publishing_paused', False):
                 return Response({'error': 'Workspace publishing is paused.'}, status=status.HTTP_400_BAD_REQUEST)
-            results = execute_scheduled_dispatch(schedule)
+            # One-off manual dispatch: not persisted, so automatic retries keep full guardrails.
+            results = execute_scheduled_dispatch(schedule, manual_now=True)
             post.refresh_from_db()
             return Response({**PostSerializer(post).data, 'results': results})
 
         if action == 'move_to_draft':
-            post.status = 'draft'
-            post.scheduled_at = None
-            post.save(update_fields=['status', 'scheduled_at', 'updated_at'])
-            post.targets.update(status='draft', scheduled_at=None)
-            ScheduledJob.objects.filter(post=post).update(status='cancelled')
-            if schedule:
-                schedule.delete()
+            from apps.scheduling.services import move_post_to_draft
+            move_post_to_draft(post, schedule)
             return Response({'success': True, 'moved_to_draft': True, 'post_id': post.id})
 
         if 'title' in request.data and str(request.data['title']).strip():

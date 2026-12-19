@@ -322,12 +322,20 @@ export default function SchedulePost({ embedded = false }) {
     const scheduleId = typeof item === 'object' ? item.id : item;
     const postId = typeof item === 'object' ? item.post : null;
     try {
-      await schedulingService.updateScheduledPost(scheduleId, {
+      const res = await schedulingService.updateScheduledPost(scheduleId, {
         post_id: postId,
         schedule_id: scheduleId,
         action: 'share_now',
       });
-      showToast('Post dispatched immediately!', 'success');
+      const results = Array.isArray(res?.results) ? res.results : [];
+      const failedRes = results.find((r) => !r.success && !r.skipped);
+      if (!results.length) {
+        showToast('Nothing was dispatched — this post was already sent, cancelled, or has no targets.', 'warning');
+      } else if (failedRes) {
+        showToast(failedRes.error || 'One or more target accounts failed to publish.', 'error');
+      } else {
+        showToast('Post dispatched immediately!', 'success');
+      }
       await loadSchedules();
       await fetchAccounts();
       await fetchHomeSummary();

@@ -98,7 +98,9 @@ class BestTimeAnalyticsView(views.APIView):
             .order_by('-created_at')
         )
         if account_id:
-            account = qs.filter(pk=account_id).first()
+            if not str(account_id).isdigit():
+                return Response({'error': 'Account not found for your organization.'}, status=status.HTTP_404_NOT_FOUND)
+            account = qs.filter(pk=int(account_id)).first()
             if not account:
                 return Response({'error': 'Account not found for your organization.'}, status=status.HTTP_404_NOT_FOUND)
         else:
@@ -117,7 +119,9 @@ class BestTimeAnalyticsView(views.APIView):
             .order_by('-created_at')
         )
         if account_id:
-            account = qs.filter(pk=account_id).first()
+            if not str(account_id).isdigit():
+                return Response({'error': 'Account not found for your organization.'}, status=status.HTTP_404_NOT_FOUND)
+            account = qs.filter(pk=int(account_id)).first()
             if not account:
                 return Response({'error': 'Account not found for your organization.'}, status=status.HTTP_404_NOT_FOUND)
             sync_res = sync_audience_activity_for_account(account)
@@ -227,8 +231,9 @@ class AnalyticsSyncView(views.APIView):
         org = resolve_user_organization(request.user)
         account_id = request.data.get('account') or request.data.get('account_id')
         if account_id and str(account_id).lower() != 'all':
-            if not SocialAccount.objects.filter(pk=account_id, organization=org).exists():
+            if not str(account_id).isdigit() or not SocialAccount.objects.filter(pk=int(account_id), organization=org).exists():
                 return Response({'error': 'Account not found for your organization.'}, status=status.HTTP_404_NOT_FOUND)
+            account_id = int(account_id)
         else:
             account_id = None
 

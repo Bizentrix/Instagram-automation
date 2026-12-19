@@ -17,6 +17,8 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
   const [pickedItems, setPickedItems] = useState([]);
   const [importing, setImporting] = useState(false);
   const pollRef = useRef(null);
+  const popupWatchRef = useRef(null);
+  const importingRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -38,18 +40,26 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
   useEffect(() => {
     if (!isOpen) {
       if (pollRef.current) clearInterval(pollRef.current);
+      if (popupWatchRef.current) clearInterval(popupWatchRef.current);
       setSession(null);
       setPickedItems([]);
       return;
     }
     loadStatus();
 
+    let apiOrigin = '';
+    try {
+      apiOrigin = import.meta.env.VITE_API_URL ? new URL(import.meta.env.VITE_API_URL).origin : '';
+    } catch {
+      apiOrigin = '';
+    }
     const onMsg = (ev) => {
-      if (ev.origin !== window.location.origin) return;
+      // The OAuth callback page is served by the API, which may be a different origin than the SPA.
+      if (ev.origin !== window.location.origin && ev.origin !== apiOrigin) return;
       if (ev?.data?.type === 'socialsync:google-photos-oauth') {
         setConnecting(false);
         if (ev.data.ok) {
-          showToast(`Google Photos connected${ev.data.email ? `: ${ev.data.email}` : ''}.`, 'success');
+          showToast('Google Photos connected.', 'success');
           loadStatus();
         } else {
           showToast(ev.data.error || 'Google Photos connection failed.', 'error');
@@ -60,6 +70,7 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
     return () => {
       window.removeEventListener('message', onMsg);
       if (pollRef.current) clearInterval(pollRef.current);
+      if (popupWatchRef.current) clearInterval(popupWatchRef.current);
     };
   }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -71,7 +82,19 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
         const w = window.open(res.auth_url, 'gphotos_oauth', 'width=560,height=680,noopener=no');
         if (!w) {
           window.location.href = res.auth_url;
+          return;
         }
+        // Fallback if the callback's postMessage can't reach us (e.g. dev proxy origins differ):
+        // when the popup closes, re-check connection status from the API.
+        if (popupWatchRef.current) clearInterval(popupWatchRef.current);
+        popupWatchRef.current = setInterval(() => {
+          if (!w.closed) return;
+          clearInterval(popupWatchRef.current);
+          popupWatchRef.current = null;
+          if (!mountedRef.current) return;
+          setConnecting(false);
+          loadStatus();
+        }, 1000);
       }
     } catch (e) {
       setConnecting(false);
@@ -91,7 +114,8 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
   };
 
   const doImport = async (sessionId) => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || importingRef.current) return;
+    importingRef.current = true;
     setImporting(true);
     try {
       const res = await factoryService.importGooglePhotosSession(sessionId, {
@@ -106,6 +130,7 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
         showToast(e?.response?.data?.error || 'Failed to import selected Google Photos media.', 'error');
       }
     } finally {
+      importingRef.current = false;
       if (mountedRef.current) setImporting(false);
     }
   };
@@ -120,13 +145,19 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
         window.open(s.picker_uri, 'gphotos_picker', 'width=980,height=740');
       }
       if (pollRef.current) clearInterval(pollRef.current);
+      let inFlight = false;
+      let errorCount = 0;
       pollRef.current = setInterval(async () => {
         if (!mountedRef.current) {
           if (pollRef.current) clearInterval(pollRef.current);
           return;
         }
+        // Ticks can take longer than the interval; never overlap (prevents double imports).
+        if (inFlight || importingRef.current) return;
+        inFlight = true;
         try {
           const cur = await factoryService.getGooglePhotosSession(s.session_id);
+          errorCount = 0;
           if (!mountedRef.current) return;
           setSession(cur);
           if (cur.media_items_set) {
@@ -137,8 +168,18 @@ export default function GooglePhotosPickerModal({ isOpen, onClose, pipelineItemI
               await doImport(s.session_id);
             }
           }
-        } catch {
-          // keep polling briefly until user finishes or cancels
+        } catch (e) {
+          errorCount += 1;
+          const code = e?.response?.status;
+          if ((code && code >= 400 && code < 500) || errorCount >= 8) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+            if (mountedRef.current) {
+              showToast(e?.response?.data?.error || 'Google Photos picker session expired. Please open the picker again.', 'error');
+            }
+          }
+        } finally {
+          inFlight = false;
         }
       }, 2500);
     } catch (e) {

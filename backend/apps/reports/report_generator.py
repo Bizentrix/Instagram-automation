@@ -56,7 +56,8 @@ def get_report_analytics_payload(report: Report) -> dict:
     
     # Selected accounts filter
     account_ids = list(report.accounts.values_list('id', flat=True)) if report.pk else []
-    primary_acc_id = account_ids[0] if len(account_ids) == 1 else None
+    # One account -> that account; several -> exactly those; none selected -> all.
+    primary_acc_id = account_ids[0] if len(account_ids) == 1 else (account_ids or None)
     
     payload = build_analytics_payload(
         org=org,
@@ -404,7 +405,11 @@ def generate_excel_report(report: Report) -> bytes:
         cell.border = cell_border
     row_idx += 1
 
-    for acc in report.organization.social_accounts.filter(is_active=True):
+    channel_qs = report.organization.social_accounts.filter(is_active=True)
+    selected_ids = list(report.accounts.values_list('id', flat=True)) if report.pk else []
+    if selected_ids:
+        channel_qs = channel_qs.filter(id__in=selected_ids)
+    for acc in channel_qs:
         ws1.append([
             acc.platform.title(),
             acc.username or '-',

@@ -68,6 +68,7 @@ from .provider_pool import (
     get_provider_candidates,
     is_quota_or_auth_error,
     mark_credential_issue,
+    gemini_candidates,
     record_credential_usage,
 )
 
@@ -212,8 +213,12 @@ def _llm_pollinations_storyboard(prompt: str) -> tuple[dict | None, str]:
     return None, ''
 
 
+# Current Claude models (Dec 2026). Retired IDs return 404 not_found_error.
+CLAUDE_STORYBOARD_MODELS = ('claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5')
+
+
 def _llm_claude_storyboard(prompt: str, api_key: str) -> tuple[dict | None, str, int | None, str]:
-    """Anthropic Claude Messages API storyboard planner (`claude-sonnet-4` / `claude-3-5-sonnet` / `claude-3-5-haiku`)."""
+    """Anthropic Claude Messages API storyboard planner (Sonnet 5.5 -> Haiku 5.5 -> Opus 5.5)."""
     if not api_key:
         return None, '', None, 'missing key'
     last_code, last_msg = None, ''
@@ -222,29 +227,42 @@ def _llm_claude_storyboard(prompt: str, api_key: str) -> tuple[dict | None, str,
         'anthropic-version': '2023-06-01',
         'Content-Type': 'application/json',
     }
-    for model_id in ('claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219', 'claude-3-5-haiku-20241022'):
+    for model_id in CLAUDE_STORYBOARD_MODELS:
         try:
             r = requests.post(
                 'https://api.anthropic.com/v1/messages',
                 headers=headers,
                 json={
                     'model': model_id,
-                    'max_tokens': 3000,
+                    'max_tokens': 4000,
+                    # Thinking is adaptive by default on these models; low effort keeps a
+                    # storyboard fast and cheap.
+                    'output_config': {'effort': 'low'},
                     'system': 'Return ONLY strict valid JSON with no markdown commentary.',
                     'messages': [{'role': 'user', 'content': prompt}],
                 },
-                timeout=35,
+                timeout=60,
             )
             if r.status_code == 200:
-                blocks = (r.json() or {}).get('content') or []
-                txt = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict))
+                body = r.json() or {}
+                if body.get('stop_reason') == 'refusal':
+                    last_code, last_msg = 200, 'refusal'
+                    continue
+                blocks = body.get('content') or []
+                txt = ''.join(b.get('text', '') for b in blocks
+                              if isinstance(b, dict) and b.get('type') == 'text')
                 parsed = _extract_json_block(txt)
                 if parsed and len(parsed.get('scenes') or []) >= 4:
-                    return parsed, f'claude_{model_id.split("-202")[0]}', 200, ''
-            else:
-                last_code, last_msg = r.status_code, r.text[:200]
-                if r.status_code in (401, 402, 429):
-                    return None, '', last_code, last_msg
+                    return parsed, f'claude_{model_id}', 200, ''
+                continue
+            last_code, last_msg = r.status_code, r.text[:200]
+            if r.status_code == 404:
+                # Model retired or not enabled for this key: a configuration problem,
+                # not a bad key. Log it and try the next model.
+                logger.warning('Claude model %s is not available (404); check CLAUDE_STORYBOARD_MODELS.', model_id)
+                continue
+            if r.status_code in (401, 402, 403, 429):
+                return None, '', last_code, last_msg
         except Exception as exc:
             last_msg = str(exc)[:180]
             logger.info('Claude storyboard (%s) skipped: %s', model_id, exc)
@@ -419,9 +437,7 @@ Return STRICT JSON:
             mark_credential_issue(cred_id, cmsg or f'Claude HTTP {ccode}', is_invalid=is_inv)
 
     # 2. Google Gemini API (pooled `gemini` workspace keys first, then `.env` fallback)
-    gemini_cands = get_provider_candidates(org, 'gemini') if org else []
-    if not gemini_cands and _gemini_configured():
-        gemini_cands = [(None, None, 'env_gemini')]
+    gemini_cands = gemini_candidates(org, _gemini_configured)
     for cred_id, gtok, _ in gemini_cands:
         try:
             from google import genai as _genai
@@ -1009,11 +1025,47 @@ def synthesize_scene_audio(
     return dur, events, voice_engine
 
 
+_GEMINI_MODEL_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+
+def _gemini_models_for(client, cache_key: str) -> list[str]:
+    """Model names this key can use (cached 1h). Empty list if listing fails."""
+    hit = _GEMINI_MODEL_CACHE.get(cache_key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    names: list[str] = []
+    try:
+        for m in client.models.list():
+            nm = (getattr(m, 'name', '') or '').split('/')[-1]
+            if nm:
+                names.append(nm)
+    except Exception as exc:  # noqa: BLE001
+        logger.info('Gemini model listing failed: %s', exc)
+    _GEMINI_MODEL_CACHE[cache_key] = (time.time(), names)
+    return names
+
+
+def _pick_gemini_image_models(client, cache_key: str) -> tuple[list[str], list[str]]:
+    """(imagen_models, flash_image_models): live models first, newest/fastest preferred."""
+    names = _gemini_models_for(client, cache_key)
+    def _ver(n: str) -> float:
+        m = re.match(r'imagen-(\d+(?:\.\d+)?)', n)
+        return float(m.group(1)) if m else 0.0
+
+    # Newest version first; within a version the cheaper "fast" variant first.
+    imagen = sorted((n for n in names if n.startswith('imagen-') and 'generate' in n),
+                    key=lambda n: (_ver(n), 'fast' in n), reverse=True)
+    flash = sorted((n for n in names if n.startswith('gemini-') and 'image' in n and 'embedding' not in n),
+                   reverse=True)
+    if not names:  # listing failed: fall back to known-current IDs
+        imagen = ['imagen-4.0-fast-generate-001', 'imagen-4.0-generate-001']
+        flash = ['gemini-2.5-flash-image']
+    return imagen[:2], flash[:2]
+
+
 def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int, org=None) -> str | None:
     """Google Gemini Imagen 3/4 & Flash Image generator using pooled `gemini` keys or `.env` fallback."""
-    cands = get_provider_candidates(org, 'gemini') if org else []
-    if not cands and _gemini_configured():
-        cands = [(None, None, 'env_gemini')]
+    cands = gemini_candidates(org, _gemini_configured)
     if not cands:
         return None
 
@@ -1024,7 +1076,10 @@ def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int, org=None) -> str | N
         except Exception:
             continue
 
-        for im_model in ('imagen-3.0-generate-002', 'imagen-4.0-fast-generate-001'):
+        import hashlib as _hashlib
+        cache_key = _hashlib.sha256((gtok or 'env').encode()).hexdigest()[:16]
+        imagen_models, flash_image_models = _pick_gemini_image_models(client, cache_key)
+        for im_model in imagen_models:
             try:
                 res = client.models.generate_images(
                     model=im_model,
@@ -1042,7 +1097,7 @@ def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int, org=None) -> str | N
             except Exception as exc:
                 logger.info('Gemini Imagen (%s) unavailable: %s', im_model, exc)
 
-        for g_model in ('gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'):
+        for g_model in flash_image_models:
             try:
                 resp = client.models.generate_content(
                     model=g_model,
@@ -1177,9 +1232,24 @@ HF_T2V_SPACES = (
 )
 
 
-def _gradio_headers(hf_token: str = '') -> dict[str, str]:
+def _is_hf_host(url: str) -> bool:
+    """Only Hugging Face's own hosts may receive the HF token."""
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url or '')
+    except ValueError:
+        return False
+    host = (parsed.hostname or '').lower()
+    if parsed.scheme != 'https' or not host:
+        return False
+    return host.endswith('.hf.space') or host == 'huggingface.co' or host.endswith('.huggingface.co')
+
+
+def _gradio_headers(hf_token: str = '', url: str = '') -> dict[str, str]:
+    """Request headers for a Space call. The token is attached only when `url` is an HF host:
+    a Space can return a media URL on any server, which must never see the token."""
     headers = {'User-Agent': img_sources.UA}
-    if (hf_token or '').strip():
+    if (hf_token or '').strip() and _is_hf_host(url):
         headers['Authorization'] = f'Bearer {hf_token.strip()}'
     return headers
 
@@ -1190,7 +1260,7 @@ def _get_gradio_endpoint_params(host: str, endpoint: str, hf_token: str = '') ->
         cached = _GRADIO_INFO_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    info_resp = requests.get(f'{host}/gradio_api/info', headers=_gradio_headers(hf_token), timeout=12)
+    info_resp = requests.get(f'{host}/gradio_api/info', headers=_gradio_headers(hf_token, host), timeout=12)
     if info_resp.status_code != 200:
         return []
     info = info_resp.json() or {}
@@ -1246,7 +1316,7 @@ def _gradio_space_predict(
     Returns `(media_url, http_status, error_message)` so multi-account failover
     can distinguish quota/auth errors from transient network issues.
     """
-    headers = _gradio_headers(hf_token)
+    headers = _gradio_headers(hf_token, host)
     params = _get_gradio_endpoint_params(host, endpoint, hf_token=hf_token)
     if not params:
         return None, None, 'endpoint_info_unavailable'
@@ -1392,7 +1462,7 @@ def _fetch_hf_space_image(
                 gpu_cost_sec=4,
             )
             if media_url:
-                r = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=25)
+                r = requests.get(media_url, headers=_gradio_headers(used_tok, media_url), timeout=25)
                 if r.status_code == 200 and len(r.content) > 5000:
                     with Image.open(io.BytesIO(r.content)) as im:
                         im.convert('RGB').resize((1080, 1920), Image.Resampling.LANCZOS).save(out_jpg, 'JPEG', quality=92)
@@ -1437,7 +1507,7 @@ def _animate_via_hf_video_spaces(
                 gpu_cost_sec=18,
             )
             if media_url:
-                vr = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=45)
+                vr = requests.get(media_url, headers=_gradio_headers(used_tok, media_url), timeout=45)
                 if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
                     vp = os.path.join(tmpdir, f'{engine_name}_{idx}.mp4')
                     with open(vp, 'wb') as out:
@@ -1468,7 +1538,7 @@ def _animate_via_hf_video_spaces(
             gpu_cost_sec=18,
         )
         if media_url:
-            vr = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=45)
+            vr = requests.get(media_url, headers=_gradio_headers(used_tok, media_url), timeout=45)
             if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
                 vp = os.path.join(tmpdir, f'hf_ltx_space_{idx}.mp4')
                 with open(vp, 'wb') as out:
@@ -1490,7 +1560,7 @@ def _animate_via_hf_video_spaces(
                 gpu_cost_sec=20,
             )
             if media_url:
-                vr = requests.get(media_url, headers=_gradio_headers(used_tok), timeout=45)
+                vr = requests.get(media_url, headers=_gradio_headers(used_tok, media_url), timeout=45)
                 if vr.status_code == 200 and len(vr.content) > 20_000 and b'ftyp' in vr.content[:64]:
                     vp = os.path.join(tmpdir, f'{engine_name}_{idx}.mp4')
                     with open(vp, 'wb') as out:
@@ -1619,6 +1689,12 @@ def _fetch_pexels_vertical_video(query: str, pexels_key: str, tmpdir: str, idx: 
     return None
 
 
+# A paid video job was (or may have been) created but did not finish in time.
+# Callers must stop trying other endpoints/accounts for this scene so we never pay twice.
+PAID_JOB_PENDING = 202
+PAID_VIDEO_POLL_SECONDS = 240
+
+
 def _fetch_fal_ai_video(
     visual_prompt: str,
     motion_prompt: str,
@@ -1655,7 +1731,11 @@ def _fetch_fal_ai_video(
     last_code, last_msg = None, ''
     for ep, body, eng_name in endpoints:
         try:
-            sub = requests.post(f'https://queue.fal.run/{ep}', headers=headers, json=body, timeout=20)
+            try:
+                sub = requests.post(f'https://queue.fal.run/{ep}', headers=headers, json=body, timeout=30)
+            except requests.exceptions.ReadTimeout:
+                # The paid job may exist even though we got no answer: never submit another.
+                return None, '', PAID_JOB_PENDING, 'fal.ai did not confirm the job in time (not resubmitted).'
             if sub.status_code not in (200, 201, 202):
                 last_code, last_msg = sub.status_code, sub.text[:200]
                 if sub.status_code in (401, 402, 403, 429):
@@ -1666,18 +1746,35 @@ def _fetch_fal_ai_video(
             resp_url = sjson.get('response_url')
             video_url = ((sjson.get('video') or {}) if isinstance(sjson.get('video'), dict) else {}).get('url')
             if status_url and not video_url:
-                for _ in range(36):
-                    time.sleep(2.5)
-                    st = requests.get(status_url, headers=headers, timeout=12)
-                    if st.status_code == 200:
+                finished = False
+                deadline = time.time() + PAID_VIDEO_POLL_SECONDS
+                while time.time() < deadline:
+                    time.sleep(3)
+                    try:
+                        st = requests.get(status_url, headers=headers, timeout=12)
+                    except requests.RequestException:
+                        continue
+                    if st.status_code in (200, 202):
                         st_j = st.json() or {}
                         if st_j.get('status') == 'COMPLETED':
                             rr = requests.get(resp_url or status_url, headers=headers, timeout=15)
                             r_j = rr.json() if rr.status_code == 200 else {}
                             video_url = ((r_j.get('video') or {}) if isinstance(r_j.get('video'), dict) else {}).get('url') or r_j.get('video_url')
+                            finished = True
                             break
-                        if st_j.get('status') in ('FAILED', 'CANCELLED'):
+                        if st_j.get('status') in ('FAILED', 'CANCELLED', 'ERROR'):
+                            finished = True
                             break
+                if not finished:
+                    # Still running after the wait: cancel it and stop, rather than paying
+                    # for a second job on the next endpoint or account.
+                    cancel_url = sjson.get('cancel_url')
+                    if cancel_url:
+                        try:
+                            requests.put(cancel_url, headers=headers, timeout=10)
+                        except requests.RequestException:
+                            pass
+                    return None, '', PAID_JOB_PENDING, f'fal.ai job still running after {PAID_VIDEO_POLL_SECONDS}s (cancelled, not resubmitted).'
             if video_url:
                 vr = requests.get(video_url, timeout=45)
                 if vr.status_code == 200 and len(vr.content) > 15_000:
@@ -1716,19 +1813,23 @@ def _fetch_replicate_video(
         if data_uri
         else [
             ('wan-video/wan-2.2-t2v-fast', {'prompt': prompt_txt, 'aspect_ratio': '9:16'}, 'replicate_wan_22'),
-            ('minimax/video-01-live', {'prompt': prompt_txt}, 'replicate_minimax'),
+            # minimax/video-01-live is image-to-video only; video-01 takes a text prompt.
+            ('minimax/video-01', {'prompt': prompt_txt}, 'replicate_minimax'),
         ]
     )
 
     last_code, last_msg = None, ''
     for model_slug, inp, eng_name in models:
         try:
-            pr = requests.post(
-                f'https://api.replicate.com/v1/models/{model_slug}/predictions',
-                headers=headers,
-                json={'input': inp},
-                timeout=70,
-            )
+            try:
+                pr = requests.post(
+                    f'https://api.replicate.com/v1/models/{model_slug}/predictions',
+                    headers=headers,
+                    json={'input': inp},
+                    timeout=75,
+                )
+            except requests.exceptions.ReadTimeout:
+                return None, '', PAID_JOB_PENDING, 'Replicate did not confirm the prediction in time (not resubmitted).'
             if pr.status_code not in (200, 201, 202):
                 last_code, last_msg = pr.status_code, pr.text[:200]
                 if pr.status_code in (401, 402, 403, 429):
@@ -1739,15 +1840,27 @@ def _fetch_replicate_video(
             output = pjson.get('output')
             status_val = pjson.get('status')
             if status_val not in ('succeeded', 'failed', 'canceled') and get_url:
-                for _ in range(30):
-                    time.sleep(2.5)
-                    gr = requests.get(get_url, headers={'Authorization': f'Bearer {rep_tok}'}, timeout=15)
+                deadline = time.time() + PAID_VIDEO_POLL_SECONDS
+                while time.time() < deadline:
+                    time.sleep(3)
+                    try:
+                        gr = requests.get(get_url, headers={'Authorization': f'Bearer {rep_tok}'}, timeout=15)
+                    except requests.RequestException:
+                        continue
                     if gr.status_code == 200:
                         gj = gr.json() or {}
                         output = gj.get('output')
                         status_val = gj.get('status')
                         if status_val in ('succeeded', 'failed', 'canceled'):
                             break
+                if status_val not in ('succeeded', 'failed', 'canceled'):
+                    cancel_url = (pjson.get('urls') or {}).get('cancel')
+                    if cancel_url:
+                        try:
+                            requests.post(cancel_url, headers={'Authorization': f'Bearer {rep_tok}'}, timeout=10)
+                        except requests.RequestException:
+                            pass
+                    return None, '', PAID_JOB_PENDING, f'Replicate job still running after {PAID_VIDEO_POLL_SECONDS}s (cancelled, not resubmitted).'
             out_url = output[0] if isinstance(output, list) and output else (output if isinstance(output, str) else None)
             if out_url and out_url.startswith('http'):
                 vr = requests.get(out_url, timeout=45)
@@ -1787,7 +1900,8 @@ def _fetch_pixabay_video(query: str, tmpdir: str, idx: int, pix_key: str = '') -
                     f.write(vr.content)
                 return vp
     except Exception as exc:
-        logger.info('Pixabay fetch skipped: %s', exc)
+        from apps.social_accounts.redaction import scrub_secrets
+        logger.info('Pixabay fetch skipped: %s', scrub_secrets(exc))
     return None
 
 
@@ -2169,6 +2283,8 @@ def _render_scene_video_with_captions(
                 if cred_id:
                     record_credential_usage(cred_id, units=1)
                 break
+            if fcode == PAID_JOB_PENDING:
+                break  # a paid job may be running: don't start another
             should_fo, is_inv = is_quota_or_auth_error(fcode, fmsg)
             if should_fo and cred_id:
                 mark_credential_issue(cred_id, fmsg or f'fal HTTP {fcode}', is_invalid=is_inv)
@@ -2182,6 +2298,8 @@ def _render_scene_video_with_captions(
                 if cred_id:
                     record_credential_usage(cred_id, units=1)
                 break
+            if rcode == PAID_JOB_PENDING:
+                break  # a paid job may be running: don't start another
             should_fo, is_inv = is_quota_or_auth_error(rcode, rmsg)
             if should_fo and cred_id:
                 mark_credential_issue(cred_id, rmsg or f'Replicate HTTP {rcode}', is_invalid=is_inv)
@@ -2281,6 +2399,8 @@ def _render_scene_video_with_captions(
                     if cred_id:
                         record_credential_usage(cred_id, units=1)
                     break
+                if fcode == PAID_JOB_PENDING:
+                    break  # a paid job may be running: don't start another
                 should_fo, is_inv = is_quota_or_auth_error(fcode, fmsg)
                 if should_fo and cred_id:
                     mark_credential_issue(cred_id, fmsg or f'fal HTTP {fcode}', is_invalid=is_inv)
@@ -2294,6 +2414,8 @@ def _render_scene_video_with_captions(
                 if cred_id:
                     record_credential_usage(cred_id, units=1)
                 break
+            if rcode == PAID_JOB_PENDING:
+                break  # a paid job may be running: don't start another
             should_fo, is_inv = is_quota_or_auth_error(rcode, rmsg)
             if should_fo and cred_id:
                 mark_credential_issue(cred_id, rmsg or f'Replicate HTTP {rcode}', is_invalid=is_inv)

@@ -62,7 +62,12 @@ class CommentPostPreviewTests(APITestCase):
 
         with mock.patch('apps.comments.meta_comments_service.requests.get', side_effect=fake_get):
             res = self.client.get(f'/api/comments/post-previews/?comment_ids={self.c1.id}')
-        self.assertTrue(res.data['posts']['m1']['missing'])
+            self.assertTrue(res.data['posts']['m1']['missing'])
+            # A read never deletes anything.
+            self.assertTrue(Comment.objects.filter(post_id='m1').exists())
+            self.assertTrue(AutomationRule.objects.filter(pk=rule.pk).exists())
+            cleanup = self.client.post('/api/comments/post-previews/', {'comment_ids': [self.c1.id]}, format='json')
+        self.assertEqual(cleanup.data['removed_posts'], ['m1'])
         self.assertFalse(Comment.objects.filter(post_id='m1').exists())
         self.assertFalse(AutomationRule.objects.filter(pk=rule.pk).exists())
 

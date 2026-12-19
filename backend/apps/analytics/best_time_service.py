@@ -18,6 +18,23 @@ def _safe_zoneinfo(tz_name):
         return ZoneInfo('UTC')
 
 
+def shift_weekly_grid(grid: dict, from_tz: str, to_tz: str) -> dict:
+    """Re-key a {(weekday, hour): score} grid from one timezone to another (this week's offsets)."""
+    from datetime import datetime, timedelta
+    src, dst = _safe_zoneinfo(from_tz), _safe_zoneinfo(to_tz)
+    if str(src) == str(dst) or not grid:
+        return dict(grid)
+    today = dj_tz.now().astimezone(src).date()
+    monday = today - timedelta(days=today.weekday())
+    out = {}
+    for (wd, hr), val in grid.items():
+        local = datetime(monday.year, monday.month, monday.day, int(hr), tzinfo=src) + timedelta(days=int(wd))
+        moved = local.astimezone(dst)
+        key = (moved.weekday(), moved.hour)
+        out[key] = max(out.get(key, 0.0), val)
+    return out
+
+
 def format_hour_12h(hour24: int) -> str:
     h = int(hour24) % 24
     if h == 0:
@@ -174,6 +191,8 @@ def compute_best_times_for_account(account, tz_name=None, include_platform_summa
             if raw_max > 100.0:
                 val = (val / raw_max) * 100.0
             grid[(row.weekday, row.hour)] = round(val, 2)
+        # Stored rows are in the account's timezone; show them in the requested one.
+        grid = shift_weekly_grid(grid, account.timezone or 'UTC', effective_tz)
     else:
         grid, sample_size = _compute_historical_grid(account, tz_name=effective_tz)
         if sample_size > 0:

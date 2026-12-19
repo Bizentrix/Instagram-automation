@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from .models import SocialAccount, OAuthCredential, MetaOAuthSession, ChannelScheduleSlot
 from .serializers import SocialAccountSerializer
+from .redaction import scrub_secrets
 from apps.accounts.models import Organization
 from apps.accounts.permissions import IsWorkspaceAdmin, is_workspace_admin
 from apps.accounts.permissions import resolve_user_organization
@@ -332,6 +333,12 @@ class MetaCallbackView(views.APIView):
                     return None, state_platform, session_id, is_ig_direct, 'OAuth session expired. Please restart connection.'
                 if user_org and user_org.id != sess.organization_id:
                     return None, state_platform, session_id, is_ig_direct, 'OAuth session belongs to a different organization.'
+                # Single use: the first callback claims the session (it has no token yet).
+                # A replayed state, even within the token's 60-day life, is refused.
+                claimed = MetaOAuthSession.objects.filter(pk=sess.pk, user_access_token='').update(
+                    user_access_token='enc::callback-claimed', updated_at=timezone.now())
+                if not claimed:
+                    return None, state_platform, session_id, is_ig_direct, 'This sign-in link was already used. Please restart the connection.'
                 return sess.organization, state_platform, session_id, is_ig_direct, None
         elif state:
             parsed = verify_state(state)
@@ -394,7 +401,7 @@ class MetaCallbackView(views.APIView):
                 if meta_data is None:
                     meta_data = fetch_meta_user_accounts(long_token)
         except Exception as exc:
-            return Response({'success': False, 'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'success': False, 'error': scrub_secrets(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         session_key = session_id or uuid.uuid4().hex
         sanitized_data = _sanitize_meta_data_for_storage(meta_data)
@@ -781,7 +788,7 @@ class LookupInstagramView(views.APIView):
                     'already_connected': p['id'] in active_ids or clean_u.lower() in active_handles,
                 })
             except Exception as exc:
-                errors.append(str(exc))
+                errors.append(scrub_secrets(exc))
 
         return Response({
             'success': len(profiles) > 0,
@@ -1033,7 +1040,7 @@ class SyncAccountView(views.APIView):
             acc = SocialAccount.objects.filter(pk=pk, organization=org).first()
             return Response({
                 'success': False,
-                'error': str(exc),
+                'error': scrub_secrets(exc),
                 'account': SocialAccountSerializer(acc).data if acc else None,
             }, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1123,7 +1130,7 @@ class VerifyAndConnectInstagramView(views.APIView):
             live_profile = lookup_instagram_profile_live(username, ig_business_id=ig_biz_id, access_token=access_token)
         except Exception as exc:
             return Response({
-                'error': str(exc),
+                'error': scrub_secrets(exc),
                 'requires_oauth': not bool(ig_biz_id),
             }, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1185,7 +1192,7 @@ class ConnectBulkView(views.APIView):
                     'platform': 'instagram',
                 })
             except Exception as exc:
-                errors.append(str(exc))
+                errors.append(scrub_secrets(exc))
 
         if not accounts_to_connect:
             return Response({

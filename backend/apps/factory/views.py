@@ -189,10 +189,10 @@ class PipelineItemDetailView(views.APIView):
                 return Response({'error': 'Invalid pipeline status.'}, status=status.HTTP_400_BAD_REQUEST)
             item.status = st
         if 'background_audio_path' in d:
-            bg = str(d.get('background_audio_path') or '').strip()
-            if bg and (not bg.startswith(('audio/', 'content_library/')) or '..' in bg or '\\' in bg):
-                return Response({'error': 'Invalid background audio path.'}, status=status.HTTP_400_BAD_REQUEST)
-            item.background_audio_path = bg[:500]
+            bg, bg_err = _validate_background_audio_path(item.organization, d.get('background_audio_path'))
+            if bg_err:
+                return Response({'error': bg_err}, status=status.HTTP_400_BAD_REQUEST)
+            item.background_audio_path = bg
         for field in ('title', 'body_script', 'caption'):
             if field in d:
                 setattr(item, field, d[field])
@@ -291,7 +291,10 @@ class PipelineEditVideoView(views.APIView):
         if isinstance(request.data.get('edit_options'), dict):
             item.edit_options = {**(item.edit_options or {}), **request.data['edit_options']}
         if 'background_audio_path' in request.data:
-            item.background_audio_path = str(request.data.get('background_audio_path') or '')
+            bg, bg_err = _validate_background_audio_path(org, request.data.get('background_audio_path'))
+            if bg_err:
+                return Response({'error': bg_err}, status=status.HTTP_400_BAD_REQUEST)
+            item.background_audio_path = bg
         item.edit_job_status = 'queued'
         item.edit_job_error = ''
         item.save(update_fields=['edit_options', 'background_audio_path', 'edit_job_status', 'edit_job_error', 'updated_at'])
@@ -591,7 +594,8 @@ class ProviderAccountsView(views.APIView):
 
     def get(self, request):
         org = resolve_user_organization(request.user)
-        refresh = parse_bool(request.query_params.get('refresh'), default=False)
+        # Live re-checks call every provider with the stored keys: admins only.
+        refresh = parse_bool(request.query_params.get('refresh'), default=False) and is_workspace_admin(request.user)
         return Response(get_pool_summary(org, refresh_stale=refresh))
 
     def post(self, request):
@@ -673,6 +677,9 @@ class ProviderAccountRefreshView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
+        if not is_workspace_admin(request.user):
+            return Response({'error': 'Only workspace admins can refresh provider accounts.'},
+                            status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         if pk == 0:
             for c in ProviderCredential.objects.filter(organization=org):
@@ -741,8 +748,56 @@ class VideoSeriesDetailView(views.APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+_AUDIO_KEY_RE = None
+
+
+def _validate_background_audio_path(org, raw) -> tuple[str, str]:
+    """Return (clean_path, error). Only this workspace's files are allowed:
+    content_library/ files must be one of its MediaAssets; audio/ files must be an
+    unguessable upload key (audio/<32 hex>.<ext>) as issued by the audio upload API."""
+    import re
+    global _AUDIO_KEY_RE
+    bg = str(raw or '').strip()
+    if not bg:
+        return '', ''
+    if '..' in bg or '\\' in bg or bg.startswith('/'):
+        return '', 'Invalid background audio path.'
+    if bg.startswith('content_library/'):
+        if not MediaAsset.objects.filter(organization=org, file=bg).exists():
+            return '', 'That audio file is not in your workspace library.'
+        return bg[:500], ''
+    if bg.startswith('audio/'):
+        _AUDIO_KEY_RE = _AUDIO_KEY_RE or re.compile(r'^audio/[0-9a-f]{32}(?:_[A-Za-z0-9]{7})?\.(mp3|m4a|aac|wav|ogg)$')
+        if not _AUDIO_KEY_RE.match(bg):
+            return '', 'Invalid background audio path.'
+        return bg[:500], ''
+    return '', 'Invalid background audio path.'
+
+
+ACTIVE_RENDER_STATUSES = ('queued', 'scripting', 'voicing', 'rendering_scenes', 'assembling')
+RENDER_HEARTBEAT_SECONDS = 60
+# A render whose heartbeat stopped this long ago belongs to a process that died.
+RENDER_STALE_AFTER_MINUTES = 10
+
+
+def _render_heartbeat(job_id: int, stop: threading.Event):
+    """Touch updated_at while a render runs, so the stale-render reaper only reaps dead ones."""
+    from django.utils import timezone
+    while not stop.wait(RENDER_HEARTBEAT_SECONDS):
+        try:
+            VideoRenderJob.objects.filter(pk=job_id, status__in=ACTIVE_RENDER_STATUSES).update(
+                updated_at=timezone.now())
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            close_old_connections()
+
+
 def _execute_video_render_job(job_id: int):
     close_old_connections()
+    stop = threading.Event()
+    beat = threading.Thread(target=_render_heartbeat, args=(job_id, stop), daemon=True)
+    beat.start()
     try:
         job = VideoRenderJob.objects.select_related('organization', 'created_by', 'pipeline_item').get(pk=job_id)
         generate_60s_reel_job(job)
@@ -753,6 +808,7 @@ def _execute_video_render_job(job_id: int):
             step_label='Render failed',
         )
     finally:
+        stop.set()
         close_old_connections()
 
 
@@ -766,8 +822,8 @@ class ProVideoListCreateView(views.APIView):
         org = resolve_user_organization(request.user)
         VideoRenderJob.objects.filter(
             organization=org,
-            status__in=('queued', 'scripting', 'voicing', 'rendering_scenes', 'assembling'),
-            updated_at__lt=timezone.now() - timedelta(minutes=20),
+            status__in=ACTIVE_RENDER_STATUSES,
+            updated_at__lt=timezone.now() - timedelta(minutes=RENDER_STALE_AFTER_MINUTES),
         ).update(status='failed', error='Render interrupted by server restart. Please retry.', step_label='Render interrupted')
         jobs = VideoRenderJob.objects.filter(organization=org).select_related('output_media')[:20]
         return Response({'jobs': VideoRenderJobSerializer(jobs, many=True, context={'request': request}).data})
@@ -785,6 +841,19 @@ class ProVideoListCreateView(views.APIView):
         if not topic:
             return Response({'error': 'Enter a topic or prompt for your 60-second Reel.'},
                             status=status.HTTP_400_BAD_REQUEST)
+
+        from datetime import timedelta
+        from django.utils import timezone
+        max_renders = int(getattr(settings, 'FACTORY_MAX_CONCURRENT_RENDERS', 2) or 2)
+        running = VideoRenderJob.objects.filter(
+            organization=org,
+            status__in=ACTIVE_RENDER_STATUSES,
+            updated_at__gte=timezone.now() - timedelta(minutes=RENDER_STALE_AFTER_MINUTES),
+        ).count()
+        if running >= max_renders:
+            return Response({'error': f'{running} Reel(s) are already rendering. Wait for one to finish '
+                                      f'(limit {max_renders} at a time per workspace).'},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         provider = (d.get('provider') or 'auto').strip()
         if provider not in ('auto', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):

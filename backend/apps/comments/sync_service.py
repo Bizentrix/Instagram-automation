@@ -1,6 +1,9 @@
 import logging
 
+from django.db import IntegrityError, transaction
+
 from apps.accounts.models import BrandVoiceSettings
+from apps.accounts.scoping import unscoped
 from apps.ai_assistant.gemini_service import (
     GeminiConfigError,
     GeminiRateLimitError,
@@ -85,7 +88,27 @@ def ingest_incoming_comment(account, event: dict, *, generate_pending_draft: boo
     sentiment = classify_sentiment_safely(text)
     is_hidden = bool(event.get('is_hidden', False))
 
-    comment = Comment.objects.create(
+    try:
+        with transaction.atomic():
+            comment = _create_comment_row(account, event, cid, content_post, post_ext_id, post_title, text, sentiment, is_hidden)
+    except IntegrityError:
+        # Webhook, poller and scheduled sync can ingest the same Meta comment at once:
+        # the loser just returns the row the winner created.
+        winner = Comment._base_manager.filter(platform_comment_id=cid).first()
+        if winner:
+            return winner, False, []
+        raise
+
+    # Workspace automation is system work: evaluate org-wide ("All channels") rules too,
+    # even when the sync was triggered by a member with a restricted account scope.
+    with unscoped():
+        logs = evaluate_automation_rules_for_comment(comment)
+    comment.refresh_from_db()
+    return _after_ingest(account, comment, logs, generate_pending_draft)
+
+
+def _create_comment_row(account, event, cid, content_post, post_ext_id, post_title, text, sentiment, is_hidden):
+    return Comment.objects.create(
         organization=account.organization,
         social_account=account,
         content_post=content_post,
@@ -102,9 +125,8 @@ def ingest_incoming_comment(account, event: dict, *, generate_pending_draft: boo
         external_created_at=event.get('external_created_at'),
     )
 
-    logs = evaluate_automation_rules_for_comment(comment)
-    comment.refresh_from_db()
 
+def _after_ingest(account, comment, logs, generate_pending_draft):
     if generate_pending_draft and comment.status == 'unread' and comment.sentiment != 'spam':
         try:
             bvs = get_org_brand_voice_dict(account.organization)

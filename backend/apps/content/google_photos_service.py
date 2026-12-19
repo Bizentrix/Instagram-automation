@@ -5,6 +5,7 @@ from Google Photos (`https://photospicker.googleapis.com/v1`).
 from __future__ import annotations
 
 import hashlib
+import json
 import hmac
 import html as _html
 import logging
@@ -457,6 +458,10 @@ def callback_html_response(ok: bool, message: str = '', email: str = '') -> str:
     safe_email = _html.escape(email or '')
     status_js = 'true' if ok else 'false'
     redirect_to = '/factory?google_photos=connected' if ok else '/factory?google_photos=error'
+    msg_payload = json.dumps({'type': 'socialsync:google-photos-oauth', 'ok': bool(ok), 'error': '' if ok else (message or '')[:200]})
+    msg_payload = msg_payload.replace('<', '\\u003c')
+    frontend_origin = (getattr(settings, 'FRONTEND_URL', '') or '').rstrip('/')
+    target_origin = json.dumps(frontend_origin or '*')
     return f"""<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>Google Photos Connection</title></head>
@@ -467,7 +472,8 @@ def callback_html_response(ok: bool, message: str = '', email: str = '') -> str:
   <script>
     try {{
       if (window.opener) {{
-        window.opener.postMessage({{ type: 'socialsync:google-photos-oauth', ok: {status_js}, email: '{safe_email}', error: '{safe_msg}' }}, '*');
+        // No email/PII in the message: the opener re-reads status from the API itself.
+        window.opener.postMessage({msg_payload}, {target_origin});
         setTimeout(function() {{ window.close(); }}, 400);
       }} else {{
         window.location.replace('{redirect_to}');

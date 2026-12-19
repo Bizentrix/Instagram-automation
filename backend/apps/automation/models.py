@@ -132,6 +132,7 @@ class DMFlowRun(models.Model):
     dm_sent_at = models.DateTimeField(null=True, blank=True)
     clicked_at = models.DateTimeField(null=True, blank=True)
     link_sent_at = models.DateTimeField(null=True, blank=True)
+    file_sent_at = models.DateTimeField(null=True, blank=True)  # 'Send me the file' delivered once
     link_opened_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

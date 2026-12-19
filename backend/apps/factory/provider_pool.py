@@ -58,18 +58,91 @@ def _is_testing() -> bool:
     return bool(getattr(settings, 'TESTING', False) or ('test' in sys.argv))
 
 
+# Network failures say nothing about the key; "Max retries exceeded" used to match 'exceeded'.
+_NETWORK_ERROR_TOKENS = (
+    'max retries exceeded',
+    'connection aborted',
+    'connection refused',
+    'connection reset',
+    'name or service not known',
+    'temporary failure in name resolution',
+    'read timed out',
+    'connect timeout',
+    'timed out',
+    'ssl',
+)
+# Quota messages that some providers (ElevenLabs) send with HTTP 401.
+_QUOTA_ON_401_TOKENS = ('quota_exceeded', 'quota exceeded', 'character limit', 'credits')
+
+
 def is_quota_or_auth_error(status_code: int | None = None, message: str = '') -> tuple[bool, bool]:
     """Return (should_failover, is_permanent_auth_invalid)."""
+    low = (message or '').lower()
     if status_code == 401:
+        if any(tok in low for tok in _QUOTA_ON_401_TOKENS):
+            return True, False  # out of credits, not a bad key
         return True, True
     if status_code in (402, 403, 429):
         return True, False
-    low = (message or '').lower()
-    if 'unauthorized' in low or 'invalid token' in low or 'invalid api key' in low or '401' in low:
+    if status_code is None and any(tok in low for tok in _NETWORK_ERROR_TOKENS):
+        return False, False
+    if any(tok in low for tok in _QUOTA_ON_401_TOKENS) or 'quota' in low:
+        return True, False
+    if 'unauthorized' in low or 'invalid token' in low or 'invalid api key' in low or 'api key not valid' in low:
         return True, True
     if any(tok in low for tok in _QUOTA_TOKENS):
         return True, False
     return False, False
+
+
+_COOLDOWN_HOURS = {'elevenlabs': 12}
+
+
+def _reset_usage_window(c, today) -> bool:
+    """Reset a credential's usage counter when its window rolls over. Returns True if changed.
+
+    Hugging Face GPU time and per-day API counters reset daily; ElevenLabs characters
+    reset monthly (the live count is refreshed from the API anyway).
+    """
+    last = c.usage_reset_date
+    if last == today:
+        return False
+    if c.provider == 'elevenlabs' and last and (last.year, last.month) == (today.year, today.month):
+        return False
+    c.gpu_seconds_used_today = 0
+    c.usage_reset_date = today
+    if c.status == 'cooldown' and (c.cooldown_until is None or c.provider == 'huggingface'):
+        c.status = 'active'
+        c.cooldown_until = None
+        c.last_error = ''
+    return True
+
+
+def _start_cooldown(c, reason: str, now=None) -> None:
+    now = now or timezone.now()
+    c.status = 'cooldown'
+    c.cooldown_until = now + timedelta(hours=_COOLDOWN_HOURS.get(c.provider, 6))
+    c.last_error = reason[:400]
+
+
+def _platform_keys_allowed(org) -> bool:
+    """Paid platform `.env` keys are only for workspaces the operator lists.
+
+    PLATFORM_AI_KEYS_ORG_IDS: comma-separated organization IDs or slugs. When unset,
+    only the platform's own (first) workspace may use them; other workspaces must
+    link their own accounts.
+    """
+    if not org:
+        return False
+    raw = str(getattr(settings, 'PLATFORM_AI_KEYS_ORG_IDS', '') or '').strip()
+    if raw:
+        allowed = {x.strip().lower() for x in raw.split(',') if x.strip()}
+        return str(org.pk) in allowed or (getattr(org, 'slug', '') or '').lower() in allowed
+    first_id = type(org).objects.order_by('pk').values_list('pk', flat=True).first()
+    return org.pk == first_id
+
+
+_PAID_PLATFORM_PROVIDERS = ('anthropic', 'gemini', 'elevenlabs', 'fal_ai', 'replicate')
 
 
 def verify_huggingface_token(raw_token: str) -> dict:
@@ -240,31 +313,36 @@ def verify_stock_token(provider: str, raw_token: str) -> dict:
                 return {'valid': False, 'error': 'Invalid Pixabay API key.'}
             return {'valid': True, 'username': 'Pixabay Video API', 'plan_tier': 'free_hd', 'daily_gpu_quota_sec': 5000}
     except Exception as exc:
-        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 500}
+        from apps.social_accounts.redaction import scrub_secrets
+        return {'valid': True, 'warning': scrub_secrets(exc)[:160], 'daily_gpu_quota_sec': 500}
     return {'valid': True, 'plan_tier': 'free', 'daily_gpu_quota_sec': 500}
 
 
 def verify_anthropic_token(raw_token: str) -> dict:
-    """Validate an Anthropic Claude `sk-ant-...` API key cleanly via `/v1/models`."""
+    """Validate an Anthropic Claude `sk-ant-...` key against a current model (free retrieve call)."""
     token = (raw_token or '').strip()
     if not token:
         return {'valid': False, 'error': 'Empty Claude API key.'}
     if _is_testing():
-        return {'valid': True, 'username': 'Claude Sonnet 4', 'plan_tier': 'api', 'daily_gpu_quota_sec': 500}
+        return {'valid': True, 'username': 'Claude Sonnet 5.5', 'plan_tier': 'api', 'daily_gpu_quota_sec': 500}
+    from .reel_generator import CLAUDE_STORYBOARD_MODELS
+    headers = {'x-api-key': token, 'anthropic-version': '2023-06-01'}
     try:
-        r = requests.get(
-            'https://api.anthropic.com/v1/models',
-            headers={'x-api-key': token, 'anthropic-version': '2023-06-01'},
-            timeout=10,
-        )
-        if r.status_code == 401:
-            return {'valid': False, 'status_code': 401, 'error': 'Invalid Anthropic Claude API key.'}
-        if r.status_code in (402, 429):
-            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 500, 'quota_exhausted': True}
-        if r.status_code == 200:
-            models = [m.get('id') for m in ((r.json() or {}).get('data') or []) if isinstance(m, dict)]
-            top_m = next((m for m in models if 'sonnet' in (m or '')), models[0] if models else 'Claude API')
-            return {'valid': True, 'username': str(top_m)[:60], 'plan_tier': 'claude_api', 'daily_gpu_quota_sec': 500}
+        saw_404 = False
+        for model_id in CLAUDE_STORYBOARD_MODELS:
+            r = requests.get(f'https://api.anthropic.com/v1/models/{model_id}', headers=headers, timeout=10)
+            if r.status_code == 401:
+                return {'valid': False, 'status_code': 401, 'error': 'Invalid Anthropic Claude API key.'}
+            if r.status_code in (402, 429):
+                return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 500, 'quota_exhausted': True}
+            if r.status_code == 200:
+                name = (r.json() or {}).get('display_name') or model_id
+                return {'valid': True, 'username': str(name)[:60], 'plan_tier': 'claude_api', 'daily_gpu_quota_sec': 500}
+            if r.status_code == 404:
+                saw_404 = True
+        if saw_404:
+            return {'valid': False, 'status_code': 404,
+                    'error': 'This key cannot use any current Claude model (Sonnet/Haiku/Opus 5.5).'}
     except Exception as exc:
         return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 500}
     return {'valid': True, 'username': 'Claude API', 'plan_tier': 'claude_api', 'daily_gpu_quota_sec': 500}
@@ -316,11 +394,9 @@ def refresh_credential_status(cred: ProviderCredential, *, save: bool = True) ->
     """Refresh live provider account metadata, reset daily HF window if needed, and recover expired cooldowns."""
     now = timezone.now()
     today = now.date()
-    if cred.provider == 'huggingface' and cred.usage_reset_date != today:
-        cred.gpu_seconds_used_today = 0
-        cred.usage_reset_date = today
+    _reset_usage_window(cred, today)
 
-    if cred.status == 'cooldown' and cred.cooldown_until and cred.cooldown_until <= now:
+    if cred.status == 'cooldown' and (cred.cooldown_until is None or cred.cooldown_until <= now):
         cred.status = 'active'
         cred.cooldown_until = None
         cred.last_error = ''
@@ -343,11 +419,9 @@ def refresh_credential_status(cred: ProviderCredential, *, save: bool = True) ->
             if info.get('billing_credits_usd') is not None:
                 cred.billing_credits_usd = info['billing_credits_usd']
             if info.get('quota_exhausted'):
-                cred.status = 'cooldown'
-                cred.last_error = 'Credits depleted — add another account or top up credits.'
+                _start_cooldown(cred, 'Credits depleted — add another account or top up credits.', now)
             elif cred.provider == 'elevenlabs' and cred.gpu_seconds_used_today >= cred.daily_gpu_quota_sec:
-                cred.status = 'cooldown'
-                cred.last_error = 'ElevenLabs monthly character quota reached — auto-failing over.'
+                _start_cooldown(cred, 'ElevenLabs monthly character quota reached — auto-failing over.', now)
             elif cred.status == 'invalid':
                 cred.status = 'active'
                 cred.last_error = ''
@@ -470,21 +544,17 @@ def get_provider_candidates(org, provider: str) -> list[tuple[int | None, str, s
     sync_legacy_credentials(org, check_remote=False)
     now = timezone.now()
     today = now.date()
-    creds = list(ProviderCredential.objects.filter(organization=org, provider=provider, is_active=True))
+    all_creds = list(ProviderCredential.objects.filter(organization=org, provider=provider))
+    # Every linked token, whatever its state: a disabled, invalid or cooling key must not
+    # come back through the legacy/.env fallback below.
+    known_tokens: set[str] = {t for t in (c.get_token() for c in all_creds) if t}
+    creds = [c for c in all_creds if c.is_active]
 
     ready: list[tuple[int, int, int | None, str, str]] = []
     seen_tokens: set[str] = set()
     for c in creds:
-        dirty = False
-        if c.provider == 'huggingface' and c.usage_reset_date != today:
-            c.gpu_seconds_used_today = 0
-            c.usage_reset_date = today
-            if c.status == 'cooldown':
-                c.status = 'active'
-                c.cooldown_until = None
-                c.last_error = ''
-            dirty = True
-        elif c.status == 'cooldown' and c.cooldown_until and c.cooldown_until <= now:
+        dirty = _reset_usage_window(c, today)
+        if c.status == 'cooldown' and (c.cooldown_until is None or c.cooldown_until <= now):
             c.status = 'active'
             c.cooldown_until = None
             c.last_error = ''
@@ -518,7 +588,9 @@ def get_provider_candidates(org, provider: str) -> list[tuple[int | None, str, s
         'pixabay': str(getattr(settings, 'PIXABAY_API_KEY', '') or '').strip(),
     }
     fallback_tok = env_map.get(provider, '')
-    if fallback_tok and fallback_tok not in seen_tokens:
+    if provider in _PAID_PLATFORM_PROVIDERS and not _platform_keys_allowed(org):
+        fallback_tok = ''
+    if fallback_tok and fallback_tok not in known_tokens:
         out.append((None, fallback_tok, f'env_{provider}'))
     return out
 
@@ -538,9 +610,7 @@ def record_credential_usage(cred_id: int | None, gpu_sec: int = HF_AVG_SCENE_GPU
             if not cred:
                 return
             today = timezone.now().date()
-            if cred.provider == 'huggingface' and cred.usage_reset_date != today:
-                cred.gpu_seconds_used_today = 0
-                cred.usage_reset_date = today
+            _reset_usage_window(cred, today)
             delta = max(1, int(units if units is not None else gpu_sec))
             cred.gpu_seconds_used_today = int(cred.gpu_seconds_used_today or 0) + delta
             cred.scenes_generated = int(cred.scenes_generated or 0) + 1
@@ -598,16 +668,8 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
     active_gemini = 0
 
     for c in creds:
-        dirty = False
-        if c.provider == 'huggingface' and c.usage_reset_date != today:
-            c.gpu_seconds_used_today = 0
-            c.usage_reset_date = today
-            if c.status == 'cooldown':
-                c.status = 'active'
-                c.cooldown_until = None
-                c.last_error = ''
-            dirty = True
-        elif c.status == 'cooldown' and c.cooldown_until and c.cooldown_until <= now:
+        dirty = _reset_usage_window(c, today)
+        if c.status == 'cooldown' and (c.cooldown_until is None or c.cooldown_until <= now):
             c.status = 'active'
             c.cooldown_until = None
             c.last_error = ''
@@ -694,3 +756,28 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'unstoppable_fallback': 'Dark UI Explainer + Pexels/Pixabay HD + Pollinations Sana',
         },
     }
+
+
+def gemini_candidates(org, env_configured=None) -> list[tuple[int | None, str | None, str]]:
+    """Pooled Gemini keys first; the platform `.env` key only for workspaces allowed to use it.
+
+    `env_configured` is the caller's own `_gemini_configured` (so tests can patch it per module).
+    The env key is returned as `(None, None, 'env_gemini')`: use the platform client for it.
+    """
+    cands = [c for c in (get_provider_candidates(org, 'gemini') if org else []) if c[0] is not None]
+    if cands:
+        return cands
+    if env_configured is None:
+        from apps.ai_assistant.gemini_service import _gemini_configured as env_configured
+    if env_configured() and (org is None or _platform_keys_allowed(org)):
+        return [(None, None, 'env_gemini')]
+    return []
+
+
+def gemini_client_for(token: str | None):
+    """A google-genai client for a pooled key, or the platform client when token is None."""
+    if token:
+        from google import genai as _genai
+        return _genai.Client(api_key=token)
+    from apps.ai_assistant.gemini_service import get_gemini_client
+    return get_gemini_client()

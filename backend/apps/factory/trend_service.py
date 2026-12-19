@@ -178,7 +178,9 @@ def _fetch_hacker_news(limit: int = 20) -> list[dict]:
 
 def _fetch_rss_category(url: str, category: str) -> list[dict]:
     try:
-        resp = requests.get(url, timeout=10, headers={'User-Agent': rss_sources.UA})
+        # Feed URLs can come from a workspace's BrandKit: fetch them SSRF-safely
+        # (public hosts only, every redirect re-checked, size capped).
+        resp = rss_sources._safe_get(url, timeout=10, max_bytes=5 * 1024 * 1024)
         if resp.status_code != 200 or not resp.content:
             return []
         feed_title, parsed = rss_sources.parse_feed(resp.content, url)

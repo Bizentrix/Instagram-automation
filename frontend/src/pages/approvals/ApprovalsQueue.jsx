@@ -49,8 +49,15 @@ export default function ApprovalsQueue() {
   const handleApprove = async (postId, dispatchNow = false) => {
     setBusyId(postId);
     try {
-      await factoryService.approvePost(postId, dispatchNow);
-      showToast(dispatchNow ? 'Approved & dispatched live.' : 'Approved & SHA-256 locked for its scheduled slot.', 'success');
+      const res = await factoryService.approvePost(postId, dispatchNow);
+      const failed = dispatchNow ? (res?.results || []).find((r) => !r.success && !r.deferred) : null;
+      if (failed) {
+        showToast(`Approved, but publishing failed: ${failed.error || 'unknown error'}`, 'error');
+      } else if (dispatchNow && !(res?.results || []).some((r) => r.success)) {
+        showToast('Approved, but nothing was published yet (deferred by safety rules or no targets).', 'warning');
+      } else {
+        showToast(dispatchNow ? 'Approved & dispatched live.' : 'Approved & SHA-256 locked for its scheduled slot.', 'success');
+      }
       await load(filter);
       if (refreshSummary) refreshSummary();
     } catch (e) {

@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 import uuid
 
@@ -14,6 +15,8 @@ from .models import PublishingHistory, ScheduledJob, ScheduledPost
 
 # A publish (Reel upload + container polling) can legitimately take several minutes.
 RUNNING_JOB_STALE_AFTER = timedelta(minutes=30)
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve_notification_recipient(organization, post=None):
@@ -38,9 +41,9 @@ def _sync_parent_statuses(scheduled_post, post):
                 scheduled_post.status = 'completed' if has_auto else 'reminder_sent'
             elif any(s == 'queued' or s == 'running' for s in job_statuses):
                 scheduled_post.status = 'queued' if 'running' not in job_statuses else 'publishing'
-            elif any(s in ('completed', 'reminder_sent') for s in job_statuses):
-                scheduled_post.status = 'completed'
             else:
+                # Some channels published and some failed: report it as failed so the
+                # failed channels get attention (and a retry) instead of hiding as 'completed'.
                 scheduled_post.status = 'failed'
             scheduled_post.save(update_fields=['status', 'updated_at'])
 
@@ -93,6 +96,13 @@ def _ensure_jobs_for_schedule(schedule: ScheduledPost):
 
             job = ScheduledJob.objects.filter(scheduled_post=locked_sched, account=account).first()
             if not job:
+                # idempotency_key is unique on ScheduledJob; an earlier schedule of the same
+                # post may already hold the target's key (e.g. "approve & post now").
+                job_key = target.idempotency_key
+                if ScheduledJob._base_manager.filter(idempotency_key=job_key).exists():
+                    job_key = f"{target.idempotency_key}:s{locked_sched.pk}"[:128]
+                    if ScheduledJob._base_manager.filter(idempotency_key=job_key).exists():
+                        job_key = f"job-{post.id}-{account.id}-{uuid.uuid4().hex[:10]}"
                 job = ScheduledJob.objects.create(
                     organization=locked_sched.organization or post.organization,
                     post=post,
@@ -102,10 +112,40 @@ def _ensure_jobs_for_schedule(schedule: ScheduledPost):
                     scheduled_at=locked_sched.scheduled_time,
                     timezone=locked_sched.timezone or 'UTC',
                     status='queued',
-                    idempotency_key=target.idempotency_key,
+                    idempotency_key=job_key,
                 )
             jobs.append(job)
     return jobs
+
+
+def requeue_failed_for_post(post) -> int:
+    """Put a post's failed jobs/targets back in the queue (e.g. after a fresh approval).
+
+    Published targets and completed jobs are left alone. Returns the number of jobs requeued.
+    """
+    if not post:
+        return 0
+    failed_jobs = ScheduledJob._base_manager.filter(post=post, status='failed').exclude(
+        scheduled_post__status='cancelled')
+    count = 0
+    for job in failed_jobs.select_related('post_target', 'scheduled_post'):
+        job.status = 'queued'
+        job.attempts = 0
+        job.next_retry_at = None
+        job.last_error = ''
+        job.save(update_fields=['status', 'attempts', 'next_retry_at', 'last_error', 'updated_at'])
+        count += 1
+        if job.post_target_id and job.post_target.status == 'failed':
+            job.post_target.status = 'queued'
+            job.post_target.error_message = ''
+            job.post_target.container_id = ''
+            job.post_target.save(update_fields=['status', 'error_message', 'container_id', 'updated_at'])
+        if job.scheduled_post_id and job.scheduled_post.status == 'failed':
+            job.scheduled_post.status = 'queued'
+            job.scheduled_post.save(update_fields=['status', 'updated_at'])
+    PostTarget.objects.filter(post=post, status='failed').update(
+        status='queued', error_message='', container_id='', updated_at=timezone.now())
+    return count
 
 
 def execute_scheduled_job(
@@ -115,6 +155,7 @@ def execute_scheduled_job(
     backoff_base_seconds: int = 60,
     poll_delays=None,
     retry_delays=None,
+    manual_now: bool = False,
 ) -> dict:
     """
     Execute a single ScheduledJob with idempotency protection, Meta API publishing,
@@ -164,7 +205,12 @@ def execute_scheduled_job(
         return {'success': False, 'job_id': job.id, 'error': job.last_error}
 
     from apps.content.approval_service import check_publish_guardrails
-    is_manual_now = bool(schedule and schedule.dispatch_type == 'now' and (not post or post.status != 'pending_approval'))
+    # `manual_now` is a one-off flag for a user-initiated "share now"; it is never persisted,
+    # so later automatic retries of the same schedule still get the full guardrails.
+    is_manual_now = bool(
+        (manual_now or (schedule and schedule.dispatch_type == 'now'))
+        and (not post or post.status != 'pending_approval')
+    )
     allowed, block_reason, defer_dt = check_publish_guardrails(
         post,
         account,
@@ -293,7 +339,9 @@ def execute_scheduled_job(
 
         if retryable and job.attempts < job.max_attempts:
             delay_sec = max(1, int(backoff_base_seconds)) * (2 ** max(0, job.attempts - 1))
-            job.next_retry_at = now + timedelta(seconds=delay_sec)
+            # Measure from after the publish attempt: `now` is from before it and the
+            # attempt itself can take minutes, which would make the retry fire at once.
+            job.next_retry_at = timezone.now() + timedelta(seconds=delay_sec)
             job.status = 'queued'
             job.save(update_fields=['status', 'next_retry_at', 'last_error', 'updated_at'])
 
@@ -362,7 +410,7 @@ def execute_scheduled_job(
         }
 
 
-def execute_scheduled_dispatch(schedule: ScheduledPost, media_url: str = '') -> list[dict]:
+def execute_scheduled_dispatch(schedule: ScheduledPost, media_url: str = '', *, manual_now: bool = False) -> list[dict]:
     """Execute all target jobs attached to a ScheduledPost immediately."""
     if not schedule or schedule.status in ('completed', 'reminder_sent', 'cancelled'):
         return []
@@ -373,7 +421,7 @@ def execute_scheduled_dispatch(schedule: ScheduledPost, media_url: str = '') -> 
     jobs = _ensure_jobs_for_schedule(schedule)
     results = []
     for job in jobs:
-        results.append(execute_scheduled_job(job, media_url=media_url))
+        results.append(execute_scheduled_job(job, media_url=media_url, manual_now=manual_now))
 
     schedule.refresh_from_db()
     return results
@@ -387,6 +435,10 @@ def publish_scheduled_post_task(self, scheduled_post_id):
             return f"Schedule {scheduled_post_id} not found."
         if schedule.status in ('completed', 'reminder_sent', 'cancelled'):
             return f"Schedule {scheduled_post_id} already finalized ({schedule.status})."
+        # A stale Celery ETA from before a reschedule must not publish early; the
+        # minute sweep (process_due_scheduled_jobs_task) publishes it at the new time.
+        if schedule.scheduled_time and schedule.scheduled_time > timezone.now() + timedelta(minutes=1):
+            return f"Schedule {scheduled_post_id} was rescheduled to {schedule.scheduled_time.isoformat()}; skipping stale ETA."
         execute_scheduled_dispatch(schedule)
         return f"Schedule {scheduled_post_id} processed ({schedule.status})."
     except Exception as exc:
@@ -413,15 +465,19 @@ def process_due_scheduled_jobs_task():
         .prefetch_related('social_accounts')
     )
     for sched in legacy_schedules:
-        if not sched.jobs.exists():
-            _ensure_jobs_for_schedule(sched)
+        try:
+            if not sched.jobs.exists():
+                _ensure_jobs_for_schedule(sched)
+        except Exception:
+            logger.exception('Could not backfill jobs for schedule %s', sched.pk)
 
+    stale_before = now - RUNNING_JOB_STALE_AFTER
     due_jobs = list(
-        ScheduledJob.objects.filter(
-            status='queued',
-            scheduled_at__lte=now,
+        ScheduledJob.objects.filter(scheduled_at__lte=now)
+        .filter(
+            (Q(status='queued') & (Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now)))
+            | Q(status='running', updated_at__lt=stale_before)
         )
-        .filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
         .select_related('organization', 'post', 'account', 'post_target', 'scheduled_post')
         .order_by('scheduled_at', 'id')
     )
@@ -429,7 +485,18 @@ def process_due_scheduled_jobs_task():
     summary = {'processed': 0, 'succeeded': 0, 'retrying': 0, 'failed': 0}
     for job in due_jobs:
         summary['processed'] += 1
-        res = execute_scheduled_job(job)
+        try:
+            res = execute_scheduled_job(job)
+        except Exception as exc:
+            # One bad job must not abort the rest of the tick.
+            logger.exception('Scheduled job %s crashed during the minute sweep', job.pk)
+            try:
+                ScheduledJob._base_manager.filter(pk=job.pk, status__in=('queued', 'running')).update(
+                    status='failed', last_error=str(exc)[:1000], updated_at=timezone.now())
+            except Exception:
+                logger.exception('Could not mark scheduled job %s failed', job.pk)
+            summary['failed'] += 1
+            continue
         if res.get('success'):
             summary['succeeded'] += 1
         elif res.get('retrying'):

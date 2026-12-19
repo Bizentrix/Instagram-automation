@@ -225,6 +225,10 @@ class AdminUserDetailView(views.APIView):
                 user.set_password(password)
             user.is_active = new_active
             user.save()
+            if password or not new_active:
+                # An admin password reset or deactivation must end existing sessions.
+                from .views import _revoke_refresh_tokens
+                _revoke_refresh_tokens(user)
             if new_role != member.role:
                 member.role = new_role
                 member.save(update_fields=['role'])

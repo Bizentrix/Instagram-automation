@@ -67,10 +67,22 @@ def _compute_assistant_metrics(org):
     }
 
 
+class SuggestionAlreadyHandled(ValueError):
+    """The suggestion was already sent/rejected or is being sent by another request."""
+
+
 def _dispatch_suggestion_reply(suggestion: AIReplySuggestion, user, override_text: str = ''):
     final_text = (override_text or suggestion.edited_text or suggestion.suggested_text or '').strip()
     if not final_text:
         raise ValueError('Reply text cannot be empty.')
+
+    # Atomically claim the suggestion so a double-click or a concurrent "Approve all"
+    # can never post the same public reply twice.
+    claimed = AIReplySuggestion.objects.filter(
+        pk=suggestion.pk, status__in=('pending', 'failed'),
+    ).update(status='sending', updated_at=timezone.now())
+    if not claimed:
+        raise SuggestionAlreadyHandled('This reply was already sent, rejected, or is being sent right now.')
 
     comment = suggestion.comment
     account = suggestion.account or comment.social_account
@@ -80,7 +92,12 @@ def _dispatch_suggestion_reply(suggestion: AIReplySuggestion, user, override_tex
             comment.platform_comment_id,
             final_text,
         )
-    except MetaCommentGraphError as exc:
+    except Exception as exc:
+        if not isinstance(exc, MetaCommentGraphError):
+            AIReplySuggestion.objects.filter(pk=suggestion.pk, status='sending').update(
+                status='failed', error_message=str(exc)[:500], updated_at=timezone.now(),
+            )
+            raise
         suggestion.status = 'failed'
         suggestion.error_message = exc.message
         suggestion.reviewed_by = user
@@ -404,6 +421,30 @@ class CommentPostPreviewsView(views.APIView):
             out[pid] = {'id': pid, **preview}
         return Response({'posts': out})
 
+    def post(self, request):
+        """POST {comment_ids: [...]} -> for posts a GET reported missing, re-check with Meta and,
+        if they are really gone, remove their comments and Auto DM flows."""
+        from .meta_comments_service import get_post_preview
+        org = resolve_user_organization(request.user)
+        raw = request.data.get('comment_ids') or []
+        if isinstance(raw, str):
+            raw = raw.split(',')
+        ids = [int(x) for x in raw if str(x).strip().isdigit()][:60]
+        removed = []
+        seen = set()
+        for c in Comment.objects.filter(organization=org, pk__in=ids).select_related('social_account'):
+            pid = str(c.post_id or '')
+            if not pid or pid in seen:
+                continue
+            seen.add(pid)
+            cached = get_post_preview(c.social_account, pid)
+            if not cached.get('missing'):
+                continue  # only posts already reported missing
+            fresh = get_post_preview(c.social_account, pid, cleanup=True, use_cache=False)
+            if fresh.get('missing'):
+                removed.append(pid)
+        return Response({'removed_posts': removed})
+
 
 class DeleteCommentView(views.APIView):
     """DELETE /api/comments/<int:pk>/ or POST /api/comments/<int:pk>/delete/ -> deletes via Meta Graph API."""
@@ -595,6 +636,8 @@ class AISuggestionApproveView(views.APIView):
         override_text = (request.data.get('reply_text') or request.data.get('edited_text') or '').strip() if request.data else ''
         try:
             _, updated = _dispatch_suggestion_reply(suggestion, request.user, override_text=override_text)
+        except SuggestionAlreadyHandled as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_409_CONFLICT)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except MetaCommentGraphError as exc:
@@ -638,6 +681,8 @@ class AISuggestionApproveAllView(views.APIView):
             try:
                 _dispatch_suggestion_reply(sugg, request.user)
                 approved += 1
+            except SuggestionAlreadyHandled:
+                continue
             except (ValueError, MetaCommentGraphError) as exc:
                 failed += 1
                 errors.append({'id': sugg.id, 'error': str(exc)})

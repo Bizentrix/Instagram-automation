@@ -413,6 +413,12 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
     - mode='schedule' (with dispatch_type 'queue' | 'next' | 'custom'):
       Create Post + PostTarget + ScheduledPost + ScheduledJob and return peak time confirmation
     """
+    from apps.accounts.permissions import is_workspace_admin
+    from apps.accounts.security_utils import parse_bool
+    # Approval bypass is an admin-only privilege; members' requests always go through the gate.
+    is_admin = bool(user and getattr(user, 'is_authenticated', False) and is_workspace_admin(user))
+    admin_bypass = is_admin and parse_bool(data.get('bypass_approval'))
+
     raw_mode = data.get('mode')
     raw_dispatch = data.get('dispatch_type')
     scheduled_time_str = data.get('scheduled_time') or data.get('scheduled_at')
@@ -570,10 +576,10 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
         has_auto = any(acc.publishing_mode == 'automatic' for acc in target_accounts)
         overall_mode = 'automatic' if has_auto else 'notification'
 
-        needs_approval_early = bool(data.get('submit_for_approval')) or (
+        needs_approval_early = parse_bool(data.get('submit_for_approval')) or (
             mode == 'schedule'
             and getattr(org, 'require_post_approval', False)
-            and not bool(data.get('bypass_approval'))
+            and not admin_bypass
         )
         if post_id and mode != 'draft':
             # Cancel any previous queued schedules/jobs for this post so editing never double-publishes
@@ -622,17 +628,18 @@ def create_post_and_dispatch(org, user, data: dict) -> tuple[dict, int]:
             created_jobs.append(job)
 
     from apps.content.approval_service import compute_post_approval_hash, submit_post_for_approval
-    needs_approval = bool(data.get('submit_for_approval')) or (
+    needs_approval = parse_bool(data.get('submit_for_approval')) or (
         mode == 'schedule'
         and getattr(org, 'require_post_approval', False)
-        and not bool(data.get('bypass_approval'))
+        and not admin_bypass
     )
     if mode != 'draft':
         if needs_approval:
             submit_post_for_approval(post, actor=user, notify_admins=True)
         elif mode == 'schedule':
             # Stamp approval hash when scheduled without explicit gate (or admin bypass) so edits can still be detected.
-            if data.get('auto_approve_hash') or getattr(org, 'require_post_approval', False):
+            # Only a workspace admin may self-approve (stamp the approval lock).
+            if is_admin and (parse_bool(data.get('auto_approve_hash')) or getattr(org, 'require_post_approval', False)):
                 post.approval_hash = compute_post_approval_hash(post)
                 post.approved_by = user if user and getattr(user, 'is_authenticated', False) else None
                 post.approved_at = timezone.now()
@@ -709,3 +716,46 @@ def reschedule_schedule_and_jobs(schedule: ScheduledPost, scheduled_time_str: st
     )
     return dt
 
+
+
+UNPUBLISHED_TARGET_STATUSES = ('queued', 'failed', 'draft')
+CANCELLABLE_JOB_STATUSES = ('queued', 'failed')
+
+
+def move_post_to_draft(post, schedule=None, *, delete_schedule: bool = True):
+    """Pull a post back to draft without touching what already went live.
+
+    Only unpublished targets go back to draft and only queued/failed jobs are
+    cancelled; published targets and completed jobs keep their history.
+    """
+    if post:
+        post.targets.filter(status__in=UNPUBLISHED_TARGET_STATUSES).update(
+            status='draft', scheduled_at=None, container_id='')
+        still_live = post.targets.filter(status__in=('published', 'reminder_sent')).exists()
+        post.status = 'published' if still_live else 'draft'
+        post.scheduled_at = None
+        post.save(update_fields=['status', 'scheduled_at', 'updated_at'])
+        jobs = ScheduledJob.objects.filter(post=post)
+    else:
+        jobs = ScheduledJob.objects.none()
+    if schedule is not None:
+        jobs = ScheduledJob.objects.filter(scheduled_post=schedule) if not post else jobs
+    jobs.filter(status__in=CANCELLABLE_JOB_STATUSES).update(status='cancelled')
+    if schedule is not None and delete_schedule:
+        if schedule.jobs.filter(status__in=('completed', 'reminder_sent', 'running')).exists():
+            # Keep the record of what was published; just stop it from publishing more.
+            schedule.status = 'cancelled' if not schedule.jobs.filter(
+                status__in=('completed', 'reminder_sent')).exists() else 'completed'
+            schedule.save(update_fields=['status', 'updated_at'])
+        else:
+            schedule.delete()
+
+
+def cancel_schedule_jobs(schedule):
+    """Cancel a schedule's pending jobs and pull its unpublished targets out of the queue."""
+    ScheduledJob.objects.filter(scheduled_post=schedule, status__in=CANCELLABLE_JOB_STATUSES).update(
+        status='cancelled', next_retry_at=None)
+    if schedule.post_id:
+        account_ids = list(schedule.social_accounts.values_list('id', flat=True))
+        PostTarget.objects.filter(post_id=schedule.post_id, account_id__in=account_ids,
+                                  status='queued').update(status='cancelled', container_id='')

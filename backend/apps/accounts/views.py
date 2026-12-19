@@ -449,7 +449,12 @@ class TeamMemberListView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        removed_user = member.user
         member.delete()
+        # Detach the user's profile from this workspace and sign them out everywhere;
+        # otherwise resolve_user_organization() would re-attach them on their next request.
+        UserProfile.objects.filter(user=removed_user, organization=org).update(organization=None)
+        _revoke_refresh_tokens(removed_user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

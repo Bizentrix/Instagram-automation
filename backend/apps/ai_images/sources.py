@@ -30,6 +30,35 @@ logger = logging.getLogger(__name__)
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36 SocialSync'
 
+
+_MAX_FETCH_BYTES = 15 * 1024 * 1024
+
+
+def _safe_get(url: str, *, timeout: float = 15, headers: dict | None = None, max_bytes: int = _MAX_FETCH_BYTES, max_redirects: int = 5):
+    """
+    SSRF-safe GET: validates the URL *and every redirect hop* against private/loopback/metadata
+    addresses, and stops reading after ``max_bytes``. Raises ValueError for unsafe URLs.
+    """
+    current = validate_public_http_url(url)
+    hdrs = {'User-Agent': UA, **(headers or {})}
+    for _ in range(max_redirects + 1):
+        r = requests.get(current, timeout=timeout, headers=hdrs, allow_redirects=False, stream=True)
+        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('location'):
+            nxt = urljoin(current, r.headers['location'])
+            r.close()
+            current = validate_public_http_url(nxt)
+            continue
+        buf = bytearray()
+        for chunk in r.iter_content(64 * 1024):
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                r.close()
+                raise ValueError('Remote file is too large.')
+        r._content = bytes(buf)
+        r._content_consumed = True
+        return r
+    raise ValueError('Too many redirects.')
+
 DEFAULT_FEEDS = [
     'https://techcrunch.com/feed/',
     'https://www.theverge.com/rss/index.xml',
@@ -197,7 +226,7 @@ def fetch_feed(url: str) -> list[dict]:
         if hit and now - hit[0] < CACHE_SECONDS:
             return hit[1]
     try:
-        r = requests.get(url, timeout=12, headers={'User-Agent': UA, 'Accept': 'application/rss+xml, application/xml, text/xml, */*'})
+        r = _safe_get(url, timeout=12, headers={'Accept': 'application/rss+xml, application/xml, text/xml, */*'})
         r.raise_for_status()
         validate_public_http_url(r.url)
         title, items = parse_feed(r.content, url)
@@ -260,7 +289,7 @@ def fetch_link(url: str) -> dict:
     except ValueError as exc:
         raise SourceError(str(exc))
     try:
-        r = requests.get(url, timeout=15, headers={'User-Agent': UA, 'Accept': 'text/html,*/*'})
+        r = _safe_get(url, timeout=15, headers={'Accept': 'text/html,*/*'})
         r.raise_for_status()
         validate_public_http_url(r.url)
     except SourceError:
@@ -300,11 +329,14 @@ def download_image(url: str, timeout: int = 20, retries: int = 2) -> bytes | Non
         return None
     for attempt in range(retries + 1):
         try:
-            r = requests.get(url, timeout=timeout, headers={'User-Agent': UA, 'Accept': 'image/*,*/*'})
+            r = _safe_get(url, timeout=timeout, headers={'Accept': 'image/*,*/*'})
             if r.status_code == 200 and r.content and len(r.content) > 2000:
                 ctype = r.headers.get('content-type', '')
                 if 'image' in ctype or r.content[:4] in (b'\xff\xd8\xff\xe0', b'\xff\xd8\xff\xe1', b'\x89PNG') or r.content[:3] == b'\xff\xd8\xff' or r.content[:4] == b'RIFF':
                     return r.content
+        except ValueError as exc:  # unsafe/oversized URL: never retry
+            logger.info('Image download refused (%s): %s', url[:120], exc)
+            return None
         except Exception as exc:  # noqa: BLE001
             logger.info('Image download failed (%s): %s', url[:120], exc)
         time.sleep(1 + attempt)
@@ -335,7 +367,7 @@ def bigger_image_urls(url: str) -> list[str]:
 
 def _page_image(link: str) -> str:
     try:
-        r = requests.get(link, timeout=8, headers={'User-Agent': UA, 'Accept': 'text/html,*/*'})
+        r = _safe_get(link, timeout=8, headers={'Accept': 'text/html,*/*'})
         if r.status_code != 200:
             return ''
         page = r.text[:400000]

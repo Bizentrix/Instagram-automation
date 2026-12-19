@@ -15,6 +15,7 @@ from apps.content.models import PostTarget
 from apps.scheduling.models import PublishingHistory
 from .meta_service import GRAPH_API_BASE, GRAPH_API_VERSION, graph_base
 from .models import SocialAccount
+from .redaction import scrub_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,7 @@ class MetaPublishError(Exception):
     """Structured Meta Graph API publishing error preserving exact Meta details."""
 
     def __init__(self, message: str, *, retryable: bool = False, meta_error: dict | None = None):
+        message = scrub_secrets(message)
         super().__init__(message)
         self.message = message
         self.retryable = retryable
@@ -169,14 +171,14 @@ def _host_on_facebook_cdn(account: SocialAccount, path: str, is_video: bool, mim
                         'POST', f"{GRAPH_API_BASE}/{page_id}/videos",
                         data={'published': 'false', 'access_token': page_token},
                         files={'source': (os.path.basename(path), fh, mime)},
-                        retry_delays=retry_delays, timeout=180,
+                        retry_delays=retry_delays, timeout=180, idempotent=True,  # unpublished upload
                     )
                 else:
                     resp = _meta_request_with_retry(
                         'POST', f"{GRAPH_API_BASE}/{page_id}/photos",
                         data={'published': 'false', 'temporary': 'true', 'access_token': page_token},
                         files={'source': (os.path.basename(path), fh, mime)},
-                        retry_delays=retry_delays, timeout=90,
+                        retry_delays=retry_delays, timeout=90, idempotent=True,  # unpublished upload
                     )
             media_id = resp.get('id')
             if not media_id:
@@ -275,7 +277,8 @@ def _public_url_for_asset(account: SocialAccount, mf, retry_delays=None) -> str:
     base = _public_base()
     if base:
         rel = os.path.relpath(path, settings.MEDIA_ROOT).replace(os.sep, '/')
-        return f"{base.rstrip('/')}/{settings.MEDIA_URL.strip('/')}/{rel}"
+        if not rel.startswith('..'):
+            return f"{base.rstrip('/')}/{settings.MEDIA_URL.strip('/')}/{rel}"
     mime = mf.mime_type or ('video/mp4' if is_video else 'image/jpeg')
     return _host_on_facebook_cdn(account, path, is_video, 'image/jpeg' if not is_video else mime, retry_delays=retry_delays)
 
@@ -530,11 +533,11 @@ def _publish_facebook_multi_photo(account, token, caption, assets, retry_delays=
                     'POST', f"{GRAPH_API_BASE}/{page_id}/photos",
                     data={'published': 'false', 'access_token': token},
                     files={'source': (os.path.basename(path), fh, mf.mime_type or 'image/jpeg')},
-                    retry_delays=retry_delays, timeout=90)
+                    retry_delays=retry_delays, timeout=90, idempotent=True)
         elif mf.external_url:
             resp = _meta_request_with_retry('POST', f"{GRAPH_API_BASE}/{page_id}/photos",
                                             data={'published': 'false', 'url': mf.external_url, 'access_token': token},
-                                            retry_delays=retry_delays, timeout=60)
+                                            retry_delays=retry_delays, timeout=60, idempotent=True)
         else:
             continue
         if resp.get('id'):
@@ -570,14 +573,41 @@ def _extract_meta_error(payload: dict, http_status: int | None = None) -> tuple[
     return msg, retryable, {}
 
 
-def _meta_request_with_retry(method: str, url: str, *, retry_delays=None, timeout: int = 20, **kwargs) -> dict:
+# POST endpoints that create something visible: retrying them after the request
+# may already have reached Meta (read timeout, 5xx) creates duplicate posts.
+_NON_IDEMPOTENT_SUFFIXES = ('/feed', '/photos', '/videos', '/media_publish', '/comments', '/replies')
+
+
+def _is_non_idempotent(method: str, url: str) -> bool:
+    if (method or '').upper() != 'POST':
+        return False
+    path = (url or '').split('?', 1)[0].rstrip('/')
+    return path.endswith(_NON_IDEMPOTENT_SUFFIXES)
+
+
+def _request_never_reached_meta(exc) -> bool:
+    """True only for failures that happen before the request body was sent."""
+    if isinstance(exc, requests.exceptions.ReadTimeout):
+        return False
+    return isinstance(exc, (requests.exceptions.ConnectTimeout, requests.exceptions.ConnectionError)) \
+        and 'Read timed out' not in str(exc)
+
+
+def _meta_request_with_retry(method: str, url: str, *, retry_delays=None, timeout: int = 20,
+                             idempotent: bool | None = None, **kwargs) -> dict:
     """
     Execute an HTTP call against Meta Graph API with exponential backoff on
     network failures, HTTP 429, 5xx, or Meta transient error codes.
+
+    Non-idempotent publish POSTs (/feed, /photos, /videos, /media_publish,
+    /comments) are retried only when Meta definitely did not act on them:
+    connection failures before sending, or an explicit rate-limit rejection.
     """
     delays = retry_delays
     if delays is None:
         delays = getattr(settings, 'META_PUBLISH_RETRY_DELAYS', (1, 2, 4))
+    if idempotent is None:
+        idempotent = not _is_non_idempotent(method, url)
 
     max_tries = len(delays) + 1
     last_exc = None
@@ -593,6 +623,13 @@ def _meta_request_with_retry(method: str, url: str, *, retry_delays=None, timeou
             has_meta_error = isinstance(data, dict) and 'error' in data
             if resp.status_code >= 400 or has_meta_error:
                 formatted, retryable, meta_err = _extract_meta_error(data, resp.status_code)
+                if retryable and not idempotent:
+                    # A structured Meta error (rate limit, is_transient, code 1/2...) is an explicit
+                    # rejection and safe to repeat. A bare 5xx from a gateway may still have created the post.
+                    if not (resp.status_code == 429 or (isinstance(meta_err, dict) and meta_err)):
+                        raise MetaPublishError(
+                            f"{formatted} (Meta may have published this already, check the page before retrying.)",
+                            retryable=False, meta_error=meta_err)
                 if retryable and attempt < len(delays):
                     time.sleep(delays[attempt])
                     continue
@@ -602,6 +639,12 @@ def _meta_request_with_retry(method: str, url: str, *, retry_delays=None, timeou
 
         except requests.RequestException as exc:
             last_exc = exc
+            if not idempotent and not _request_never_reached_meta(exc):
+                raise MetaPublishError(
+                    "Meta did not answer in time, so the post may already be live. "
+                    "Check the page before posting again.",
+                    retryable=False,
+                ) from exc
             if attempt < len(delays):
                 time.sleep(delays[attempt])
                 continue
@@ -703,11 +746,18 @@ def _publish_instagram(account: SocialAccount, token: str, caption: str, media_u
                 timeout=15,
             )
             probe_status = (probe.get('status_code') or '').upper()
-            if probe_status in ('FINISHED', 'PUBLISHED'):
-                container_id = existing_cid
-                finished = True
         except Exception:  # noqa: BLE001
-            container_id = ''
+            probe_status = ''
+        if probe_status == 'PUBLISHED':
+            # An earlier attempt already went live; publishing a new container would duplicate it.
+            raise MetaPublishError(
+                "This post looks already published on Instagram (its container was used). "
+                "Check the profile before posting again.",
+                retryable=False,
+            )
+        if probe_status == 'FINISHED':
+            container_id = existing_cid
+            finished = True
 
     if not container_id:
         c_resp = _meta_request_with_retry('POST', container_url, data=payload, retry_delays=retry_delays, timeout=25)

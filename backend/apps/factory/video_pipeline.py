@@ -353,7 +353,9 @@ def run_video_qc(item) -> tuple[str, dict]:
                 listen_checks.append({'name': 'No long dead-air pauses', 'status': 'pass', 'detail': 'Pacing has zero long pauses.'})
 
             # Listen 2: Gemini transcript-vs-script comparison using extracted audio
-            if _gemini_configured():
+            from .provider_pool import gemini_candidates, gemini_client_for
+            qc_cands = gemini_candidates(getattr(item, 'organization', None), _gemini_configured)
+            if qc_cands:
                 audio_tmp = os.path.join(tmpdir, 'qc_audio.mp3')
                 aproc = subprocess.run(
                     [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-i', vpath, '-vn', '-ar', '16000', '-ac', '1', '-b:a', '48k', audio_tmp],
@@ -363,7 +365,7 @@ def run_video_qc(item) -> tuple[str, dict]:
                     try:
                         with open(audio_tmp, 'rb') as afp:
                             audio_bytes = afp.read()
-                        client = get_gemini_client()
+                        client = gemini_client_for(qc_cands[0][1])
                         audit_prompt = f"""Listen carefully to this spoken Reel audio and compare it to the intended script below.
 Intended Script:
 {item.body_script or '(no script provided)'}

@@ -416,14 +416,18 @@ def delete_comment_on_meta(account: SocialAccount, platform_comment_id: str) -> 
 
 
 
-def get_post_preview(account, post_id: str) -> dict:
-    """Picture, caption and link of the post a comment is on (cached 6 h; Instagram image links expire)."""
+def get_post_preview(account, post_id: str, *, cleanup: bool = False, use_cache: bool = True) -> dict:
+    """Picture, caption and link of the post a comment is on (cached 6 h; Instagram image links expire).
+
+    A post Meta confirms deleted comes back as ``{'missing': True}``. Its comments and Auto DM
+    flows are removed only when ``cleanup=True`` (an explicit POST), never on a plain read.
+    """
     from django.core.cache import cache
     pid = str(post_id or '').strip()
     if not pid or not account:
         return {}
     key = f'post-preview:{account.pk}:{pid}'
-    hit = cache.get(key)
+    hit = cache.get(key) if use_cache else None
     if hit is not None:
         return hit
     preview = {}
@@ -448,9 +452,13 @@ def get_post_preview(account, post_id: str) -> dict:
             if err:
                 from apps.automation.cleanup import confirm_post_deleted, remove_deleted_post_from_flows
                 if confirm_post_deleted(account, err.get('message', '')):
-                    # the post was deleted: drop its comments and Auto DM flows, tell the inbox to hide it
-                    remove_deleted_post_from_flows(account, pid)
-                    return {'id': pid, 'missing': True}
+                    # The post was deleted: tell the inbox to hide it. Its comments and flows
+                    # are dropped only on an explicit cleanup request.
+                    if cleanup:
+                        remove_deleted_post_from_flows(account, pid)
+                    missing = {'id': pid, 'missing': True}
+                    cache.set(key, missing, 600)
+                    return missing
             if data.get('id'):
                 preview = {
                     'id': pid,

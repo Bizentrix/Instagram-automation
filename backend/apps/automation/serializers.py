@@ -98,6 +98,12 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
         return val
 
     def validate(self, attrs):
+        # is_active and status describe the same switch; keep them in step so a paused
+        # rule can be re-activated by PATCHing either field.
+        if 'is_active' in attrs and 'status' not in attrs:
+            attrs['status'] = 'active' if attrs['is_active'] else 'paused'
+        elif 'status' in attrs and 'is_active' not in attrs:
+            attrs['is_active'] = attrs['status'] == 'active'
         trig = attrs.get('trigger_keyword')
         kws = attrs.get('keywords')
         if kws and not trig:

@@ -134,6 +134,10 @@ def approve_post(post, approver, *, dispatch_now: bool = False) -> dict:
     post.approved_at = now
     post.rejection_reason = ''
 
+    # A fresh approval is the go-ahead to try failed channels again.
+    from apps.scheduling.tasks import requeue_failed_for_post
+    requeue_failed_for_post(post)
+
     has_schedule = post.scheduled_at is not None or post.schedules.filter(status='queued').exists()
     post.status = 'publishing' if dispatch_now else ('scheduled' if has_schedule else 'draft')
     post.save(update_fields=[
@@ -170,7 +174,7 @@ def approve_post(post, approver, *, dispatch_now: bool = False) -> dict:
             )
             schedule.social_accounts.set([t.account for t in post.targets.select_related('account').all() if t.account])
         if schedule:
-            results = execute_scheduled_dispatch(schedule)
+            results = execute_scheduled_dispatch(schedule, manual_now=True)
         else:
             post.status = 'scheduled' if has_schedule else 'draft'
             post.save(update_fields=['status', 'updated_at'])
@@ -281,7 +285,8 @@ def check_publish_guardrails(post, account, organization, *, is_manual_now: bool
         # Never bypass an explicit pending_approval state or approval lock even for dispatch_type='now'.
         if post.status == 'pending_approval':
             return False, 'Waiting for in-app admin OK approval.', now + timedelta(minutes=5)
-        if require_gate and (not is_manual_now or bool(post.approval_hash) or getattr(organization, 'require_post_approval', False)):
+        # Content Factory (pipeline) posts always need a valid approval lock, even on manual share-now.
+        if require_gate and (not is_manual_now or has_pipeline or bool(post.approval_hash) or getattr(organization, 'require_post_approval', False)):
             expected_hash = compute_post_approval_hash(post)
             if not post.approval_hash or post.approval_hash != expected_hash:
                 invalidate_approval_if_changed(post)

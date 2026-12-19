@@ -886,6 +886,22 @@ def render_dark_ui_ae_scene_mp4(
         out_clip,
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    # Drain stderr on a thread: if ffmpeg fills the stderr pipe while we block writing
+    # frames to stdin, both sides wait forever.
+    import threading as _threading
+    _stderr_chunks: list[bytes] = []
+
+    def _drain_stderr():
+        try:
+            for chunk in iter(lambda: proc.stderr.read(4096), b''):
+                _stderr_chunks.append(chunk)
+                if len(_stderr_chunks) > 64:  # keep only the tail
+                    del _stderr_chunks[:32]
+        except Exception:
+            pass
+
+    _stderr_thread = _threading.Thread(target=_drain_stderr, daemon=True)
+    _stderr_thread.start()
 
     # Eyebrow badge drawn statically into small sprite
     eyebrow = Image.new('RGBA', (320, 34), (0, 0, 0, 0))
@@ -943,8 +959,14 @@ def render_dark_ui_ae_scene_mp4(
                 proc.stdin.close()
             except Exception:
                 pass
-        stderr_out = proc.stderr.read().decode('utf-8', errors='replace') if proc.stderr else ''
-        rc = proc.wait(timeout=180)
+        try:
+            rc = proc.wait(timeout=180)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+            rc = -9
+        _stderr_thread.join(timeout=5)
+        stderr_out = b''.join(_stderr_chunks).decode('utf-8', errors='replace')
         if rc != 0 or not os.path.exists(out_clip):
             raise RuntimeError(f'AE Dark UI Scene {scene_idx} error: {stderr_out[-300:]}')
 

@@ -87,7 +87,10 @@ def _clean_handle(account: SocialAccount) -> str:
 
 def _filter_accounts(org: Organization, account_id=None, platform=None):
     qs = SocialAccount.objects.filter(organization=org, is_active=True).exclude(status='disconnected')
-    if account_id and str(account_id).lower() != 'all':
+    if isinstance(account_id, (list, tuple, set)):
+        # Several selected accounts (e.g. a report): scope to exactly those.
+        qs = qs.filter(pk__in=list(account_id))
+    elif account_id and str(account_id).lower() != 'all':
         qs = qs.filter(pk=account_id)
     if platform and str(platform).lower() != 'all':
         qs = qs.filter(platform__iexact=platform.strip())
@@ -132,6 +135,35 @@ def _latest_post_snapshots_in_range(org: Organization, accounts_qs, start_d: dat
     return latest_rows
 
 
+_DELTA_FIELDS = ('likes', 'comments', 'reach', 'impressions', 'saves', 'shares', 'video_views')
+
+
+def _period_delta_rows(org: Organization, accounts_list, start_d: date, latest_rows: list) -> list:
+    """Turn lifetime snapshot values into what happened inside the period.
+
+    Each snapshot holds a post's running total. The period's figure is the latest
+    total in the window minus the post's last total before the window started
+    (zero for posts published inside the window).
+    """
+    if not latest_rows:
+        return []
+    from types import SimpleNamespace
+    account_ids = [a.id for a in accounts_list]
+    post_ids = {s.post_id for s in latest_rows}
+    baseline = {}
+    for b in (PostInsightSnapshot.objects
+              .filter(organization=org, account_id__in=account_ids, post_id__in=post_ids, snapshot_date__lt=start_d)
+              .order_by('post_id', 'account_id', '-snapshot_date', '-snapshot_at')):
+        baseline.setdefault((b.post_id, b.account_id), b)
+    out = []
+    for s in latest_rows:
+        b = baseline.get((s.post_id, s.account_id))
+        vals = {f: max(0, int(getattr(s, f) or 0) - (int(getattr(b, f) or 0) if b else 0)) for f in _DELTA_FIELDS}
+        out.append(SimpleNamespace(**vals, completion_rate=s.completion_rate,
+                                   post_id=s.post_id, account_id=s.account_id))
+    return out
+
+
 def _aggregate_post_metrics(snapshots: list[PostInsightSnapshot]) -> dict:
     likes = sum(int(s.likes or 0) for s in snapshots)
     comments = sum(int(s.comments or 0) for s in snapshots)
@@ -141,8 +173,17 @@ def _aggregate_post_metrics(snapshots: list[PostInsightSnapshot]) -> dict:
     shares = sum(int(s.shares or 0) for s in snapshots)
     video_views = sum(int(s.video_views or 0) for s in snapshots)
 
-    denom = impressions if impressions > 0 else reach
-    engagement_actions = likes + comments + saves + shares
+    # Engagement rate = interactions / reach, post by post with the same basis: summing
+    # impressions from some posts with reach from others (Reels report no impressions)
+    # mixes denominators. Impressions are used only for a post that has no reach.
+    denom = 0
+    engagement_actions = 0
+    for s in snapshots:
+        base = int(s.reach or 0) or int(s.impressions or 0)
+        if base <= 0:
+            continue
+        denom += base
+        engagement_actions += int(s.likes or 0) + int(s.comments or 0) + int(s.saves or 0) + int(s.shares or 0)
     eng_rate = round((engagement_actions / denom) * 100.0, 2) if denom > 0 else 0.0
 
     comp_rates = [float(s.completion_rate) for s in snapshots if (s.completion_rate or 0) > 0]
@@ -177,7 +218,7 @@ def _collect_distinct_tags(org: Organization) -> list[str]:
 def _serialize_top_post_row(snap: PostInsightSnapshot) -> dict:
     post = snap.post
     acc = snap.account
-    denom = snap.impressions if snap.impressions > 0 else snap.reach
+    denom = snap.reach if (snap.reach or 0) > 0 else (snap.impressions or 0)  # same basis as the summary
     eng_rate = snap.engagement_rate
     if not eng_rate and denom > 0:
         eng_rate = round(((snap.likes + snap.comments + snap.saves + snap.shares) / denom) * 100.0, 2)
@@ -272,12 +313,20 @@ def _aggregate_account_analytics(org: Organization, accounts_list: list[SocialAc
         for a in accounts_list
     )
     prev_followers = sum(
-        (latest_prev[a.id].followers_count if a.id in latest_prev else int(a.followers_count or 0))
+        latest_prev[a.id].followers_count
         for a in accounts_list
+        if a.id in latest_prev
+    )
+    # Current followers for only the accounts that also have a previous-period snapshot,
+    # so growth comparisons are like-for-like (newly connected accounts don't inflate growth).
+    curr_for_matched = sum(
+        (latest_curr[a.id].followers_count if a.id in latest_curr else int(a.followers_count or 0))
+        for a in accounts_list
+        if a.id in latest_prev
     )
     net_new_followers = sum(int(s.followers_delta or 0) for s in snaps)
     if net_new_followers == 0 and latest_prev:
-        net_new_followers = combined_followers - prev_followers
+        net_new_followers = curr_for_matched - prev_followers
 
     curr_profile_visits = sum(int(s.profile_visits or 0) for s in snaps)
     prev_profile_visits = sum(int(s.profile_visits or 0) for s in prev_snaps)
@@ -368,7 +417,7 @@ def _aggregate_account_analytics(org: Organization, accounts_list: list[SocialAc
         'kpis': {
             'combined_followers': combined_followers,
             'net_new_followers': net_new_followers,
-            'followers_change_pct': format_pct_change(combined_followers, prev_followers)['delta'],
+            'followers_change_pct': format_pct_change(curr_for_matched, prev_followers)['delta'],
             'profile_visits': curr_profile_visits,
             'profile_visits_growth': format_pct_change(curr_profile_visits, prev_profile_visits)['delta'],
             'website_clicks': curr_clicks,
@@ -391,8 +440,9 @@ def build_analytics_payload(org: Organization, *, range_key='7d', start_str=None
     curr_snaps = _latest_post_snapshots_in_range(org, accounts_list, start_d, end_d, tag=tag)
     prev_snaps = _latest_post_snapshots_in_range(org, accounts_list, prev_start, prev_end, tag=tag)
 
-    curr_agg = _aggregate_post_metrics(curr_snaps)
-    prev_agg = _aggregate_post_metrics(prev_snaps)
+    # Period totals are differences between snapshots, not sums of lifetime values.
+    curr_agg = _aggregate_post_metrics(_period_delta_rows(org, accounts_list, start_d, curr_snaps))
+    prev_agg = _aggregate_post_metrics(_period_delta_rows(org, accounts_list, prev_start, prev_snaps))
 
     likes_delta = format_pct_change(curr_agg['likes'], prev_agg['likes'])
     comments_delta = format_pct_change(curr_agg['comments'], prev_agg['comments'])
@@ -441,17 +491,21 @@ def build_analytics_payload(org: Organization, *, range_key='7d', start_str=None
         key=lambda p: (-(p['likes'] + p['comments'] + p['saves'] + p['shares']), -p['reach'], -p['impressions'])
     )
 
-    # Also build daily timeline across snapshots in [start_d, end_d] for Post Analytics chart
+    # Also build daily timeline across snapshots in [start_d, end_d] (deduplicated per post/account/day)
     raw_daily_snaps = PostInsightSnapshot.objects.filter(
         organization=org,
         account_id__in=[a.id for a in accounts_list],
         snapshot_date__gte=start_d,
         snapshot_date__lte=end_d,
-    ).select_related('post')
+    ).select_related('post').order_by('snapshot_date', 'id')
     clean_tag = (tag or '').strip().lstrip('#').lower()
 
-    daily_map = {}
+    dedup_daily = {}
     for s in raw_daily_snaps:
+        dedup_daily[(s.post_id, s.account_id, s.snapshot_date)] = s
+
+    daily_map = {}
+    for s in dedup_daily.values():
         if clean_tag and s.post:
             p_tags = [str(t).lstrip('#').lower() for t in (s.post.tags or [])]
             p_loc = (s.post.location or '').lstrip('#').lower()
@@ -505,7 +559,8 @@ def build_analytics_payload(org: Organization, *, range_key='7d', start_str=None
             'end_date': end_d.isoformat(),
             'prev_start_date': prev_start.isoformat(),
             'prev_end_date': prev_end.isoformat(),
-            'account': str(account_id) if account_id else 'all',
+            'account': (','.join(str(a) for a in account_id) if isinstance(account_id, (list, tuple, set))
+                        else (str(account_id) if account_id else 'all')),
             'platform': str(platform) if platform else 'all',
             'tag': tag or '',
         },

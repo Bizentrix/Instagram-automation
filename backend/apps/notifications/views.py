@@ -145,7 +145,9 @@ class ClearAllNotificationsView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def delete(self, request):
-        qs = _get_scoped_notifications(request)
+        # Only the caller's own notifications: an admin sees the whole workspace's feed,
+        # but "Clear all" must not wipe other members' notifications.
+        qs = _get_scoped_notifications(request).filter(user=request.user)
         deleted_count, _ = qs.delete()
         return Response({
             'success': True,

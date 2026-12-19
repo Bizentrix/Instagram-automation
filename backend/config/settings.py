@@ -16,7 +16,9 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return str(raw).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
-DEBUG = _env_bool('DEBUG', True)
+# Off unless .env says DEBUG=True: a missing setting must never mean a debug server
+# (fixed SECRET_KEY, allow-all hosts) on the internet.
+DEBUG = _env_bool('DEBUG', False)
 SECRET_KEY = os.getenv('SECRET_KEY', '')
 if not SECRET_KEY:
     if not DEBUG:
@@ -147,6 +149,8 @@ STATICFILES_DIRS = []
 
 import sys as _sys
 _RUNNING_TESTS = len(_sys.argv) > 1 and _sys.argv[1] == 'test'
+if not DEBUG and not _RUNNING_TESTS and not FERNET_KEY:
+    raise RuntimeError('FERNET_KEY must be set in backend/.env when DEBUG=False (it encrypts stored tokens).')
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -213,7 +217,8 @@ SIMPLE_JWT = {
 }
 
 # CORS Settings (the web app normally calls the API on the same origin, so this only matters for split hosting)
-CORS_ALLOW_ALL_ORIGINS = DEBUG
+# Never allow every origin together with credentials; list dev origins in CORS_ALLOWED_ORIGINS.
+CORS_ALLOW_ALL_ORIGINS = DEBUG and _env_bool('CORS_ALLOW_ALL_ORIGINS', False)
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv(
     'CORS_ALLOWED_ORIGINS',
@@ -260,8 +265,35 @@ LOGGING = {
     'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'}},
     'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
     'root': {'handlers': ['console'], 'level': os.getenv('LOG_LEVEL', 'INFO')},
-    'loggers': {'django.server': {'level': 'WARNING' if not DEBUG else 'INFO'}},
+    'loggers': {
+        'django.server': {'level': 'WARNING' if not DEBUG else 'INFO'},
+        # HTTP client request lines include full URLs, and some providers (Pixabay)
+        # take the API key as a query parameter.
+        'urllib3': {'level': 'WARNING'},
+        'httpx': {'level': 'WARNING'},
+        'httpx2': {'level': 'WARNING'},
+    },
 }
+
+# Paid platform AI keys (.env) are limited to these workspaces (IDs or slugs); empty = first workspace only.
+PLATFORM_AI_KEYS_ORG_IDS = os.getenv('PLATFORM_AI_KEYS_ORG_IDS', '')
+FACTORY_MAX_CONCURRENT_RENDERS = int(os.getenv('FACTORY_MAX_CONCURRENT_RENDERS', '2') or 2)
+
+# Shared cache. Locks and dedup keys (webhook dedup, post previews, AI throttles) only
+# work across processes and workers with a shared cache: set CACHE_REDIS_URL (e.g. the
+# same Redis Celery uses) in production. Without it each process has its own memory cache.
+CACHE_REDIS_URL = os.getenv('CACHE_REDIS_URL', '').strip()
+if CACHE_REDIS_URL and not _RUNNING_TESTS:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': CACHE_REDIS_URL,
+            'KEY_PREFIX': 'socialsync',
+            'TIMEOUT': 300,
+        }
+    }
+else:
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'socialsync'}}
 
 # Celery Configuration
 CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')

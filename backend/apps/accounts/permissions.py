@@ -20,10 +20,13 @@ def resolve_user_organization(user):
 
     profile = UserProfile.objects.filter(user=user).select_related('organization').first()
     if profile and profile.organization:
+        # Legacy users linked only via their profile: re-attach them, but never
+        # hand out ownership of a workspace that already has an owner.
+        has_owner = TeamMember.objects.filter(organization=profile.organization, role='owner').exists()
         TeamMember.objects.get_or_create(
             organization=profile.organization,
             user=user,
-            defaults={'role': 'owner'},
+            defaults={'role': 'editor' if has_owner else 'owner'},
         )
         return profile.organization
 

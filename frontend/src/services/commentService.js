@@ -41,7 +41,13 @@ export const commentService = {
 
   getPostPreviews: async (commentIds) => {
     const response = await api.get('/api/comments/post-previews/', { params: { comment_ids: commentIds.join(',') } });
-    return response.data?.posts || {};
+    const posts = response.data?.posts || {};
+    // Posts Meta reports deleted: ask the server (explicit POST) to re-check and clean up
+    // their comments and Auto DM flows. Fire-and-forget; the inbox already hides them.
+    if (Object.values(posts).some((p) => p?.missing)) {
+      api.post('/api/comments/post-previews/', { comment_ids: commentIds }).catch(() => {});
+    }
+    return posts;
   },
 
   suggestReply: async (commentId) => {

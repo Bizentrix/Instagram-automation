@@ -36,6 +36,7 @@ export default function ContentFactory() {
   const [safeZone, setSafeZone] = useState(true);
   const [schedDate, setSchedDate] = useState('');
   const [selectedAccounts, setSelectedAccounts] = useState([]);
+  const [generatingReel, setGeneratingReel] = useState(false);
 
   // Trend Radar state
   const [trends, setTrends] = useState([]);
@@ -128,7 +129,10 @@ export default function ContentFactory() {
       try {
         job = await factoryService.getProVideo(job.id);
         if (!mountedRef.current || pollRef.current !== myRun) return;
-        setActiveProJob(job);
+        // Only refresh the preview panel if the user is still looking at this job;
+        // they may have clicked an older render meanwhile.
+        const polled = job;
+        setActiveProJob((prev) => (prev && prev.id !== polled.id ? prev : polled));
         setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
       } catch {
         // tolerate transient network poll error
@@ -178,6 +182,7 @@ export default function ContentFactory() {
         ? activeItem.target_account_ids
         : accounts.slice(0, 2).map((a) => a.id)
     );
+    setSchedDate('');
   }, [activeItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreateIdea = async (e) => {
@@ -280,7 +285,10 @@ export default function ContentFactory() {
           try {
             const latest = await api.get(`/api/factory/items/${item.id}/`).then((r) => r.data);
             if (!mountedRef.current) return;
-            setActiveItem(latest);
+            // Keep unsaved local edits (script/caption/hooks) and don't steal focus from another card.
+            setActiveItem((prev) => (prev?.id === latest.id
+              ? { ...latest, body_script: prev.body_script, caption: prev.caption, hooks: prev.hooks, fact_checks: prev.fact_checks }
+              : prev));
             setItems((prev) => prev.map((x) => (x.id === latest.id ? latest : x)));
             if (latest.edit_job_status === 'completed' || latest.edit_job_status === 'failed') {
               updated = latest;
@@ -348,6 +356,7 @@ export default function ContentFactory() {
       const res = await factoryService.submitItemForApproval(item.id, {
         account_ids: selectedAccounts,
         scheduled_time: schedDate || undefined,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
       const updated = res.item;
       setActiveItem(updated);
@@ -1263,11 +1272,14 @@ export default function ContentFactory() {
                 <button
                   type="button"
                   disabled={
-                    !proTopic.trim()
+                    generatingReel
+                    || !proTopic.trim()
                     || (selectedSeriesId === '__new__' && !newSeriesTitle.trim())
                     || (activeProJob && !['completed', 'failed'].includes(activeProJob.status))
                   }
                   onClick={async () => {
+                    if (generatingReel) return;
+                    setGeneratingReel(true);
                     try {
                       const payload = {
                         topic: proTopic.trim(),
@@ -1284,16 +1296,26 @@ export default function ContentFactory() {
                       }
                       let job = await factoryService.generateProVideo(payload);
                       if (job.series && selectedSeriesId === '__new__') {
+                        // Reload series so the new one exists as an option before selecting it.
+                        try {
+                          const s = await factoryService.getVideoSeries();
+                          setSeriesList(s.series || []);
+                        } catch {
+                          // non-fatal
+                        }
                         setSelectedSeriesId(String(job.series));
                         setNewSeriesTitle('');
                         setNewSeriesCharacter('');
                       }
                       setActiveProJob(job);
                       setProJobs((prev) => [job, ...prev.filter((x) => x.id !== job.id)]);
+                      setGeneratingReel(false);
                       showToast('Rendering multi-scene animated AI Reel in background...', 'info');
                       await watchProJob(job);
                     } catch (e) {
                       showToast(e?.response?.data?.error || 'Could not start video render.', 'error');
+                    } finally {
+                      setGeneratingReel(false);
                     }
                   }}
                   className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-primary to-fuchsia-600 text-white text-sm font-bold cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
@@ -1406,11 +1428,15 @@ export default function ContentFactory() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  const res = await factoryService.updateProviderAccount(acc.id, {
-                                    is_active: !acc.is_active,
-                                    reset_cooldown: acc.status === 'cooldown',
-                                  });
-                                  setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
+                                  try {
+                                    const res = await factoryService.updateProviderAccount(acc.id, {
+                                      is_active: !acc.is_active,
+                                      reset_cooldown: acc.status === 'cooldown',
+                                    });
+                                    setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
+                                  } catch (e) {
+                                    showToast(e?.response?.data?.error || 'Could not update provider account.', 'error');
+                                  }
                                 }}
                                 className="px-2 py-0.5 rounded bg-surface-container-highest text-[10.5px] font-semibold cursor-pointer"
                               >
@@ -1419,9 +1445,14 @@ export default function ContentFactory() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  const res = await factoryService.deleteProviderAccount(acc.id);
-                                  setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
-                                  showToast('Removed provider account.', 'info');
+                                  if (!window.confirm(`Remove this ${acc.provider || 'provider'} key from the pool? This cannot be undone.`)) return;
+                                  try {
+                                    const res = await factoryService.deleteProviderAccount(acc.id);
+                                    setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
+                                    showToast('Removed provider account.', 'info');
+                                  } catch (e) {
+                                    showToast(e?.response?.data?.error || 'Could not remove provider account.', 'error');
+                                  }
                                 }}
                                 className="px-2 py-0.5 rounded bg-error/10 text-error text-[10.5px] font-semibold cursor-pointer"
                               >

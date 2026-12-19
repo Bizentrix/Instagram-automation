@@ -311,6 +311,15 @@ def _apply_flow_data(rule, data, org):
     return errors
 
 
+def _parse_rate_limit(raw, default: int = 60) -> int:
+    """Hourly rate limit from user input: bad values fall back to the default, clamped to 1-500."""
+    try:
+        val = int(float(str(raw).strip())) if raw not in (None, '') else default
+    except (TypeError, ValueError):
+        val = default
+    return max(1, min(500, val))
+
+
 class DMFlowListView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -327,7 +336,7 @@ class DMFlowListView(views.APIView):
         rule = AutomationRule(
             organization=org, name='Comment to DM', category='Comment to DM',
             trigger_type='keyword_match', action_type='dm_flow', action_payload='',
-            rate_limit_per_hour=int(request.data.get('rate_limit_per_hour') or 60),
+            rate_limit_per_hour=_parse_rate_limit(request.data.get('rate_limit_per_hour'), default=60),
             is_active=parse_bool(request.data.get('is_active', True), default=True),
         )
         rule.status = 'active' if rule.is_active else 'paused'

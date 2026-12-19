@@ -607,6 +607,8 @@ export function SocialAccountsProvider({ children }) {
         accountsError,
         homeSummary,
         fetchHomeSummary,
+        // Alias used by Approvals & Content Factory to refresh badge counts.
+        refreshSummary: fetchHomeSummary,
         updatePostingGoal,
         applyChannelPostingGoal,
         connectChannelModal,
