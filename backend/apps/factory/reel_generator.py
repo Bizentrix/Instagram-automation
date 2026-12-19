@@ -56,8 +56,15 @@ from apps.ai_assistant.gemini_service import FLASH_MODELS, _gemini_configured, g
 from apps.ai_images import sources as img_sources
 from apps.content.media_processing import process_video_file, resolve_ffmpeg_binary
 from apps.content.models import MediaAsset
+from .dark_ui_renderer import (
+    render_2d_creator_avatar_png,
+    render_dark_ui_card_png,
+    render_dark_ui_grid_bg,
+    render_dark_ui_subtitle_png,
+)
 from .provider_pool import (
     get_hf_candidates,
+    get_provider_candidates,
     is_quota_or_auth_error,
     mark_credential_issue,
     record_credential_usage,
@@ -68,7 +75,12 @@ logger = logging.getLogger(__name__)
 FONTS_DIR = Path(__file__).resolve().parent.parent / 'ai_images' / 'fonts'
 
 AVAILABLE_VOICES = [
-    {'id': 'en-US-AndrewNeural', 'label': 'Andrew (US Male · Warm Storytelling)'},
+    {'id': 'eleven_adam', 'label': '★ ElevenLabs Adam (Viral Creator Male · Uses ElevenLabs API)'},
+    {'id': 'eleven_rachel', 'label': '★ ElevenLabs Rachel (Crisp Storytelling Female · Uses ElevenLabs API)'},
+    {'id': 'eleven_josh', 'label': '★ ElevenLabs Josh (Energetic Tech Explainer · Uses ElevenLabs API)'},
+    {'id': 'eleven_bella', 'label': '★ ElevenLabs Bella (Warm Narrative Female · Uses ElevenLabs API)'},
+    {'id': 'eleven_charlie', 'label': '★ ElevenLabs Charlie (Casual Conversational · Uses ElevenLabs API)'},
+    {'id': 'en-US-AndrewNeural', 'label': 'Andrew (Auto-Upgrades to ElevenLabs if linked · Free Edge-TTS fallback)'},
     {'id': 'en-IN-PrabhatNeural', 'label': 'Prabhat (India Male · Storytelling & Tech)'},
     {'id': 'en-IN-NeerjaNeural', 'label': 'Neerja (India Female · Warm Narrative)'},
     {'id': 'en-US-AvaNeural', 'label': 'Ava (US Female · Crisp & Clear)'},
@@ -76,6 +88,22 @@ AVAILABLE_VOICES = [
     {'id': 'en-US-BrianNeural', 'label': 'Brian (US Male · Deep Cinema Voice)'},
     {'id': 'en-US-EmmaNeural', 'label': 'Emma (US Female · Expressive Story)'},
 ]
+
+# Pre-built public ElevenLabs voice IDs mapped smoothly from UI voice selections
+ELEVENLABS_VOICE_IDS = {
+    'eleven_adam': 'pNInz6obpgDQGcFmaJgB',
+    'eleven_rachel': '21m00Tcm4TlvDq8ikWAM',
+    'eleven_josh': 'TxGEqnHWrfWFTfGW9XjX',
+    'eleven_bella': 'EXAVITQu4vr4xnSDxMaL',
+    'eleven_charlie': 'IKne3meq5aSn9XLyUdCD',
+    'en-US-AndrewNeural': 'pNInz6obpgDQGcFmaJgB',
+    'en-IN-PrabhatNeural': 'TxGEqnHWrfWFTfGW9XjX',
+    'en-IN-NeerjaNeural': '21m00Tcm4TlvDq8ikWAM',
+    'en-US-AvaNeural': 'EXAVITQu4vr4xnSDxMaL',
+    'en-GB-RyanNeural': 'IKne3meq5aSn9XLyUdCD',
+    'en-US-BrianNeural': 'pNInz6obpgDQGcFmaJgB',
+    'en-US-EmmaNeural': '21m00Tcm4TlvDq8ikWAM',
+}
 
 STYLE_PRESETS = {
     'pixar_story': (
@@ -93,6 +121,11 @@ STYLE_PRESETS = {
     'tech_modern': (
         'Ultra-crisp futuristic technology documentary vertical 9:16 cinematography: sleek studio lighting, '
         'glowing holographic interfaces, deep obsidian and electric cobalt palette, ZERO text.'
+    ),
+    'dark_ui_avatar': (
+        'Dark engineering grid (#0D0F0C) UI motion-graphics explainer style with frosted glass cards, '
+        'neon acid-lime (#B8F500) highlights, mobile/code mockups, persistent bottom-right 2D creator avatar, '
+        'and bold geometric sans kinetic subtitles with Figma-style lime bounding boxes.'
     ),
 }
 
@@ -271,11 +304,17 @@ def plan_60s_reel_storyboard(
     ep_block, locked_char, prev_cliff = _build_episode_continuity_context(series, episode_number)
     ep_num = int(episode_number or (series.episodes.count() + 1)) if series else None
     script_hint = f"\nAdapt or include the creator's script notes below:\n{custom_script[:1500]}\n" if custom_script.strip() else ""
+    dark_ui_hint = (
+        "\nIMPORTANT FOR DARK UI AVATAR STYLE: Write punchy, direct first/second-person tech/creator explainer beats "
+        "(hook, workflow secrets, tool comparisons, analytics insights, clear takeaways). Give every scene a crisp 2-4 word `editorial_title` for its animated UI card header.\n"
+        if style == 'dark_ui_avatar'
+        else ""
+    )
     prompt = f"""Create a vivid, deeply engaging {target_seconds}-second vertical Instagram Reel animated story (~{words_target} spoken words total, split into {scene_count} distinct fast-paced visual scenes of ~10-14 spoken words each so the visuals change every ~4.5 seconds!).
 TOPIC / STORY: {topic_clean}
 TONE: {tone}
 VISUAL STYLE: {visual_style_instruction}
-{ep_block}{script_hint}
+{dark_ui_hint}{ep_block}{script_hint}
 Storytelling pacing & continuity rules:
 - Define `character_sheet` first (exact age, face, hair, signature outfit, lighting palette) so the protagonist looks identical across all {scene_count} scenes (and across episodes if in a series!).
 - Scene 1: Vivid opening visual hook / pickup (10-14 spoken words).
@@ -732,11 +771,16 @@ async def _edge_tts_synthesize_scene(text: str, voice: str, out_mp3: str) -> lis
     return words
 
 
-def _build_karaoke_subtitle_events(words: list[dict], fallback_text: str, dur: float) -> list[dict]:
+def _build_karaoke_subtitle_events(
+    words: list[dict],
+    fallback_text: str,
+    dur: float,
+    chunk_size: int = 4,
+) -> list[dict]:
     """
-    Build clean, uncluttered 3-4 word phrase subtitles (one steady card per phrase,
-    highlighting only the single most expressive keyword in gold `#F5B749`) so subtitles
-    stay readable and never flicker or crowd the animated character.
+    Build clean, uncluttered 1-4 word phrase subtitles (one steady card per phrase,
+    highlighting the single most expressive keyword) so subtitles stay readable
+    and never crowd the screen.
     """
     if not words:
         toks = (fallback_text or '').split()
@@ -749,7 +793,7 @@ def _build_karaoke_subtitle_events(words: list[dict], fallback_text: str, dur: f
         ]
 
     events = []
-    chunk_size = 4
+    chunk_size = max(1, min(6, int(chunk_size or 4)))
     n_words = len(words)
     for idx in range(0, n_words, chunk_size):
         slice_w = words[idx:idx + chunk_size]
@@ -761,7 +805,7 @@ def _build_karaoke_subtitle_events(words: list[dict], fallback_text: str, dur: f
             en = round(max(slice_w[-1]['end'] + 0.15, st + 0.6), 2)
         if en <= st:
             en = round(st + 0.6, 2)
-        # Pick the longest expressive word in the 4-word phrase for subtle gold accent
+        # Pick the longest expressive word in the phrase for emphasis
         best_idx = max(
             range(len(phrase_tokens)),
             key=lambda i: len(re.sub(r'[^A-Za-z0-9]', '', phrase_tokens[i])),
@@ -775,13 +819,96 @@ def _build_karaoke_subtitle_events(words: list[dict], fallback_text: str, dur: f
     return events
 
 
-def synthesize_scene_audio(text: str, voice: str, out_mp3: str, ffmpeg_exe: str) -> tuple[float, list[dict]]:
-    """Generate neural storytelling TTS audio and word-timed karaoke subtitle cues."""
-    words = []
-    try:
-        words = _run_async_safe(_edge_tts_synthesize_scene(text, voice, out_mp3)) or []
-    except Exception as exc:
-        logger.warning('edge-tts failed, using fallback silence: %s', exc)
+def _elevenlabs_tts_with_timestamps(text: str, voice: str, out_mp3: str, org) -> tuple[list[dict] | None, str]:
+    """
+    Generate studio-grade narration via ElevenLabs `/with-timestamps` across all active connected accounts,
+    returning exact word boundaries + engine tag (`elevenlabs`). Automatically fails over on quota/auth errors.
+    """
+    cands = get_provider_candidates(org, 'elevenlabs') if org else []
+    if not cands:
+        return None, ''
+    vid = ELEVENLABS_VOICE_IDS.get(voice, ELEVENLABS_VOICE_IDS['eleven_adam'])
+    url = f'https://api.elevenlabs.io/v1/text-to-speech/{vid}/with-timestamps'
+    payload = {
+        'text': text,
+        'model_id': 'eleven_multilingual_v2',
+        'voice_settings': {
+            'stability': 0.42,
+            'similarity_boost': 0.78,
+            'style': 0.35,
+            'use_speaker_boost': True,
+        },
+    }
+    for cred_id, api_key, _acct in cands:
+        try:
+            resp = requests.post(
+                url,
+                headers={'xi-api-key': api_key, 'Content-Type': 'application/json'},
+                json=payload,
+                timeout=35,
+            )
+            if resp.status_code != 200:
+                should_failover, is_inv = is_quota_or_auth_error(resp.status_code, resp.text)
+                if should_failover:
+                    mark_credential_issue(cred_id, f'ElevenLabs HTTP {resp.status_code}', is_invalid=is_inv, cooldown_hours=12)
+                continue
+            data = resp.json() or {}
+            b64 = data.get('audio_base64')
+            if not b64:
+                continue
+            with open(out_mp3, 'wb') as f:
+                f.write(base64.b64decode(b64))
+            align = data.get('alignment') or {}
+            chars = align.get('characters') or []
+            starts = align.get('character_start_times_seconds') or []
+            ends = align.get('character_end_times_seconds') or []
+            words = []
+            cur_w, cur_st, cur_en = [], None, 0.0
+            for ch, st, en in zip(chars, starts, ends):
+                if ch.isspace():
+                    if cur_w:
+                        words.append({'word': ''.join(cur_w), 'start': float(cur_st or 0.0), 'end': float(cur_en)})
+                        cur_w, cur_st = [], None
+                else:
+                    if cur_st is None:
+                        cur_st = st
+                    cur_w.append(ch)
+                    cur_en = max(float(en), float(cur_st) + 0.05)
+            if cur_w:
+                words.append({'word': ''.join(cur_w), 'start': float(cur_st or 0.0), 'end': float(cur_en)})
+            record_credential_usage(cred_id, units=len(text))
+            return words, 'elevenlabs'
+        except Exception as exc:
+            logger.info('ElevenLabs TTS attempt skipped: %s', exc)
+    return None, ''
+
+
+def synthesize_scene_audio(
+    text: str,
+    voice: str,
+    out_mp3: str,
+    ffmpeg_exe: str,
+    chunk_size: int = 4,
+    org=None,
+) -> tuple[float, list[dict], str]:
+    """Generate ElevenLabs Studio narration (when linked) or Edge-TTS neural voiceover + timed subtitle cues."""
+    words = None
+    voice_engine = 'edge_tts'
+
+    if org and not _is_testing_env():
+        el_words, el_used = _elevenlabs_tts_with_timestamps(text, voice, out_mp3, org)
+        if el_words is not None and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+            words = el_words
+            voice_engine = el_used
+
+    if words is None:
+        try:
+            edge_voice = voice if ('-' in str(voice)) else 'en-US-AndrewNeural'
+            words = _run_async_safe(_edge_tts_synthesize_scene(text, edge_voice, out_mp3)) or []
+            voice_engine = 'edge_tts'
+        except Exception as exc:
+            logger.warning('edge-tts failed, using fallback silence: %s', exc)
+            words = []
 
     if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
         dur = _probe_duration(ffmpeg_exe, out_mp3)
@@ -799,8 +926,8 @@ def synthesize_scene_audio(text: str, voice: str, out_mp3: str, ffmpeg_exe: str)
             timeout=30,
         )
 
-    events = _build_karaoke_subtitle_events(words, text, dur)
-    return dur, events
+    events = _build_karaoke_subtitle_events(words, text, dur, chunk_size=chunk_size)
+    return dur, events, voice_engine
 
 
 def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int) -> str | None:
@@ -1395,9 +1522,151 @@ def _fetch_pexels_vertical_video(query: str, pexels_key: str, tmpdir: str, idx: 
     return None
 
 
-def _fetch_pixabay_video(query: str, tmpdir: str, idx: int) -> str | None:
-    """Optional free Pixabay HD stock videos (`PIXABAY_API_KEY`)."""
-    pix_key = (os.getenv('PIXABAY_API_KEY') or '').strip()
+def _fetch_fal_ai_video(
+    visual_prompt: str,
+    motion_prompt: str,
+    img_src: str | None,
+    fal_key: str,
+    tmpdir: str,
+    idx: int,
+) -> tuple[str | None, str, int | None, str]:
+    """Generate real moving 9:16 AI video via fal.ai Queue API (`wan/v2.2-a14b` or `ltx-video`)."""
+    if not fal_key:
+        return None, '', None, 'missing key'
+    headers = {'Authorization': f'Key {fal_key}', 'Content-Type': 'application/json'}
+    prompt_txt = f"{visual_prompt}. {motion_prompt}".strip('. ')
+    data_uri = None
+    if img_src and os.path.exists(img_src):
+        try:
+            with open(img_src, 'rb') as fp:
+                data_uri = 'data:image/jpeg;base64,' + base64.b64encode(fp.read()).decode('ascii')
+        except Exception:
+            data_uri = None
+
+    endpoints = (
+        [
+            ('fal-ai/wan/v2.2-a14b/image-to-video', {'image_url': data_uri, 'prompt': prompt_txt, 'aspect_ratio': '9:16', 'resolution': '480p'}, 'fal_wan_22'),
+            ('fal-ai/ltx-video/image-to-video', {'image_url': data_uri, 'prompt': prompt_txt}, 'fal_ltx_video'),
+        ]
+        if data_uri
+        else [
+            ('fal-ai/wan/v2.2-5b/text-to-video', {'prompt': prompt_txt, 'aspect_ratio': '9:16', 'resolution': '480p'}, 'fal_wan_22'),
+            ('fal-ai/ltx-video', {'prompt': prompt_txt, 'aspect_ratio': '9:16'}, 'fal_ltx_video'),
+        ]
+    )
+
+    last_code, last_msg = None, ''
+    for ep, body, eng_name in endpoints:
+        try:
+            sub = requests.post(f'https://queue.fal.run/{ep}', headers=headers, json=body, timeout=20)
+            if sub.status_code not in (200, 201, 202):
+                last_code, last_msg = sub.status_code, sub.text[:200]
+                if sub.status_code in (401, 402, 403, 429):
+                    return None, '', last_code, last_msg
+                continue
+            sjson = sub.json() or {}
+            status_url = sjson.get('status_url')
+            resp_url = sjson.get('response_url')
+            video_url = ((sjson.get('video') or {}) if isinstance(sjson.get('video'), dict) else {}).get('url')
+            if status_url and not video_url:
+                for _ in range(36):
+                    time.sleep(2.5)
+                    st = requests.get(status_url, headers=headers, timeout=12)
+                    if st.status_code == 200:
+                        st_j = st.json() or {}
+                        if st_j.get('status') == 'COMPLETED':
+                            rr = requests.get(resp_url or status_url, headers=headers, timeout=15)
+                            r_j = rr.json() if rr.status_code == 200 else {}
+                            video_url = ((r_j.get('video') or {}) if isinstance(r_j.get('video'), dict) else {}).get('url') or r_j.get('video_url')
+                            break
+                        if st_j.get('status') in ('FAILED', 'CANCELLED'):
+                            break
+            if video_url:
+                vr = requests.get(video_url, timeout=45)
+                if vr.status_code == 200 and len(vr.content) > 15_000:
+                    vp = os.path.join(tmpdir, f'fal_{idx}.mp4')
+                    with open(vp, 'wb') as f:
+                        f.write(vr.content)
+                    return vp, eng_name, 200, ''
+        except Exception as exc:
+            last_msg = str(exc)[:180]
+    return None, '', last_code, last_msg
+
+
+def _fetch_replicate_video(
+    visual_prompt: str,
+    motion_prompt: str,
+    img_src: str | None,
+    rep_tok: str,
+    tmpdir: str,
+    idx: int,
+) -> tuple[str | None, str, int | None, str]:
+    """Generate real moving 9:16 AI video via Replicate REST API (`wan-2.2-fast` or `minimax/video-01`)."""
+    if not rep_tok:
+        return None, '', None, 'missing token'
+    headers = {'Authorization': f'Bearer {rep_tok}', 'Content-Type': 'application/json', 'Prefer': 'wait=60'}
+    prompt_txt = f"{visual_prompt}. {motion_prompt}".strip('. ')
+    data_uri = None
+    if img_src and os.path.exists(img_src):
+        try:
+            with open(img_src, 'rb') as fp:
+                data_uri = 'data:image/jpeg;base64,' + base64.b64encode(fp.read()).decode('ascii')
+        except Exception:
+            data_uri = None
+
+    models = (
+        [('wan-video/wan-2.2-i2v-fast', {'image': data_uri, 'prompt': prompt_txt}, 'replicate_wan_22')]
+        if data_uri
+        else [
+            ('wan-video/wan-2.2-t2v-fast', {'prompt': prompt_txt, 'aspect_ratio': '9:16'}, 'replicate_wan_22'),
+            ('minimax/video-01-live', {'prompt': prompt_txt}, 'replicate_minimax'),
+        ]
+    )
+
+    last_code, last_msg = None, ''
+    for model_slug, inp, eng_name in models:
+        try:
+            pr = requests.post(
+                f'https://api.replicate.com/v1/models/{model_slug}/predictions',
+                headers=headers,
+                json={'input': inp},
+                timeout=70,
+            )
+            if pr.status_code not in (200, 201, 202):
+                last_code, last_msg = pr.status_code, pr.text[:200]
+                if pr.status_code in (401, 402, 403, 429):
+                    return None, '', last_code, last_msg
+                continue
+            pjson = pr.json() or {}
+            get_url = (pjson.get('urls') or {}).get('get')
+            output = pjson.get('output')
+            status_val = pjson.get('status')
+            if status_val not in ('succeeded', 'failed', 'canceled') and get_url:
+                for _ in range(30):
+                    time.sleep(2.5)
+                    gr = requests.get(get_url, headers={'Authorization': f'Bearer {rep_tok}'}, timeout=15)
+                    if gr.status_code == 200:
+                        gj = gr.json() or {}
+                        output = gj.get('output')
+                        status_val = gj.get('status')
+                        if status_val in ('succeeded', 'failed', 'canceled'):
+                            break
+            out_url = output[0] if isinstance(output, list) and output else (output if isinstance(output, str) else None)
+            if out_url and out_url.startswith('http'):
+                vr = requests.get(out_url, timeout=45)
+                if vr.status_code == 200 and len(vr.content) > 15_000:
+                    vp = os.path.join(tmpdir, f'rep_{idx}.mp4')
+                    with open(vp, 'wb') as f:
+                        f.write(vr.content)
+                    return vp, eng_name, 200, ''
+        except Exception as exc:
+            last_msg = str(exc)[:180]
+    return None, '', last_code, last_msg
+
+
+def _fetch_pixabay_video(query: str, tmpdir: str, idx: int, pix_key: str = '') -> str | None:
+    """Optional free Pixabay HD stock videos (pooled key or `PIXABAY_API_KEY`)."""
+    pix_key = (pix_key or os.getenv('PIXABAY_API_KEY') or '').strip()
     if not pix_key:
         return None
     try:
@@ -1514,21 +1783,19 @@ def _fetch_wikimedia_open_image(query: str, out_jpg: str, idx: int) -> str | Non
 
 
 def _render_fallback_scene_image(scene: dict, out_jpg: str, idx: int, org_name: str = '') -> tuple[str, str]:
-    """Rich atmospheric cinema gradient canvas when remote generators are offline."""
-    palettes = [
-        ((16, 22, 34), (42, 62, 92)),
-        ((24, 20, 32), (68, 48, 84)),
-        ((14, 28, 30), (36, 68, 66)),
-        ((28, 22, 18), (82, 54, 34)),
-    ]
-    c1, c2 = palettes[idx % len(palettes)]
-    img = Image.new('RGB', (1080, 1920), c1)
-    draw = ImageDraw.Draw(img)
-    for y in range(0, 1920, 8):
-        t = y / 1920.0
-        col = tuple(int(c1[k] * (1 - t) + c2[k] * t) for k in range(3))
-        draw.rectangle([0, y, 1080, y + 8], fill=col)
-    img.save(out_jpg, 'JPEG', quality=90)
+    """Editorial dark-grid motion-card canvas fallback so scenes never render blank empty gradients."""
+    tmp_bg = out_jpg + '.bg.png'
+    tmp_card = out_jpg + '.card.png'
+    render_dark_ui_grid_bg(tmp_bg, idx)
+    render_dark_ui_card_png(scene, scene.get('editorial_title') or '', org_name, idx, tmp_card)
+    with Image.open(tmp_bg).convert('RGBA') as bg, Image.open(tmp_card).convert('RGBA') as card:
+        bg.alpha_composite(card, (60, 210))
+        bg.convert('RGB').save(out_jpg, 'JPEG', quality=92)
+    for fp in (tmp_bg, tmp_card):
+        try:
+            os.remove(fp)
+        except OSError:
+            pass
     return out_jpg, 'editorial_canvas'
 
 
@@ -1720,6 +1987,97 @@ def _generate_dynamic_ambient_wav(duration: float, out_wav: str) -> str:
     return out_wav
 
 
+def _render_dark_ui_avatar_scene(
+    *,
+    scene_idx: int,
+    scene: dict,
+    duration: float,
+    phrases: list[dict],
+    audio_mp3: str,
+    ffmpeg_exe: str,
+    tmpdir: str,
+    org_name: str,
+    topic_prompt: str,
+) -> tuple[str, str, bytes]:
+    """
+    Render crisp `@dan.ai.telugu`-style Dark Engineering Grid + Floating Neon Acid-Lime UI Motion Card +
+    Persistent Bottom-Right Talking 2D Creator Avatar + Mid-Lower-Left Figma Word-Box Kinetic Subtitles.
+    """
+    bg_png = render_dark_ui_grid_bg(os.path.join(tmpdir, f'dui_bg_{scene_idx}.png'), scene_idx)
+    card_png = render_dark_ui_card_png(scene, topic_prompt, org_name, scene_idx, os.path.join(tmpdir, f'dui_card_{scene_idx}.png'))
+    av_closed = render_2d_creator_avatar_png(scene_idx, False, os.path.join(tmpdir, f'dui_av0_{scene_idx}.png'))
+    av_open = render_2d_creator_avatar_png(scene_idx, True, os.path.join(tmpdir, f'dui_av1_{scene_idx}.png'))
+
+    cap_pngs = []
+    for p_idx, phr in enumerate(phrases or []):
+        wds = phr.get('words') or (phr.get('text') or '').split()
+        if wds:
+            png = render_dark_ui_subtitle_png(
+                wds,
+                int(phr.get('active_idx', 0)),
+                os.path.join(tmpdir, f'dui_cap_{scene_idx}_{p_idx}.png'),
+            )
+            cap_pngs.append((png, phr['start'], phr['end']))
+
+    out_clip = os.path.join(tmpdir, f'clip_{scene_idx}.mp4')
+    cmd = [
+        ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
+        '-loop', '1', '-t', f'{duration:.2f}', '-i', bg_png,
+        '-i', audio_mp3,
+        '-loop', '1', '-t', f'{duration:.2f}', '-i', card_png,
+        '-loop', '1', '-t', f'{duration:.2f}', '-i', av_closed,
+        '-loop', '1', '-t', f'{duration:.2f}', '-i', av_open,
+    ]
+    filter_parts = [
+        '[0:v]fps=30,format=yuv420p[v0]',
+        "[v0][2:v]overlay=60:'195+10*sin(t*1.8)':shortest=1[vcard]",
+        "[vcard][3:v]overlay=625:1320:shortest=1[vav0]",
+        "[vav0][4:v]overlay=625:1320:enable='lt(mod(t,0.34),0.17)':shortest=1[vav1]",
+    ]
+    last_label = '[vav1]'
+    next_in_idx = 5
+
+    for idx, (png, st, en) in enumerate(cap_pngs[:24]):
+        cmd += ['-loop', '1', '-t', f'{duration:.2f}', '-i', png]
+        next_label = f'[vc_{scene_idx}_{idx}]'
+        filter_parts.append(
+            f"{last_label}[{next_in_idx}:v]overlay=64:1255:enable='between(t,{st:.2f},{en:.2f})':shortest=1{next_label}"
+        )
+        last_label = next_label
+        next_in_idx += 1
+
+    fade_out_v = max(0.25, duration - 0.14)
+    fade_out_a = max(0.25, duration - 0.08)
+    filter_parts.append(f"{last_label}fade=t=in:st=0:d=0.12,fade=t=out:st={fade_out_v:.2f}:d=0.14[vfinal]")
+    filter_parts.append(f"[1:a]afade=t=in:st=0:d=0.05,afade=t=out:st={fade_out_a:.2f}:d=0.08[afinal]")
+
+    cmd += [
+        '-filter_complex', ';'.join(filter_parts),
+        '-map', '[vfinal]', '-map', '[afinal]',
+        '-t', f'{duration:.2f}',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+        '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+        out_clip,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
+    if proc.returncode != 0 or not os.path.exists(out_clip):
+        raise RuntimeError(f'Dark UI Scene {scene_idx} FFmpeg error: {(proc.stderr or "")[-300:]}')
+
+    preview_bytes = b''
+    try:
+        prev_jpg = os.path.join(tmpdir, f'liveprev_{scene_idx}.jpg')
+        subprocess.run(
+            [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-ss', '0.5', '-i', out_clip, '-vframes', '1', '-vf', 'scale=360:640', prev_jpg],
+            capture_output=True, text=True, timeout=20,
+        )
+        if os.path.exists(prev_jpg):
+            with open(prev_jpg, 'rb') as pf:
+                preview_bytes = pf.read()
+    except Exception:
+        pass
+    return out_clip, 'dark_ui_avatar', preview_bytes
+
+
 def _render_scene_video_with_captions(
     *,
     scene_idx: int,
@@ -1734,7 +2092,22 @@ def _render_scene_video_with_captions(
     tmpdir: str,
     org_name: str,
     org=None,
-) -> tuple[str, str]:
+    style: str = 'pixar_story',
+    topic_prompt: str = '',
+) -> tuple[str, str, bytes]:
+    if style == 'dark_ui_avatar':
+        return _render_dark_ui_avatar_scene(
+            scene_idx=scene_idx,
+            scene=scene,
+            duration=duration,
+            phrases=phrases,
+            audio_mp3=audio_mp3,
+            ffmpeg_exe=ffmpeg_exe,
+            tmpdir=tmpdir,
+            org_name=org_name,
+            topic_prompt=topic_prompt,
+        )
+
     vid_src = None
     img_src = None
     used = ''
@@ -1743,9 +2116,40 @@ def _render_scene_video_with_captions(
     pquery = scene.get('pexels_query') or 'person city'
 
     hf_candidates = get_hf_candidates(org) if org else ([(None, hf_token, 'hf')] if hf_token else [])
+    fal_candidates = get_provider_candidates(org, 'fal_ai') if org else []
+    rep_candidates = get_provider_candidates(org, 'replicate') if org else []
+    px_candidates = get_provider_candidates(org, 'pexels') if org else ([(None, pexels_key, 'pexels')] if pexels_key else [])
+    pix_candidates = get_provider_candidates(org, 'pixabay') if org else []
 
-    # 1. Hugging Face Authenticated Inference API Video / Image (auto-failover across connected HF accounts!)
-    if provider in ('huggingface', 'auto') and hf_candidates:
+    # 1. Dedicated Cloud AI Video APIs first (fal.ai Wan 2.2 / LTX, Replicate Wan 2.2 / Minimax)
+    if provider in ('fal_ai', 'auto') and fal_candidates:
+        for cred_id, fkey, acct_lbl in fal_candidates:
+            vpath, feng, fcode, fmsg = _fetch_fal_ai_video(vprompt, mprompt, None, fkey, tmpdir, scene_idx)
+            if vpath:
+                vid_src = vpath
+                used = f'{feng}@{acct_lbl}' if acct_lbl not in ('fal_ai', 'env_fal_ai') else feng
+                if cred_id:
+                    record_credential_usage(cred_id, units=1)
+                break
+            should_fo, is_inv = is_quota_or_auth_error(fcode, fmsg)
+            if should_fo and cred_id:
+                mark_credential_issue(cred_id, fmsg or f'fal HTTP {fcode}', is_invalid=is_inv)
+
+    if not vid_src and provider in ('replicate', 'auto') and rep_candidates:
+        for cred_id, rtok, acct_lbl in rep_candidates:
+            vpath, reng, rcode, rmsg = _fetch_replicate_video(vprompt, mprompt, None, rtok, tmpdir, scene_idx)
+            if vpath:
+                vid_src = vpath
+                used = f'{reng}@{acct_lbl}' if acct_lbl not in ('replicate', 'env_replicate') else reng
+                if cred_id:
+                    record_credential_usage(cred_id, units=1)
+                break
+            should_fo, is_inv = is_quota_or_auth_error(rcode, rmsg)
+            if should_fo and cred_id:
+                mark_credential_issue(cred_id, rmsg or f'Replicate HTTP {rcode}', is_invalid=is_inv)
+
+    # 2. Hugging Face Authenticated Inference API Video / Image (auto-failover across connected HF accounts!)
+    if not vid_src and provider in ('huggingface', 'auto') and hf_candidates:
         start = scene_idx % len(hf_candidates)
         for off in range(len(hf_candidates)):
             cred_id, cand_tok, acct_lbl = hf_candidates[(start + off) % len(hf_candidates)]
@@ -1775,16 +2179,24 @@ def _render_scene_video_with_captions(
                             record_credential_usage(cred_id, gpu_sec=18)
                         break
 
-    # 3. Stock Video APIs when explicit Pexels requested or key present
-    if not vid_src and not img_src and provider in ('pexels', 'auto') and pexels_key:
-        vid_src = _fetch_pexels_vertical_video(pquery, pexels_key, tmpdir, scene_idx)
-        if vid_src:
-            used = 'pexels_video'
+    # 3. Stock HD Video APIs when explicit Pexels/Pixabay requested OR pooled keys are connected
+    if not vid_src and not img_src and provider in ('pexels', 'auto') and px_candidates:
+        for cred_id, pk, _ in px_candidates:
+            vid_src = _fetch_pexels_vertical_video(pquery, pk, tmpdir, scene_idx)
+            if vid_src:
+                used = 'pexels_video'
+                if cred_id:
+                    record_credential_usage(cred_id, units=1)
+                break
 
-    if not vid_src and not img_src and provider == 'pexels':
-        vid_src = _fetch_pixabay_video(pquery, tmpdir, scene_idx)
-        if vid_src:
-            used = 'pixabay_video'
+    if not vid_src and not img_src and provider in ('pexels', 'auto') and pix_candidates:
+        for cred_id, pk, _ in pix_candidates:
+            vid_src = _fetch_pixabay_video(pquery, tmpdir, scene_idx, pix_key=pk)
+            if vid_src:
+                used = 'pixabay_video'
+                if cred_id:
+                    record_credential_usage(cred_id, units=1)
+                break
 
     # Refresh active candidates in case Inference API marked one into cooldown above
     if org:
@@ -1820,7 +2232,34 @@ def _render_scene_video_with_captions(
             if img_src:
                 used = hs_used
 
-    # 5. Animate EVERY Scene Keyframe into Real Moving AI Video (Wan 2.2 / Wan 2.1 / LTX-Video ZeroGPU Spaces with Pool Failover)
+    # 5. Animate EVERY Scene Keyframe into Real Moving AI Video (fal.ai -> Replicate -> HF ZeroGPU Spaces)
+    if not vid_src and img_src and provider in ('auto', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde'):
+        if fal_candidates and provider in ('auto', 'fal_ai', 'pollinations_flux'):
+            for cred_id, fkey, _ in fal_candidates:
+                vpath, feng, fcode, fmsg = _fetch_fal_ai_video(vprompt, mprompt, img_src, fkey, tmpdir, scene_idx)
+                if vpath:
+                    vid_src = vpath
+                    used = f'{feng}+{used}' if used else feng
+                    if cred_id:
+                        record_credential_usage(cred_id, units=1)
+                    break
+                should_fo, is_inv = is_quota_or_auth_error(fcode, fmsg)
+                if should_fo and cred_id:
+                    mark_credential_issue(cred_id, fmsg or f'fal HTTP {fcode}', is_invalid=is_inv)
+
+    if not vid_src and img_src and rep_candidates and provider in ('auto', 'replicate', 'pollinations_flux'):
+        for cred_id, rtok, _ in rep_candidates:
+            vpath, reng, rcode, rmsg = _fetch_replicate_video(vprompt, mprompt, img_src, rtok, tmpdir, scene_idx)
+            if vpath:
+                vid_src = vpath
+                used = f'{reng}+{used}' if used else reng
+                if cred_id:
+                    record_credential_usage(cred_id, units=1)
+                break
+            should_fo, is_inv = is_quota_or_auth_error(rcode, rmsg)
+            if should_fo and cred_id:
+                mark_credential_issue(cred_id, rmsg or f'Replicate HTTP {rcode}', is_invalid=is_inv)
+
     if org:
         hf_candidates = get_hf_candidates(org)
     if not vid_src and img_src and provider in ('auto', 'huggingface', 'pollinations_flux', 'ai_horde'):
@@ -1837,11 +2276,30 @@ def _render_scene_video_with_captions(
             vid_src = anim_mp4
             used = f'{anim_engine}+{used}' if used else anim_engine
 
-    # 6. Pixabay / Wikimedia Commons Open-Source Stock Video fallback if video animation unavailable
-    if not vid_src and not img_src and provider in ('pexels', 'auto'):
-        vid_src = _fetch_pixabay_video(pquery, tmpdir, scene_idx)
-        if vid_src:
-            used = 'pixabay_video'
+    # 6. Pixabay / Pexels / Wikimedia Commons Open-Source Stock Video fallback if AI video animation unavailable
+    if not vid_src and provider in ('pexels', 'auto') and (not img_src or pix_candidates or px_candidates):
+        if px_candidates:
+            for cred_id, pk, _ in px_candidates:
+                vp = _fetch_pexels_vertical_video(pquery, pk, tmpdir, scene_idx)
+                if vp:
+                    vid_src = vp
+                    used = 'pexels_video'
+                    if cred_id:
+                        record_credential_usage(cred_id, units=1)
+                    break
+        if not vid_src and pix_candidates:
+            for cred_id, pk, _ in pix_candidates:
+                vp = _fetch_pixabay_video(pquery, tmpdir, scene_idx, pix_key=pk)
+                if vp:
+                    vid_src = vp
+                    used = 'pixabay_video'
+                    if cred_id:
+                        record_credential_usage(cred_id, units=1)
+                    break
+        if not vid_src and not img_src:
+            vid_src = _fetch_pixabay_video(pquery, tmpdir, scene_idx)
+            if vid_src:
+                used = 'pixabay_video'
 
     if not vid_src and not img_src and provider in ('wikimedia', 'auto'):
         vid_src = _fetch_wikimedia_open_video(pquery, tmpdir, scene_idx)
@@ -2065,20 +2523,39 @@ def generate_60s_reel_job(job) -> MediaAsset:
             series.save(update_fields=s_fields + ['updated_at'])
 
     with tempfile.TemporaryDirectory(prefix='pro_reel_story_') as tmpdir:
+        has_eleven = bool(get_provider_candidates(org, 'elevenlabs'))
         job.status = 'voicing'
         job.progress_pct = 35
-        job.step_label = f'Recording neural storytelling voiceover & karaoke cues ({job.voice})...'
+        job.step_label = (
+            f'Recording ElevenLabs Studio voiceover & aligned cues ({job.voice})...'
+            if has_eleven
+            else f'Recording neural storytelling voiceover & karaoke cues ({job.voice})...'
+        )
         job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
+        chunk_len = 3 if style == 'dark_ui_avatar' else 4
         scene_audio = []
+        voice_engines = set()
         for idx, sc in enumerate(scenes):
             amp3 = os.path.join(tmpdir, f'voice_{idx}.mp3')
-            dur, phrases = synthesize_scene_audio(sc['narration'], job.voice, amp3, ffmpeg_exe)
+            dur, phrases, v_eng = synthesize_scene_audio(
+                sc['narration'],
+                job.voice,
+                amp3,
+                ffmpeg_exe,
+                chunk_size=chunk_len,
+                org=org,
+            )
+            voice_engines.add(v_eng)
             scene_audio.append((dur, phrases, amp3))
 
         job.status = 'rendering_scenes'
         job.progress_pct = 50
-        job.step_label = f'Generating {len(scenes)} animated AI scenes (Wan 2.2 / Hunyuan / CogVideoX / PyramidFlow / Sana)...'
+        job.step_label = (
+            f'Rendering {len(scenes)} Dark Engineering Grid + UI Motion + 2D Avatar beats...'
+            if style == 'dark_ui_avatar'
+            else f'Generating {len(scenes)} animated AI scenes (fal.ai / Replicate / Wan 2.2 / Pexels / Sana)...'
+        )
         job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
         progress_lock = threading.Lock()
@@ -2100,6 +2577,8 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 tmpdir=tmpdir,
                 org_name=org.name,
                 org=org,
+                style=style,
+                topic_prompt=job.topic_prompt,
             )
             prev_url = ''
             if prev_bytes:
@@ -2108,7 +2587,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                     prev_url = default_storage.url(prev_rel)
                 except Exception:
                     prev_url = ''
-            is_ai_video = any(k in (eng_used or '') for k in ('wan', 'hunyuan', 'cogvideo', 'pyramid', 'ltx', 'video', 'i2v', 't2v'))
+            is_ai_video = any(k in (eng_used or '') for k in ('wan', 'hunyuan', 'cogvideo', 'pyramid', 'ltx', 'video', 'i2v', 't2v', 'dark_ui', 'fal_', 'replicate_'))
             with progress_lock:
                 done_scenes['count'] += 1
                 n_done = done_scenes['count']
@@ -2136,7 +2615,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
             rendered = list(pool.map(_render_one, range(len(scenes))))
 
         clips = [c for c, _ in rendered]
-        providers_used = sorted({u for _, u in rendered})
+        providers_used = sorted({u for _, u in rendered} | voice_engines)
         clip_durs = [d for d, _, _ in scene_audio]
         total_dur = max(10.0, sum(clip_durs))
 

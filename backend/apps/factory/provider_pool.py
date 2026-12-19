@@ -1,9 +1,12 @@
 """
 Multi-Account AI Provider Credential Pool, Live Quota/Credit Monitor & Automatic Failover.
 
-Supports connecting multiple Hugging Face accounts (plus Pexels/Pixabay keys) per workspace,
-checking live account plan & credits via `/api/whoami-v2` + `/api/settings/billing/credits`,
-and failing over seamlessly across accounts + free zero-key engines so video renders never stop.
+Unified across Voice & Video generation APIs:
+  - `elevenlabs`: Studio AI voiceover + word timestamps + live `/v1/user/subscription` character balance
+  - `fal_ai`: Fast Cloud GPU Video (`fal-ai/wan/v2.2-a14b/image-to-video`, `fal-ai/ltx-video`, `fal-ai/flux`)
+  - `replicate`: Cloud AI Video (`wan-video/wan-2.2`, `minimax/video-01-live`)
+  - `huggingface`: Free & Pro ZeroGPU spaces + `/api/whoami-v2` & `/api/settings/billing/credits`
+  - `pexels` / `pixabay`: Live HD Vertical Stock B-Roll APIs
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from .models import ProviderCredential
 logger = logging.getLogger(__name__)
 _POOL_LOCK = threading.Lock()
 
-HF_AVG_SCENE_GPU_SEC = 18  # Avg Wan 2.2 + Z-Image ZeroGPU seconds per animated beat
+HF_AVG_SCENE_GPU_SEC = 18
 HF_FREE_DAILY_GPU_SEC = 300
 HF_PRO_DAILY_GPU_SEC = 1500
 _QUOTA_TOKENS = (
@@ -36,7 +39,17 @@ _QUOTA_TOKENS = (
     '429',
     'insufficient',
     'subscribe to pro',
+    'character limit',
 )
+
+PROVIDER_VERIFIER_URLS = {
+    'elevenlabs',
+    'fal_ai',
+    'replicate',
+    'huggingface',
+    'pexels',
+    'pixabay',
+}
 
 
 def _is_testing() -> bool:
@@ -50,7 +63,7 @@ def is_quota_or_auth_error(status_code: int | None = None, message: str = '') ->
     if status_code in (402, 403, 429):
         return True, False
     low = (message or '').lower()
-    if 'unauthorized' in low or 'invalid token' in low or '401' in low:
+    if 'unauthorized' in low or 'invalid token' in low or 'invalid api key' in low or '401' in low:
         return True, True
     if any(tok in low for tok in _QUOTA_TOKENS):
         return True, False
@@ -68,6 +81,7 @@ def verify_huggingface_token(raw_token: str) -> dict:
             'username': 'test_hf_user',
             'plan_tier': 'free',
             'daily_gpu_quota_sec': HF_FREE_DAILY_GPU_SEC,
+            'used_units': 0,
             'billing_credits_usd': None,
         }
     headers = {'Authorization': f'Bearer {token}'}
@@ -110,11 +124,143 @@ def verify_huggingface_token(raw_token: str) -> dict:
     }
 
 
+def verify_elevenlabs_token(raw_token: str) -> dict:
+    """Validate an ElevenLabs `xi-api-key` and fetch live subscription character limit/usage."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty ElevenLabs API key.'}
+    if _is_testing():
+        return {
+            'valid': True,
+            'username': 'test_eleven_user',
+            'plan_tier': 'free',
+            'daily_gpu_quota_sec': 10000,
+            'used_units': 0,
+        }
+    headers = {'xi-api-key': token}
+    try:
+        r = requests.get('https://api.elevenlabs.io/v1/user/subscription', headers=headers, timeout=10)
+    except Exception as exc:
+        return {'valid': True, 'username': '', 'plan_tier': 'free', 'daily_gpu_quota_sec': 10000, 'warning': str(exc)[:180]}
+
+    if r.status_code in (401, 403):
+        return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid ElevenLabs API key (401).'}
+    if r.status_code != 200:
+        return {'valid': True, 'username': '', 'plan_tier': 'free', 'daily_gpu_quota_sec': 10000, 'warning': f'HTTP {r.status_code}'}
+
+    sub = r.json() or {}
+    tier = str(sub.get('tier') or 'free').strip()
+    char_limit = max(1, int(sub.get('character_limit') or 10000))
+    char_count = max(0, int(sub.get('character_count') or 0))
+    username = ''
+    try:
+        ur = requests.get('https://api.elevenlabs.io/v1/user', headers=headers, timeout=6)
+        if ur.status_code == 200:
+            udata = ur.json() or {}
+            username = str(udata.get('first_name') or '').strip()
+    except Exception:
+        pass
+
+    return {
+        'valid': True,
+        'username': username or f'ElevenLabs ({tier})',
+        'plan_tier': tier[:40],
+        'daily_gpu_quota_sec': char_limit,
+        'used_units': char_count,
+    }
+
+
+def verify_replicate_token(raw_token: str) -> dict:
+    """Validate a Replicate API token via `/v1/account`."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty Replicate token.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'test_rep', 'plan_tier': 'api', 'daily_gpu_quota_sec': 100}
+    try:
+        r = requests.get('https://api.replicate.com/v1/account', headers={'Authorization': f'Bearer {token}'}, timeout=10)
+        if r.status_code == 401:
+            return {'valid': False, 'status_code': 401, 'error': 'Invalid Replicate API token.'}
+        if r.status_code == 200:
+            d = r.json() or {}
+            return {
+                'valid': True,
+                'username': str(d.get('username') or '').strip(),
+                'plan_tier': str(d.get('type') or 'api').strip(),
+                'daily_gpu_quota_sec': 100,
+            }
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 100}
+    return {'valid': True, 'plan_tier': 'api', 'daily_gpu_quota_sec': 100}
+
+
+def verify_fal_ai_token(raw_token: str) -> dict:
+    """Validate a fal.ai API key cleanly without consuming GPU credits."""
+    token = (raw_token or '').strip()
+    if token.lower().startswith('key '):
+        token = token[4:].strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty fal.ai key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'test_fal', 'plan_tier': 'api', 'daily_gpu_quota_sec': 100}
+    try:
+        r = requests.get(
+            'https://queue.fal.run/fal-ai/flux/schnell/requests/00000000-0000-0000-0000-000000000000/status',
+            headers={'Authorization': f'Key {token}'},
+            timeout=10,
+        )
+        if r.status_code == 401:
+            return {'valid': False, 'status_code': 401, 'error': 'Invalid fal.ai API key.'}
+        if r.status_code == 402:
+            return {'valid': True, 'plan_tier': 'empty_credits', 'daily_gpu_quota_sec': 100, 'quota_exhausted': True}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 100}
+    return {'valid': True, 'username': 'fal.ai Key', 'plan_tier': 'cloud_gpu', 'daily_gpu_quota_sec': 100}
+
+
+def verify_stock_token(provider: str, raw_token: str) -> dict:
+    """Validate Pexels or Pixabay HD Video API keys."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': f'Empty {provider} API key.'}
+    if _is_testing():
+        return {'valid': True, 'plan_tier': 'free', 'daily_gpu_quota_sec': 500}
+    try:
+        if provider == 'pexels':
+            r = requests.get('https://api.pexels.com/v1/curated?per_page=1', headers={'Authorization': token}, timeout=8)
+            if r.status_code == 401:
+                return {'valid': False, 'error': 'Invalid Pexels API key.'}
+            limit = int(r.headers.get('X-Ratelimit-Limit') or 20000) if r.status_code == 200 else 20000
+            return {'valid': True, 'username': 'Pexels Video API', 'plan_tier': 'free_hd', 'daily_gpu_quota_sec': limit}
+        if provider == 'pixabay':
+            r = requests.get('https://pixabay.com/api/videos/', params={'key': token, 'per_page': 3}, timeout=8)
+            if r.status_code in (400, 401, 403):
+                return {'valid': False, 'error': 'Invalid Pixabay API key.'}
+            return {'valid': True, 'username': 'Pixabay Video API', 'plan_tier': 'free_hd', 'daily_gpu_quota_sec': 5000}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 500}
+    return {'valid': True, 'plan_tier': 'free', 'daily_gpu_quota_sec': 500}
+
+
+def _verify_provider_token(provider: str, raw_token: str) -> dict:
+    if provider == 'huggingface':
+        return verify_huggingface_token(raw_token)
+    if provider == 'elevenlabs':
+        return verify_elevenlabs_token(raw_token)
+    if provider == 'replicate':
+        return verify_replicate_token(raw_token)
+    if provider == 'fal_ai':
+        return verify_fal_ai_token(raw_token)
+    if provider in ('pexels', 'pixabay'):
+        return verify_stock_token(provider, raw_token)
+    return {'valid': True, 'daily_gpu_quota_sec': 100}
+
+
 def refresh_credential_status(cred: ProviderCredential, *, save: bool = True) -> ProviderCredential:
-    """Refresh live provider account metadata, reset daily usage window if needed, and recover expired cooldowns."""
+    """Refresh live provider account metadata, reset daily HF window if needed, and recover expired cooldowns."""
     now = timezone.now()
     today = now.date()
-    if cred.usage_reset_date != today:
+    if cred.provider == 'huggingface' and cred.usage_reset_date != today:
         cred.gpu_seconds_used_today = 0
         cred.usage_reset_date = today
 
@@ -124,11 +270,11 @@ def refresh_credential_status(cred: ProviderCredential, *, save: bool = True) ->
         cred.last_error = ''
 
     raw = cred.get_token()
-    if cred.provider == 'huggingface' and raw:
-        info = verify_huggingface_token(raw)
+    if raw:
+        info = _verify_provider_token(cred.provider, raw)
         if not info.get('valid'):
             cred.status = 'invalid'
-            cred.last_error = info.get('error') or 'Invalid Hugging Face token.'
+            cred.last_error = info.get('error') or f'Invalid {cred.provider} API key.'
         else:
             if info.get('username'):
                 cred.account_username = info['username'][:120]
@@ -136,25 +282,19 @@ def refresh_credential_status(cred: ProviderCredential, *, save: bool = True) ->
                 cred.plan_tier = info['plan_tier'][:40]
             if info.get('daily_gpu_quota_sec'):
                 cred.daily_gpu_quota_sec = int(info['daily_gpu_quota_sec'])
+            if info.get('used_units') is not None:
+                cred.gpu_seconds_used_today = int(info['used_units'])
             if info.get('billing_credits_usd') is not None:
                 cred.billing_credits_usd = info['billing_credits_usd']
-            if cred.status == 'invalid':
+            if info.get('quota_exhausted'):
+                cred.status = 'cooldown'
+                cred.last_error = 'Credits depleted — add another account or top up credits.'
+            elif cred.provider == 'elevenlabs' and cred.gpu_seconds_used_today >= cred.daily_gpu_quota_sec:
+                cred.status = 'cooldown'
+                cred.last_error = 'ElevenLabs monthly character quota reached — auto-failing over.'
+            elif cred.status == 'invalid':
                 cred.status = 'active'
                 cred.last_error = ''
-    elif cred.provider == 'pexels' and raw and not _is_testing():
-        try:
-            r = requests.get('https://api.pexels.com/v1/curated?per_page=1', headers={'Authorization': raw}, timeout=8)
-            if r.status_code == 401:
-                cred.status = 'invalid'
-                cred.last_error = 'Invalid Pexels API key.'
-            elif r.status_code == 200:
-                cred.status = 'active'
-                cred.last_error = ''
-                rem = r.headers.get('X-Ratelimit-Remaining')
-                if rem and rem.isdigit():
-                    cred.daily_gpu_quota_sec = max(1, int(r.headers.get('X-Ratelimit-Limit') or 20000))
-        except Exception:
-            pass
 
     cred.last_checked_at = now
     if save:
@@ -169,8 +309,7 @@ def sync_legacy_credentials(org, *, check_remote: bool = False) -> None:
     hf_tok = (org.get_hf_token() or '').strip()
     if hf_tok:
         existing = ProviderCredential.objects.filter(organization=org, provider='huggingface')
-        matched = any(c.get_token() == hf_tok for c in existing)
-        if not matched:
+        if not any(c.get_token() == hf_tok for c in existing):
             cred = ProviderCredential(
                 organization=org,
                 provider='huggingface',
@@ -206,9 +345,11 @@ def add_provider_credential(
     label: str = '',
     verify: bool = True,
 ) -> tuple[ProviderCredential, bool]:
-    """Add or reactivate an account token in the organization's failover pool."""
+    """Add or reactivate an account token in the organization's multi-API failover pool."""
     sync_legacy_credentials(org, check_remote=False)
     clean_tok = (raw_token or '').strip()
+    if provider == 'fal_ai' and clean_tok.lower().startswith('key '):
+        clean_tok = clean_tok[4:].strip()
     if not clean_tok:
         raise ValueError('Token or API key is required.')
 
@@ -226,21 +367,22 @@ def add_provider_credential(
             return existing, False
 
     count = ProviderCredential.objects.filter(organization=org, provider=provider).count()
+    default_quotas = {'huggingface': HF_FREE_DAILY_GPU_SEC, 'elevenlabs': 10000, 'fal_ai': 100, 'replicate': 100}
     cred = ProviderCredential(
         organization=org,
         provider=provider,
-        label=(label or f'{provider.title()} Account #{count + 1}')[:120],
+        label=(label or f'{provider.replace("_", ".").title()} #{count + 1}')[:120],
         priority=count + 1,
+        daily_gpu_quota_sec=default_quotas.get(provider, 500),
         usage_reset_date=timezone.now().date(),
     )
     cred.set_token(clean_tok)
     if verify:
         refresh_credential_status(cred, save=False)
         if not label and cred.account_username:
-            cred.label = f'@{cred.account_username} (#{count + 1})'[:120]
+            cred.label = f'{cred.account_username} (#{count + 1})'[:120]
     cred.save()
 
-    # Keep legacy fields synchronized with highest-priority active credential
     if provider == 'huggingface' and not org.hf_token:
         org.set_hf_token(clean_tok)
         org.save(update_fields=['hf_token', 'updated_at'])
@@ -250,34 +392,49 @@ def add_provider_credential(
     return cred, True
 
 
-def get_hf_candidates(org) -> list[tuple[int | None, str, str]]:
+def _remaining_units(c: ProviderCredential) -> int:
+    if c.status == 'invalid' or not c.is_active:
+        return 0
+    if c.status == 'cooldown' and c.cooldown_until and c.cooldown_until > timezone.now():
+        return 0
+    if c.provider == 'huggingface':
+        return c.remaining_gpu_seconds()
+    quota = max(1, int(c.daily_gpu_quota_sec or 100))
+    used = max(0, int(c.gpu_seconds_used_today or 0))
+    return max(0, quota - used)
+
+
+def get_provider_candidates(org, provider: str) -> list[tuple[int | None, str, str]]:
     """
-    Return ordered `(cred_id, raw_token, account_label)` list of active, non-cooldown HF accounts.
-    Accounts with higher remaining quota are prioritized while expired cooldowns auto-recover.
+    Unified prioritized candidate selector `(cred_id, raw_token, account_label)` for any provider
+    (`elevenlabs`, `fal_ai`, `replicate`, `huggingface`, `pexels`, `pixabay`), sorting higher leftover quota first.
     """
     if not org:
         return []
     sync_legacy_credentials(org, check_remote=False)
     now = timezone.now()
     today = now.date()
-    creds = list(ProviderCredential.objects.filter(organization=org, provider='huggingface', is_active=True))
+    creds = list(ProviderCredential.objects.filter(organization=org, provider=provider, is_active=True))
 
     ready: list[tuple[int, int, int | None, str, str]] = []
     seen_tokens: set[str] = set()
     for c in creds:
-        if c.usage_reset_date != today:
+        dirty = False
+        if c.provider == 'huggingface' and c.usage_reset_date != today:
             c.gpu_seconds_used_today = 0
             c.usage_reset_date = today
             if c.status == 'cooldown':
                 c.status = 'active'
                 c.cooldown_until = None
                 c.last_error = ''
-            c.save(update_fields=['gpu_seconds_used_today', 'usage_reset_date', 'status', 'cooldown_until', 'last_error', 'updated_at'])
+            dirty = True
         elif c.status == 'cooldown' and c.cooldown_until and c.cooldown_until <= now:
             c.status = 'active'
             c.cooldown_until = None
             c.last_error = ''
-            c.save(update_fields=['status', 'cooldown_until', 'last_error', 'updated_at'])
+            dirty = True
+        if dirty:
+            c.save(update_fields=['gpu_seconds_used_today', 'usage_reset_date', 'status', 'cooldown_until', 'last_error', 'updated_at'])
 
         if c.status != 'active':
             continue
@@ -285,21 +442,36 @@ def get_hf_candidates(org) -> list[tuple[int | None, str, str]]:
         if not tok or tok in seen_tokens:
             continue
         seen_tokens.add(tok)
-        rem = c.remaining_gpu_seconds()
-        lbl = c.account_username or c.label or f'HF#{c.id}'
+        rem = _remaining_units(c)
+        if c.provider == 'elevenlabs' and rem <= 0:
+            continue
+        lbl = c.account_username or c.label or f'{provider}#{c.id}'
         ready.append((-rem, int(c.priority or 10), c.id, tok, lbl))
 
     ready.sort(key=lambda x: (x[0], x[1]))
     out = [(cid, tok, lbl) for _, _, cid, tok, lbl in ready]
 
-    # Also include global settings fallback HF_TOKEN if present and not listed
-    fallback_tok = (org.get_hf_token() or '').strip()
+    env_map = {
+        'huggingface': (org.get_hf_token() or '').strip(),
+        'pexels': (org.get_pexels_api_key() or '').strip(),
+        'elevenlabs': str(getattr(settings, 'ELEVENLABS_API_KEY', '') or '').strip(),
+        'fal_ai': str(getattr(settings, 'FAL_KEY', '') or '').strip(),
+        'replicate': str(getattr(settings, 'REPLICATE_API_TOKEN', '') or '').strip(),
+        'pixabay': str(getattr(settings, 'PIXABAY_API_KEY', '') or '').strip(),
+    }
+    fallback_tok = env_map.get(provider, '')
     if fallback_tok and fallback_tok not in seen_tokens:
-        out.append((None, fallback_tok, 'env_hf'))
+        out.append((None, fallback_tok, f'env_{provider}'))
     return out
 
 
-def record_credential_usage(cred_id: int | None, gpu_sec: int = HF_AVG_SCENE_GPU_SEC) -> None:
+def get_hf_candidates(org) -> list[tuple[int | None, str, str]]:
+    """Backward-compatible wrapper returning active Hugging Face pool candidates."""
+    return get_provider_candidates(org, 'huggingface')
+
+
+def record_credential_usage(cred_id: int | None, gpu_sec: int = HF_AVG_SCENE_GPU_SEC, units: int | None = None) -> None:
+    """Increment consumed quota units (`gpu_sec` for HF, chars for ElevenLabs, 1 clip for fal/Replicate)."""
     if not cred_id:
         return
     with _POOL_LOCK:
@@ -308,15 +480,17 @@ def record_credential_usage(cred_id: int | None, gpu_sec: int = HF_AVG_SCENE_GPU
             if not cred:
                 return
             today = timezone.now().date()
-            if cred.usage_reset_date != today:
+            if cred.provider == 'huggingface' and cred.usage_reset_date != today:
                 cred.gpu_seconds_used_today = 0
                 cred.usage_reset_date = today
-            cred.gpu_seconds_used_today = int(cred.gpu_seconds_used_today or 0) + max(1, int(gpu_sec))
+            delta = max(1, int(units if units is not None else gpu_sec))
+            cred.gpu_seconds_used_today = int(cred.gpu_seconds_used_today or 0) + delta
             cred.scenes_generated = int(cred.scenes_generated or 0) + 1
-            if cred.gpu_seconds_used_today >= int(cred.daily_gpu_quota_sec or HF_FREE_DAILY_GPU_SEC):
+            quota = int(cred.daily_gpu_quota_sec or HF_FREE_DAILY_GPU_SEC)
+            if cred.provider in ('huggingface', 'elevenlabs') and cred.gpu_seconds_used_today >= quota:
                 cred.status = 'cooldown'
-                cred.cooldown_until = timezone.now() + timedelta(hours=6)
-                cred.last_error = 'Estimated daily ZeroGPU budget reached — auto-failing over to next account.'
+                cred.cooldown_until = timezone.now() + timedelta(hours=12 if cred.provider == 'elevenlabs' else 6)
+                cred.last_error = f'{cred.provider} quota reached — auto-failing over to next connected account.'
             cred.save(
                 update_fields=[
                     'gpu_seconds_used_today',
@@ -349,7 +523,7 @@ def mark_credential_issue(cred_id: int | None, reason: str, *, is_invalid: bool 
 
 
 def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
-    """Return structured pool status, leftover GPU/scene estimates, and per-account cards for UI."""
+    """Return structured pool status across ElevenLabs, fal.ai, Replicate, Hugging Face, Pexels & Pixabay."""
     sync_legacy_credentials(org, check_remote=refresh_stale)
     now = timezone.now()
     today = now.date()
@@ -359,10 +533,13 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
     active_hf = 0
     cooldown_hf = 0
     total_hf = 0
+    eleven_chars_left = 0
+    active_eleven = 0
+    active_video_apis = 0
 
     for c in creds:
         dirty = False
-        if c.usage_reset_date != today:
+        if c.provider == 'huggingface' and c.usage_reset_date != today:
             c.gpu_seconds_used_today = 0
             c.usage_reset_date = today
             if c.status == 'cooldown':
@@ -375,24 +552,38 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             c.cooldown_until = None
             c.last_error = ''
             dirty = True
-        if refresh_stale and c.provider == 'huggingface' and (not c.last_checked_at or (now - c.last_checked_at).total_seconds() > 3600):
+        if refresh_stale and (not c.last_checked_at or (now - c.last_checked_at).total_seconds() > 3600):
             refresh_credential_status(c, save=True)
         elif dirty:
             c.save()
 
-        rem_gpu = c.remaining_gpu_seconds()
-        quota = max(1, int(c.daily_gpu_quota_sec or HF_FREE_DAILY_GPU_SEC))
-        used_today = int(c.gpu_seconds_used_today or 0) if c.usage_reset_date == today else 0
-        pct_left = max(0, min(100, int(round((rem_gpu / quota) * 100)))) if c.is_active and c.status == 'active' else 0
-        est_scenes = rem_gpu // HF_AVG_SCENE_GPU_SEC
+        rem_units = _remaining_units(c)
+        quota = max(1, int(c.daily_gpu_quota_sec or (HF_FREE_DAILY_GPU_SEC if c.provider == 'huggingface' else 100)))
+        used_today = int(c.gpu_seconds_used_today or 0) if (c.provider != 'huggingface' or c.usage_reset_date == today) else 0
+        pct_left = max(0, min(100, int(round((rem_units / quota) * 100)))) if c.is_active and c.status == 'active' else 0
+        est_scenes = (rem_units // HF_AVG_SCENE_GPU_SEC) if c.provider == 'huggingface' else (rem_units if c.provider in ('fal_ai', 'replicate') else rem_units // 80)
 
         if c.provider == 'huggingface':
             total_hf += 1
             if c.is_active and c.status == 'active':
                 active_hf += 1
-                total_rem_gpu += rem_gpu
+                total_rem_gpu += rem_units
             elif c.status == 'cooldown':
                 cooldown_hf += 1
+        elif c.provider == 'elevenlabs' and c.is_active and c.status == 'active':
+            active_eleven += 1
+            eleven_chars_left += rem_units
+        elif c.provider in ('fal_ai', 'replicate') and c.is_active and c.status == 'active':
+            active_video_apis += 1
+
+        if c.provider == 'huggingface':
+            quota_label = f'{rem_units}s / {quota}s GPU'
+        elif c.provider == 'elevenlabs':
+            quota_label = f'{rem_units:,} / {quota:,} chars'
+        elif c.provider in ('fal_ai', 'replicate'):
+            quota_label = f'{c.scenes_generated} clips run · {c.status.upper()}'
+        else:
+            quota_label = f'{c.scenes_generated} fetches · Ready'
 
         accounts_out.append({
             'id': c.id,
@@ -406,7 +597,8 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'cooldown_until': c.cooldown_until.isoformat() if c.cooldown_until else None,
             'daily_gpu_quota_sec': quota,
             'gpu_seconds_used_today': used_today,
-            'remaining_gpu_sec': rem_gpu,
+            'remaining_gpu_sec': rem_units,
+            'quota_label': quota_label,
             'quota_pct_left': pct_left,
             'estimated_scenes_left': est_scenes,
             'scenes_generated': c.scenes_generated,
@@ -423,11 +615,14 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'total_hf_accounts': total_hf,
             'active_hf_accounts': active_hf,
             'cooldown_hf_accounts': cooldown_hf,
+            'active_elevenlabs_accounts': active_eleven,
+            'elevenlabs_chars_left': eleven_chars_left,
+            'active_video_api_accounts': active_video_apis,
             'total_remaining_gpu_sec': total_rem_gpu,
             'total_estimated_scenes_left': est_total_scenes,
             'estimated_65s_reels_left': est_total_scenes // 14,
             'estimated_115s_reels_left': est_total_scenes // 24,
             'auto_failover_active': True,
-            'unstoppable_fallback': 'Pollinations Sana + AI Horde + Wikimedia Commons',
+            'unstoppable_fallback': 'Dark UI Explainer + Pexels/Pixabay HD + Pollinations Sana',
         },
     }

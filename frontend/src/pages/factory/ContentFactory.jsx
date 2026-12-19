@@ -1190,6 +1190,7 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.styles || [
+                        { id: 'dark_ui_avatar', label: 'Dark Tech UI + 2D Avatar Explainer (IG Viral Style)' },
                         { id: 'pixar_story', label: '3D Pixar Storytelling (Sample-Abaa)' },
                         { id: 'cinematic_doc', label: '35mm IMAX Cinematic Documentary' },
                         { id: 'anime_studio', label: 'Makoto Shinkai / Ghibli Anime Cinema' },
@@ -1198,6 +1199,11 @@ export default function ContentFactory() {
                         <option key={st.id} value={st.id}>{st.label}</option>
                       ))}
                     </select>
+                    {proStyle === 'dark_ui_avatar' && (
+                      <p className="text-[10.5px] text-emerald-700 font-semibold mt-1">
+                        Dark engineering grid + glowing neon lime UI cards + talking 2D creator avatar + Figma word-box subtitles (0 HF credits).
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-on-surface-variant">Open-Source AI Engine</label>
@@ -1207,13 +1213,15 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.providers || [
-                        { id: 'auto', label: 'Auto Multi-Engine (HF Wan 2.2 AI Video / Z-Image / FLUX / Pollinations Sana / Wikimedia)' },
-                        { id: 'pollinations_flux', label: 'Free AI Video + Keyframes (Wan 2.2 + Z-Image + Pollinations Sana)' },
-                        { id: 'ai_horde', label: 'AI Horde Community GPUs + Wan 2.2 Animation' },
-                        { id: 'wikimedia', label: 'Wikimedia Commons Open CC Video (No Key)' },
-                        { id: 'huggingface', label: 'Hugging Face AI Video (Wan 2.2 / Wan 2.1 / LTX-Video)' },
-                        { id: 'pexels', label: 'Pexels & Pixabay HD Stock' },
-                        { id: 'motion_ai', label: 'Cinema Gradient + Voice + Clean Subtitles' },
+                        { id: 'auto', label: 'Auto Best Stack (ElevenLabs + fal.ai + Replicate + Wan 2.2 + Pexels HD)' },
+                        { id: 'fal_ai', label: 'fal.ai Cloud GPU Video (Wan 2.2 / Kling / LTX-Video API)' },
+                        { id: 'replicate', label: 'Replicate AI Video (Wan 2.2 Fast / Minimax Hailuo API)' },
+                        { id: 'pollinations_flux', label: 'Credit-Saver AI Video + Keyframes (Pollinations Sana + ZeroGPU Video Fleet)' },
+                        { id: 'ai_horde', label: 'AI Horde Community GPUs + Multi-Model Video Animation' },
+                        { id: 'wikimedia', label: 'Wikimedia Commons Open CC Video + Motion (Zero Credits)' },
+                        { id: 'huggingface', label: 'Hugging Face Multi-Account Video Fleet (Wan 2.2 / Hunyuan 1.5 / CogVideoX / LTX)' },
+                        { id: 'pexels', label: 'Pexels & Pixabay HD Vertical Stock B-Roll' },
+                        { id: 'motion_ai', label: 'Cinema Gradient + Voice + Clean Subtitles (Instant)' },
                       ]).map((p) => (
                         <option key={p.id} value={p.id}>{p.label}</option>
                       ))}
@@ -1305,7 +1313,7 @@ export default function ContentFactory() {
                     Multi-Account AI Pool &amp; Leftover Credits
                   </h3>
                   <p className="text-[11px] text-on-surface-variant">
-                    Connect multiple Hugging Face accounts — if one account runs low or hits cooldown, rendering switches seamlessly to the next account (or free Pollinations / Wikimedia) and never stops.
+                    Link ElevenLabs AI Voice, fal.ai / Replicate / Hugging Face Video APIs, or Pexels / Pixabay HD Stock — with live leftover credits and automatic multi-account failover.
                   </p>
                 </div>
                 <button
@@ -1316,7 +1324,7 @@ export default function ContentFactory() {
                     try {
                       const res = await factoryService.refreshProviderAccount(0);
                       setProvidersInfo((prev) => ({ ...(prev || {}), pool: res.pool }));
-                      showToast('Refreshed Hugging Face account plans & remaining credits.', 'success');
+                      showToast('Refreshed ElevenLabs, Video AI & HF credit balances.', 'success');
                     } catch {
                       showToast('Could not refresh credit status.', 'error');
                     } finally {
@@ -1332,21 +1340,33 @@ export default function ContentFactory() {
               {/* Aggregate Pool Leftover Credits Summary */}
               {providersInfo?.pool?.summary && (
                 <div className="p-3 rounded-xl bg-surface-container border border-outline-variant/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <span className="font-bold text-on-surface">
-                      {providersInfo.pool.summary.active_hf_accounts} Active HF Account{providersInfo.pool.summary.active_hf_accounts === 1 ? '' : 's'}
-                    </span>
-                    {providersInfo.pool.summary.cooldown_hf_accounts > 0 && (
-                      <span className="ml-2 text-amber-600 font-semibold">
-                        ({providersInfo.pool.summary.cooldown_hf_accounts} cooling down)
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-on-surface">
+                        Voice: {providersInfo.pool.summary.active_elevenlabs_accounts > 0
+                          ? `ElevenLabs Studio (${(providersInfo.pool.summary.elevenlabs_chars_left || 0).toLocaleString()} chars left)`
+                          : 'Free Edge-TTS (Link ElevenLabs API for Studio Voice)'}
                       </span>
-                    )}
-                    <p className="text-[11px] text-on-surface-variant mt-0.5">
-                      Leftover Capacity: <strong>~{providersInfo.pool.summary.total_estimated_scenes_left} Wan 2.2 animated scenes</strong> ({providersInfo.pool.summary.total_remaining_gpu_sec}s GPU) · Auto-Failover: <strong className="text-emerald-600">ON</strong>
+                      <span className="text-on-surface-variant">·</span>
+                      <span className="font-bold text-on-surface">
+                        Cloud Video APIs: {providersInfo.pool.summary.active_video_api_accounts || 0}
+                      </span>
+                      <span className="text-on-surface-variant">·</span>
+                      <span className="font-bold text-on-surface">
+                        HF Active: {providersInfo.pool.summary.active_hf_accounts}
+                      </span>
+                      {providersInfo.pool.summary.cooldown_hf_accounts > 0 && (
+                        <span className="text-amber-600 font-semibold">
+                          ({providersInfo.pool.summary.cooldown_hf_accounts} cooling down)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-on-surface-variant">
+                      HF Leftover Capacity: <strong>~{providersInfo.pool.summary.total_estimated_scenes_left} Wan 2.2 scenes</strong> ({providersInfo.pool.summary.total_remaining_gpu_sec}s GPU) · Auto-Failover: <strong className="text-emerald-600">ON</strong>
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-bold">
-                    {providersInfo.pool.summary.estimated_65s_reels_left} Full Reels + Unlimited Fallback
+                    {providersInfo.pool.summary.estimated_65s_reels_left} HF Reels + Cloud/UI Fallback
                   </span>
                 </div>
               )}
@@ -1413,7 +1433,7 @@ export default function ContentFactory() {
                       </div>
                       <div className="flex flex-wrap justify-between text-[10.5px] text-on-surface-variant">
                         <span>
-                          GPU Used Today: {acc.gpu_seconds_used_today}s / {acc.daily_gpu_quota_sec}s · Total Scenes: {acc.scenes_generated}
+                          Quota: {acc.quota_label || `${acc.gpu_seconds_used_today}s / ${acc.daily_gpu_quota_sec}s`} · Runs: {acc.scenes_generated}
                           {acc.billing_credits_usd !== null && acc.billing_credits_usd !== undefined ? ` · Billing Credits: $${acc.billing_credits_usd}` : ''}
                         </span>
                         {acc.last_error && <span className="text-amber-700 truncate max-w-xs">{acc.last_error}</span>}
@@ -1425,29 +1445,54 @@ export default function ContentFactory() {
 
               {/* Add Another Account Form */}
               <div className="pt-2 border-t border-outline-variant/20 space-y-2">
-                <p className="text-xs font-semibold text-on-surface">+ Add Hugging Face or Pexels Account to Pool</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-on-surface">+ Link Voice AI, Cloud Video AI, or Stock Video API Key</p>
+                  <a
+                    href={
+                      newAcctProvider === 'elevenlabs'
+                        ? 'https://elevenlabs.io/app/settings/api-keys'
+                        : newAcctProvider === 'fal_ai'
+                          ? 'https://fal.ai/dashboard/keys'
+                          : newAcctProvider === 'replicate'
+                            ? 'https://replicate.com/account/api-tokens'
+                            : newAcctProvider === 'pexels'
+                              ? 'https://www.pexels.com/api/new/'
+                              : newAcctProvider === 'pixabay'
+                                ? 'https://pixabay.com/api/docs/'
+                                : 'https://huggingface.co/settings/tokens'
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-bold text-primary hover:underline"
+                  >
+                    Get {newAcctProvider.replace('_', '.')} API Key ↗
+                  </a>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                   <select
                     value={newAcctProvider}
                     onChange={(e) => setNewAcctProvider(e.target.value)}
                     className="px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   >
-                    <option value="huggingface">Hugging Face (hf_...)</option>
-                    <option value="pexels">Pexels Video API</option>
-                    <option value="pixabay">Pixabay Video API</option>
+                    <option value="elevenlabs">ElevenLabs Voice AI (10k free chars/mo)</option>
+                    <option value="fal_ai">fal.ai Cloud Video (Wan 2.2 / Kling / LTX)</option>
+                    <option value="replicate">Replicate AI Video (Wan 2.2 / Minimax)</option>
+                    <option value="huggingface">Hugging Face ZeroGPU (hf_...)</option>
+                    <option value="pexels">Pexels Free 4K Video B-Roll</option>
+                    <option value="pixabay">Pixabay Free HD Stock Video</option>
                   </select>
                   <input
                     type="text"
                     value={newAcctLabel}
                     onChange={(e) => setNewAcctLabel(e.target.value)}
-                    placeholder="Label (e.g. HF Account #2)"
+                    placeholder="Label (e.g. ElevenLabs #1)"
                     className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   />
                   <input
                     type="password"
                     value={newAcctToken}
                     onChange={(e) => setNewAcctToken(e.target.value)}
-                    placeholder="Paste hf_... token or API key"
+                    placeholder="Paste sk_... / Key / r8_... / hf_..."
                     className="sm:col-span-2 px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   />
                 </div>

@@ -218,6 +218,9 @@ class VideoSeries(models.Model):
 class ProviderCredential(models.Model):
     """Multi-account encrypted API token pool with live quota tracking & automatic failover."""
     PROVIDER_CHOICES = (
+        ('elevenlabs', 'ElevenLabs Voice AI'),
+        ('fal_ai', 'fal.ai Video AI'),
+        ('replicate', 'Replicate Video AI'),
         ('huggingface', 'Hugging Face'),
         ('pexels', 'Pexels'),
         ('pixabay', 'Pixabay'),

@@ -505,22 +505,40 @@ class VideoProvidersView(views.APIView):
             a.get('provider') == 'pexels' and a.get('is_active') and a.get('status') != 'invalid'
             for a in pool_data['accounts']
         )
+        el_active = any(
+            a.get('provider') == 'elevenlabs' and a.get('is_active') and a.get('status') == 'active'
+            for a in pool_data['accounts']
+        )
+        fal_active = any(
+            a.get('provider') == 'fal_ai' and a.get('is_active') and a.get('status') == 'active'
+            for a in pool_data['accounts']
+        )
+        rep_active = any(
+            a.get('provider') == 'replicate' and a.get('is_active') and a.get('status') == 'active'
+            for a in pool_data['accounts']
+        )
         return {
             'hf_configured': hf_active,
             'pexels_configured': px_active,
+            'elevenlabs_configured': el_active,
+            'fal_configured': fal_active,
+            'replicate_configured': rep_active,
             'can_edit': is_workspace_admin(user),
             'pool': pool_data,
             'voices': AVAILABLE_VOICES,
             'providers': [
-                {'id': 'auto', 'label': 'Auto Multi-Model (Wan 2.2 + Hunyuan 1.5 + CogVideoX + PyramidFlow + LTX + Sana · Credit-Optimized)'},
+                {'id': 'auto', 'label': 'Auto Best Stack (ElevenLabs + fal.ai + Replicate + Wan 2.2 + Pexels HD)'},
+                {'id': 'fal_ai', 'label': 'fal.ai Cloud GPU Video (Wan 2.2 / Kling / LTX-Video API)'},
+                {'id': 'replicate', 'label': 'Replicate AI Video (Wan 2.2 Fast / Minimax Hailuo API)'},
                 {'id': 'pollinations_flux', 'label': 'Credit-Saver AI Video + Keyframes (Pollinations Sana + ZeroGPU Video Fleet)'},
                 {'id': 'ai_horde', 'label': 'AI Horde Community GPUs + Multi-Model Video Animation'},
-                {'id': 'wikimedia', 'label': 'Wikimedia Commons Open CC Video + Motion (Zero HF Credits)'},
+                {'id': 'wikimedia', 'label': 'Wikimedia Commons Open CC Video + Motion (Zero Credits)'},
                 {'id': 'huggingface', 'label': 'Hugging Face Multi-Account Video Fleet (Wan 2.2 / Hunyuan 1.5 / CogVideoX / LTX)'},
                 {'id': 'pexels', 'label': 'Pexels & Pixabay HD Vertical Stock B-Roll'},
                 {'id': 'motion_ai', 'label': 'Cinema Gradient + Voice + Clean Subtitles (Instant)'},
             ],
             'styles': [
+                {'id': 'dark_ui_avatar', 'label': 'Dark Tech UI + 2D Avatar Explainer (IG Viral Style)'},
                 {'id': 'pixar_story', 'label': '3D Pixar Storytelling (Sample-Abaa)'},
                 {'id': 'cinematic_doc', 'label': '35mm IMAX Cinematic Documentary'},
                 {'id': 'anime_studio', 'label': 'Makoto Shinkai / Ghibli Anime Cinema'},
@@ -572,7 +590,7 @@ class ProviderAccountsView(views.APIView):
                             status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         provider = (request.data.get('provider') or 'huggingface').strip().lower()
-        if provider not in ('huggingface', 'pexels', 'pixabay'):
+        if provider not in ('elevenlabs', 'fal_ai', 'replicate', 'huggingface', 'pexels', 'pixabay'):
             return Response({'error': 'Unsupported provider type.'}, status=status.HTTP_400_BAD_REQUEST)
         token = str(request.data.get('token') or request.data.get('api_key') or '').strip()
         label = str(request.data.get('label') or '').strip()
@@ -759,10 +777,10 @@ class ProVideoListCreateView(views.APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
         provider = (d.get('provider') or 'auto').strip()
-        if provider not in ('auto', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
+        if provider not in ('auto', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
             provider = 'auto'
         style = (d.get('style') or 'pixar_story').strip()
-        if style not in ('pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern'):
+        if style not in ('pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern', 'dark_ui_avatar'):
             style = 'pixar_story'
         voice = (d.get('voice') or 'en-US-AndrewNeural').strip()
         try:

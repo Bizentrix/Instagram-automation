@@ -435,3 +435,88 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         self.assertEqual(len(hosur_board['scenes']), 14)
         self.assertIn('Hosur', hosur_board['scenes'][0]['narration'])
         self.assertLess(len(hosur_board['scenes'][0]['narration'].split()), 26)
+
+    def test_dark_ui_avatar_and_elevenlabs_video_api_pool(self):
+        """
+        Verify Dark Tech UI + 2D Avatar explainer renderer, Figma acid-lime vector-box subtitles,
+        and ElevenLabs / fal.ai / Replicate multi-API connector endpoints + usage tracking.
+        """
+        import os
+        import tempfile
+        from PIL import Image
+        from apps.factory.dark_ui_renderer import (
+            render_2d_creator_avatar_png,
+            render_dark_ui_card_png,
+            render_dark_ui_grid_bg,
+            render_dark_ui_subtitle_png,
+        )
+        from apps.factory.models import ProviderCredential
+        from apps.factory.provider_pool import get_provider_candidates, record_credential_usage
+
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Connect ElevenLabs, fal.ai, and Replicate API accounts cleanly
+        re1 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'elevenlabs',
+            'label': 'ElevenLabs Main',
+            'token': 'sk_eleven_test_9999',
+        }, format='json')
+        re2 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'fal_ai',
+            'label': 'fal Cloud GPU',
+            'token': 'fal_test_key_8888',
+        }, format='json')
+        re3 = self.client.post('/api/factory/providers/accounts/', {
+            'provider': 'replicate',
+            'label': 'Replicate Wan',
+            'token': 'r8_replicate_test_7777',
+        }, format='json')
+        self.assertEqual(re1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(re2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(re3.status_code, status.HTTP_201_CREATED)
+
+        # Verify GET /api/factory/providers/ exposes dark_ui_avatar + ElevenLabs voices + cloud flags
+        pinfo = self.client.get('/api/factory/providers/').data
+        style_ids = [s['id'] for s in pinfo['styles']]
+        voice_ids = [v['id'] for v in pinfo['voices']]
+        self.assertIn('dark_ui_avatar', style_ids)
+        self.assertIn('eleven_adam', voice_ids)
+        self.assertTrue(pinfo['elevenlabs_configured'])
+        self.assertTrue(pinfo['fal_configured'])
+        self.assertTrue(pinfo['replicate_configured'])
+        self.assertEqual(pinfo['pool']['summary']['active_elevenlabs_accounts'], 1)
+        self.assertEqual(pinfo['pool']['summary']['active_video_api_accounts'], 2)
+
+        # Ensure ElevenLabs character balance decrements accurately
+        el_cands = get_provider_candidates(self.org, 'elevenlabs')
+        self.assertEqual(len(el_cands), 1)
+        record_credential_usage(el_cands[0][0], units=250)
+        el_cred = ProviderCredential.objects.get(pk=el_cands[0][0])
+        self.assertEqual(el_cred.gpu_seconds_used_today, 250)
+        self.assertNotIn('sk_eleven_test_9999', str(pinfo))
+
+        # 2. Verify all 6 Dark UI Card archetypes + 2D Talking Avatar + Figma Lime Vector-Box Subtitles
+        with tempfile.TemporaryDirectory() as tmpd:
+            bg = render_dark_ui_grid_bg(os.path.join(tmpd, 'bg.png'), 0)
+            with Image.open(bg) as im:
+                self.assertEqual(im.size, (1080, 1920))
+
+            for mode_idx in range(6):
+                cpath = render_dark_ui_card_png(
+                    {'editorial_title': f'Beat {mode_idx}', 'narration': 'AI agents automate startup hooks 96% faster'},
+                    'StartupHosur AI Workflow',
+                    'SocialSync',
+                    mode_idx,
+                    os.path.join(tmpd, f'card_{mode_idx}.png'),
+                )
+                with Image.open(cpath) as cim:
+                    self.assertEqual(cim.size, (960, 1040))
+
+            for sp in (False, True):
+                apath = render_2d_creator_avatar_png(1, sp, os.path.join(tmpd, f'av_{int(sp)}.png'))
+                with Image.open(apath) as aim:
+                    self.assertEqual(aim.size, (450, 600))
+
+            spath = render_dark_ui_subtitle_png(['Great', 'hook', 'systems'], 1, os.path.join(tmpd, 'sub.png'))
+            with Image.open(spath) as sim:
+                self.assertEqual(sim.size, (700, 260))
