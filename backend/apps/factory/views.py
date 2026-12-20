@@ -552,6 +552,7 @@ class VideoProvidersView(views.APIView):
                 {'id': 'motion_ai', 'label': 'Cinema Gradient + Voice + Clean Subtitles (Instant)'},
             ],
             'styles': [
+                {'id': 'hybrid_director', 'label': '★ Hybrid Montage Director (Your Photos + Raw Clips + Dark UI)'},
                 {'id': 'dark_ui_avatar', 'label': 'Dark Tech UI + 2D Avatar Explainer (IG Viral Style)'},
                 {'id': 'pixar_story', 'label': '3D Pixar Storytelling (Sample-Abaa)'},
                 {'id': 'cinematic_doc', 'label': '35mm IMAX Cinematic Documentary'},
@@ -861,7 +862,7 @@ class ProVideoListCreateView(views.APIView):
         if provider not in ('auto', 'gemini_veo', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
             provider = 'auto'
         style = (d.get('style') or 'pixar_story').strip()
-        if style not in ('pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern', 'dark_ui_avatar'):
+        if style not in ('hybrid_director', 'pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern', 'dark_ui_avatar'):
             style = 'pixar_story'
         voice = (d.get('voice') or 'en-US-AndrewNeural').strip()
         try:
@@ -888,8 +889,8 @@ class ProVideoListCreateView(views.APIView):
             last_ep = series.episodes.order_by('-episode_number').first()
             ep_num = (last_ep.episode_number + 1) if (last_ep and last_ep.episode_number) else (series.episodes.count() + 1)
 
-        raw_refs = [int(x) for x in (d.get('reference_media_ids') or []) if str(x).isdigit()][:6]
-        valid_refs = list(MediaAsset.objects.filter(organization=org, pk__in=raw_refs, file_type='image').values_list('id', flat=True)) if raw_refs else []
+        raw_refs = [int(x) for x in (d.get('reference_media_ids') or []) if str(x).isdigit()][:10]
+        valid_refs = list(MediaAsset.objects.filter(organization=org, pk__in=raw_refs, file_type__in=('image', 'video')).values_list('id', flat=True)) if raw_refs else []
         person_label = str(d.get('person_label') or '').strip()[:120]
 
         job = VideoRenderJob.objects.create(

@@ -822,3 +822,45 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         self.assertLessEqual(len(lbl), 200)
         vjob = VideoRenderJob.objects.create(organization=self.org, created_by=self.admin, topic_prompt='t', step_label=lbl)
         self.assertLessEqual(len(vjob.step_label), 200)
+
+    def test_hybrid_director_mixed_photo_video_montage_and_30s_45s_pacing(self):
+        """Verify hybrid_director supports mixed image+video refs, face focus heuristic, and 30s/45s pacing."""
+        from PIL import Image as _Img
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.factory.models import VideoRenderJob
+        from apps.factory.reel_generator import _clamp_narration_words, _detect_portrait_focus, plan_60s_reel_storyboard
+
+        img_asset = MediaAsset.objects.create(
+            organization=self.org, uploaded_by=self.admin, file_type='image',
+            filename='portrait.jpg', file=SimpleUploadedFile('portrait.jpg', b'JPEGDATA', content_type='image/jpeg'),
+            source='google_photos', is_raw=True,
+        )
+        vid_asset = MediaAsset.objects.create(
+            organization=self.org, uploaded_by=self.admin, file_type='video',
+            filename='raw_clip.mov', file=SimpleUploadedFile('raw_clip.mov', b'MOVDATA', content_type='video/quicktime'),
+            source='google_photos', is_raw=True,
+        )
+        with patch('apps.factory.views._execute_video_render_job'):
+            res = self.client.post('/api/factory/videos/', {
+                'topic': 'Hybrid photo and raw clip montage test',
+                'style': 'hybrid_director',
+                'provider': 'auto',
+                'target_seconds': 30,
+                'reference_media_ids': [img_asset.id, vid_asset.id],
+                'person_label': 'Harsha · Founder',
+            }, format='json')
+        self.assertIn(res.status_code, (status.HTTP_201_CREATED, status.HTTP_202_ACCEPTED))
+        job = VideoRenderJob.objects.get(pk=res.data['id'])
+        self.assertEqual(job.style, 'hybrid_director')
+        self.assertEqual(job.target_seconds, 30)
+        self.assertEqual(sorted(job.storyboard.get('reference_media_ids') or []), sorted([img_asset.id, vid_asset.id]))
+
+        board_30 = plan_60s_reel_storyboard(self.org, 'StartupHosur fast pacing', target_seconds=30, style='hybrid_director')
+        self.assertEqual(len(board_30['scenes']), 7)
+        self.assertLessEqual(len(_clamp_narration_words('one two three four five six seven eight nine ten eleven twelve', 10).split()), 10)
+
+        board_45 = plan_60s_reel_storyboard(self.org, 'StartupHosur tight pacing', target_seconds=45, style='cinematic_doc')
+        self.assertEqual(len(board_45['scenes']), 9)
+
+        fx, fy = _detect_portrait_focus(_Img.new('RGB', (120, 160), color=(210, 160, 130)))
+        self.assertTrue(0.2 <= fx <= 0.8 and 0.15 <= fy <= 0.75)

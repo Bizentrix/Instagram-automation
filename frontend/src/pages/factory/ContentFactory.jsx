@@ -1250,7 +1250,7 @@ export default function ContentFactory() {
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-on-surface">
-                          Select People Photos ({selectedRefIds.length} selected for Veo/I2V &amp; Avatar Badge)
+                          Select People Photos ({selectedRefIds.length}/10 Photos &amp; Clips selected for Montage/Veo)
                         </span>
                         <input
                           type="text"
@@ -1267,7 +1267,7 @@ export default function ContentFactory() {
                             <button
                               key={img.id}
                               type="button"
-                              onClick={() => setSelectedRefIds((prev) => (sel ? prev.filter((x) => x !== img.id) : [...prev.slice(-5), img.id]))}
+                              onClick={() => setSelectedRefIds((prev) => (sel ? prev.filter((x) => x !== img.id) : [...prev.slice(-9), img.id]))}
                               className={`relative shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${sel ? 'border-emerald-500 ring-2 ring-emerald-500/40' : 'border-outline-variant/30'}`}
                               title={img.filename}
                             >
@@ -1289,35 +1289,47 @@ export default function ContentFactory() {
                         Original Raw Videos (Auto-Edit Silence, Noise, 9:16 Reels + Groq Whisper Captions)
                       </span>
                       <div className="flex flex-wrap gap-1.5">
-                        {studioMedia.filter((m) => m.file_type === 'video').slice(0, 6).map((vid) => (
-                          <button
-                            key={vid.id}
-                            type="button"
-                            disabled={editingMediaId === vid.id}
-                            onClick={async () => {
-                              setEditingMediaId(vid.id);
-                              try {
-                                const res = await factoryService.autoEditMedia(vid.id, { trim_silence: true, noise_clean: true, normalize_audio: true, fit_reels_9x16: true });
-                                const it = res.item;
-                                if (it?.edited_media_detail) {
-                                  setEditedClipResult(it);
-                                  showToast('Original video auto-edited & ready!', 'success');
-                                } else {
-                                  showToast('Auto-editing original video in background — check Pipeline in a moment.', 'info');
-                                  loadPipeline();
-                                }
-                              } catch (e) {
-                                showToast(e?.response?.data?.error || 'Could not edit original video.', 'error');
-                              } finally {
-                                setEditingMediaId(null);
-                              }
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/30 text-[11px] font-semibold hover:bg-primary/10 cursor-pointer flex items-center gap-1 disabled:opacity-50"
-                          >
-                            <span className="material-symbols-outlined text-[14px] text-primary">movie_edit</span>
-                            {editingMediaId === vid.id ? 'Editing...' : `Auto-Edit: ${(vid.filename || `Video #${vid.id}`).slice(0, 22)}`}
-                          </button>
-                        ))}
+                        {studioMedia.filter((m) => m.file_type === 'video').slice(0, 6).map((vid) => {
+                          const vidSel = selectedRefIds.includes(vid.id);
+                          return (
+                            <div key={vid.id} className="inline-flex items-center rounded-lg bg-surface-container-lowest border border-outline-variant/30 overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedRefIds((prev) => (vidSel ? prev.filter((x) => x !== vid.id) : [...prev.slice(-9), vid.id]))}
+                                className={`px-2 py-1 text-[10.5px] font-bold cursor-pointer ${vidSel ? 'bg-emerald-500 text-white' : 'hover:bg-primary/10 text-on-surface-variant'}`}
+                                title="Include this raw clip inside multi-scene AI Montage"
+                              >
+                                {vidSel ? '✓ Montage' : '+ Montage'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={editingMediaId === vid.id}
+                                onClick={async () => {
+                                  setEditingMediaId(vid.id);
+                                  try {
+                                    const res = await factoryService.autoEditMedia(vid.id, { trim_silence: true, noise_clean: true, normalize_audio: true, fit_reels_9x16: true });
+                                    const it = res.item;
+                                    if (it?.edited_media_detail) {
+                                      setEditedClipResult(it);
+                                      showToast('Original video auto-edited & ready!', 'success');
+                                    } else {
+                                      showToast('Auto-editing original video in background — check Pipeline in a moment.', 'info');
+                                      loadPipeline();
+                                    }
+                                  } catch (e) {
+                                    showToast(e?.response?.data?.error || 'Could not edit original video.', 'error');
+                                  } finally {
+                                    setEditingMediaId(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 border-l border-outline-variant/30 text-[11px] font-semibold hover:bg-primary/10 cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <span className="material-symbols-outlined text-[14px] text-primary">movie_edit</span>
+                                {editingMediaId === vid.id ? 'Editing...' : `Auto-Edit: ${(vid.filename || `Video #${vid.id}`).slice(0, 20)}`}
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                       {editedClipResult?.edited_media_detail && (
                         <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1353,6 +1365,7 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.styles || [
+                        { id: 'hybrid_director', label: '★ Hybrid Montage Director (Your Photos + Raw Clips + Dark UI)' },
                         { id: 'dark_ui_avatar', label: 'Dark Tech UI + 2D Avatar Explainer (IG Viral Style)' },
                         { id: 'pixar_story', label: '3D Pixar Storytelling (Sample-Abaa)' },
                         { id: 'cinematic_doc', label: '35mm IMAX Cinematic Documentary' },
@@ -1362,6 +1375,11 @@ export default function ContentFactory() {
                         <option key={st.id} value={st.id}>{st.label}</option>
                       ))}
                     </select>
+                    {proStyle === 'hybrid_director' && (
+                      <p className="text-[10.5px] text-emerald-700 font-semibold mt-1">
+                        Alternates your fullscreen Google Photos, raw .MOV clips &amp; Dark Tech UI explainer cards seamlessly.
+                      </p>
+                    )}
                     {proStyle === 'dark_ui_avatar' && (
                       <p className="text-[10.5px] text-emerald-700 font-semibold mt-1">
                         Dark engineering grid + glowing neon lime UI cards + talking 2D creator avatar + Figma word-box subtitles (0 HF credits).
@@ -1417,6 +1435,8 @@ export default function ContentFactory() {
                       onChange={(e) => setProTargetSec(Number(e.target.value))}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
+                      <option value={30}>~30 seconds (7 snappy scenes · Fast Hook)</option>
+                      <option value={45}>~45 seconds (9 tight scenes · Optimal IG Reach)</option>
                       <option value={65}>~65 seconds (14 scenes · 4.5s/beat)</option>
                       <option value={90}>~90 seconds (19 scenes · 1.5 min)</option>
                       <option value={115}>~115 seconds (24 scenes · ~2 min)</option>

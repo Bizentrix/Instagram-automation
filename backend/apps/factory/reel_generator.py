@@ -139,10 +139,49 @@ STYLE_PRESETS = {
         'neon acid-lime (#B8F500) highlights, mobile/code mockups, persistent bottom-right 2D creator avatar, '
         'and bold geometric sans kinetic subtitles with Figma-style lime bounding boxes.'
     ),
+    'hybrid_director': (
+        'High-retention Hybrid Montage Director alternating fullscreen Google Photos portraits and raw video clips '
+        'on Hook/CTA beats with sleek Dark Tech UI After Effects explainer cards and B-roll transitions.'
+    ),
 }
 
 TRANSITION_TYPES = ('fade', 'dissolve', 'smoothleft', 'smoothup')
 CAMERA_MOVES = ('push_in', 'pan_right', 'pull_out', 'tilt_up', 'pan_left')
+
+
+def _detect_portrait_focus(im_up: Image.Image) -> tuple[float, float]:
+    """Locate warm skin-tone centroid in a small YCbCr proxy so portrait crops lock onto faces without OpenCV."""
+    try:
+        small = im_up.copy()
+        small.thumbnail((96, 96))
+        ycbcr = small.convert('YCbCr')
+        sw, sh = ycbcr.size
+        px = ycbcr.load()
+        sx, sy, cnt = 0.0, 0.0, 0
+        for y in range(sh):
+            for x in range(sw):
+                yy, cb, cr = px[x, y]
+                if yy > 45 and 77 <= cb <= 127 and 133 <= cr <= 173:
+                    sx += x
+                    sy += y
+                    cnt += 1
+        if cnt >= max(8, int(sw * sh * 0.015)):
+            cx = max(0.25, min(0.75, (sx / cnt) / max(1, sw)))
+            cy = max(0.18, min(0.65, ((sy / cnt) / max(1, sh)) * 0.92))
+            return cx, cy
+    except Exception:
+        pass
+    return (0.5, 0.30)
+
+
+def _clamp_narration_words(text: str, max_words: int) -> str:
+    words = [w for w in re.split(r'\s+', (text or '').strip()) if w]
+    if len(words) <= max_words:
+        return ' '.join(words)
+    trimmed = ' '.join(words[:max_words]).rstrip(',;:-')
+    if trimmed and trimmed[-1] not in '.!?':
+        trimmed += '.'
+    return trimmed
 
 
 def _load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
@@ -365,21 +404,29 @@ def plan_60s_reel_storyboard(
     topic_clean = (topic_prompt or '').strip() or 'A quiet comeback story of consistency changing everything'
     voice_cfg = BrandVoiceSettings.objects.filter(organization=org).first()
     tone = getattr(voice_cfg, 'tone', '') or 'Warm, emotional, human-first cinematic storytelling'
-    is_ae_mode = style == 'dark_ui_avatar'
-    scene_count = (12 if target_seconds <= 75 else (16 if target_seconds <= 100 else 20)) if is_ae_mode else (14 if target_seconds <= 75 else (19 if target_seconds <= 100 else 24))
-    words_target = max(95, min(160, int(target_seconds * 1.65))) if is_ae_mode else max(145, min(300, int(target_seconds * 2.35)))
+    is_ae_mode = style in ('dark_ui_avatar', 'hybrid_director')
+    if target_seconds <= 35:
+        scene_count = 7
+    elif target_seconds <= 50:
+        scene_count = 9
+    elif is_ae_mode:
+        scene_count = 12 if target_seconds <= 75 else (16 if target_seconds <= 100 else 20)
+    else:
+        scene_count = 14 if target_seconds <= 75 else (19 if target_seconds <= 100 else 24)
+    max_words_scene = 10 if target_seconds <= 35 else (12 if target_seconds <= 50 else 15)
+    words_target = max(60, min(280, scene_count * (max_words_scene - 1)))
     visual_style_instruction = STYLE_PRESETS.get(style) or STYLE_PRESETS['pixar_story']
 
     ep_block, locked_char, prev_cliff = _build_episode_continuity_context(series, episode_number)
     ep_num = int(episode_number or (series.episodes.count() + 1)) if series else None
     script_hint = f"\nAdapt or include the creator's script notes below:\n{custom_script[:1500]}\n" if custom_script.strip() else ""
     dark_ui_hint = (
-        "\nIMPORTANT FOR DARK UI AVATAR AFTER-EFFECTS STYLE: Write ultra-punchy 7-10 spoken word creator hooks/beats per scene "
-        "(zero long filler paragraphs — fast ~3.5s cuts totaling ~42-50s). Give EVERY scene a crisp 2-4 word `editorial_title` for its animated UI card.\n"
+        f"\nIMPORTANT FOR DYNAMIC UI / HYBRID STYLE: Write ultra-punchy <= {max_words_scene} spoken word creator beats per scene "
+        "(zero filler — fast visual cuts). Give EVERY scene a crisp 2-4 word `editorial_title`.\n"
         if is_ae_mode
         else ""
     )
-    beat_words_hint = "7-10 punchy spoken words (~3.5s per visual cut)" if is_ae_mode else "~10-14 spoken words each so the visuals change every ~4.5 seconds"
+    beat_words_hint = f"<= {max_words_scene} tight spoken words (~4s per cut)"
     prompt = f"""Create a vivid, deeply engaging {target_seconds}-second vertical Instagram Reel animated story (~{words_target} spoken words total, split into {scene_count} distinct fast-paced visual scenes of {beat_words_hint}!).
 TOPIC / STORY: {topic_clean}
 TONE: {tone}
@@ -417,6 +464,8 @@ Return STRICT JSON:
             return None
         char_sheet = locked_char or str(raw_data.get('character_sheet') or '').strip()
         for sc in scenes:
+            if target_seconds <= 50:
+                sc['narration'] = _clamp_narration_words(sc.get('narration') or '', max_words_scene + 2)
             if char_sheet and char_sheet[:24].lower() not in (sc.get('visual_prompt') or '').lower():
                 sc['visual_prompt'] = f"{char_sheet}. {sc.get('visual_prompt', '')}".strip()
         title_str = (raw_data.get('title') or topic_clean)[:180]
@@ -2401,6 +2450,9 @@ def _render_scene_video_with_captions(
     topic_prompt: str = '',
     ref_photo_path: str = '',
     person_label: str = '',
+    total_scenes: int = 14,
+    ref_video_path: str = '',
+    video_offset_sec: float = 0.0,
 ) -> tuple[str, str, bytes]:
     if style == 'dark_ui_avatar':
         return _render_dark_ui_avatar_scene(
@@ -2417,9 +2469,33 @@ def _render_scene_video_with_captions(
             person_label=person_label,
         )
 
+    is_hybrid = (style == 'hybrid_director')
+    if is_hybrid and scene_idx not in (0, max(1, total_scenes - 1)):
+        # Alternate Hybrid Director beats:
+        #   % 3 == 1 -> raw video clip (if provided) or AI Video / Stock B-roll
+        #   % 3 == 2 -> After Effects Dark Tech UI motion card + Person badge
+        #   % 3 == 0 -> Selected fullscreen Google Photo / AI visual
+        if scene_idx % 3 == 2:
+            return _render_dark_ui_avatar_scene(
+                scene_idx=scene_idx,
+                scene=scene,
+                duration=duration,
+                phrases=phrases,
+                audio_mp3=audio_mp3,
+                ffmpeg_exe=ffmpeg_exe,
+                tmpdir=tmpdir,
+                org_name=org_name,
+                topic_prompt=topic_prompt,
+                ref_photo_path=ref_photo_path,
+                person_label=person_label,
+            )
+
     vid_src = None
     img_src = None
     used = ''
+    if ref_video_path and os.path.exists(ref_video_path) and (scene_idx % 3 == 1 or (is_hybrid and not ref_photo_path)):
+        vid_src = ref_video_path
+        used = 'google_photos_clip'
     vprompt = scene.get('visual_prompt') or scene.get('narration', '')
     if person_label:
         vprompt = f"Featuring {person_label}. {vprompt}"
@@ -2719,6 +2795,8 @@ def _render_scene_video_with_captions(
     cmd = [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error']
     if vid_src:
         clip_in = pingpong_src or vid_src
+        if not pingpong_src and video_offset_sec > 0.2 and src_dur > video_offset_sec + 1.5:
+            cmd += ['-ss', f'{video_offset_sec:.2f}']
         cmd += ['-stream_loop', '-1', '-t', f'{duration:.2f}', '-i', clip_in]
         base_filter = '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.05:saturation=1.08,vignette=PI/7,setsar=1,fps=30,format=yuv420p[v0]'
     else:
@@ -2929,6 +3007,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
         live_previews: list[dict] = []
 
         ref_photo_paths: list[str] = []
+        ref_video_paths: list[tuple[str, float]] = []
         if ref_ids:
             for rk, masset in enumerate(MediaAsset.objects.filter(organization=org, pk__in=ref_ids, file_type='image').order_by('id')):
                 if masset.file and masset.file.name:
@@ -2950,17 +3029,36 @@ def generate_60s_reel_job(job) -> MediaAsset:
                                         bg.paste(fg, ((1080 - fg_w) // 2, max(260, (1620 - fg_h) // 2)))
                                         bg.save(rp, 'JPEG', quality=92)
                                     else:
-                                        fitted = ImageOps.fit(im_up, (1080, 1920), method=Image.Resampling.LANCZOS, centering=(0.5, 0.30))
+                                        focus = _detect_portrait_focus(im_up)
+                                        fitted = ImageOps.fit(im_up, (1080, 1920), method=Image.Resampling.LANCZOS, centering=focus)
                                         fitted.save(rp, 'JPEG', quality=92)
                                 ref_photo_paths.append(rp)
                             except Exception:
                                 ref_photo_paths.append(rp_raw)
                     except Exception:
                         pass
+            for vk, vasset in enumerate(MediaAsset.objects.filter(organization=org, pk__in=ref_ids, file_type='video').order_by('id')):
+                if vasset.file and vasset.file.name:
+                    try:
+                        vext = os.path.splitext(vasset.filename or '')[1].lower() or '.mp4'
+                        vp = os.path.join(tmpdir, f'ref_clip_{vk}{vext}')
+                        with default_storage.open(vasset.file.name, 'rb') as src, open(vp, 'wb') as dst:
+                            dst.write(src.read())
+                        if os.path.exists(vp) and os.path.getsize(vp) > 2000:
+                            vdur = _probe_duration(ffmpeg_exe, vp) or float(vasset.duration_seconds or 0.0)
+                            ref_video_paths.append((vp, vdur))
+                    except Exception:
+                        pass
 
         def _render_one(idx):
             dur, phrases, amp3 = scene_audio[idx]
             assigned_ref = ref_photo_paths[idx % len(ref_photo_paths)] if ref_photo_paths else ''
+            assigned_vid, v_offset = ('', 0.0)
+            if ref_video_paths:
+                vp_item, vp_dur = ref_video_paths[(idx // 3) % len(ref_video_paths)]
+                assigned_vid = vp_item
+                if vp_dur > dur + 2.0:
+                    v_offset = ((idx * 2.5) % max(1.0, vp_dur - dur))
             clip_path, eng_used, prev_bytes = _render_scene_video_with_captions(
                 scene_idx=idx,
                 scene=scenes[idx],
@@ -2978,6 +3076,9 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 topic_prompt=job.topic_prompt,
                 ref_photo_path=assigned_ref,
                 person_label=person_label,
+                total_scenes=len(scenes),
+                ref_video_path=assigned_vid,
+                video_offset_sec=v_offset,
             )
             prev_url = ''
             if prev_bytes:
@@ -3038,6 +3139,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
 
         actual_dur = _probe_duration(ffmpeg_exe, raw_concat) or total_dur
         bgm_wav = None
+        whoosh_sfx = None
         if org and not _is_testing_env():
             from .ai_tools_service import fetch_freesound_audio_clip
             fs_mp3, fs_tag = fetch_freesound_audio_clip(
@@ -3049,25 +3151,74 @@ def generate_60s_reel_job(job) -> MediaAsset:
             if fs_mp3:
                 bgm_wav = fs_mp3
                 providers_used = sorted(set(providers_used) | {fs_tag})
+            sfx_mp3, sfx_tag = fetch_freesound_audio_clip(
+                org,
+                'soft whoosh transition',
+                os.path.join(tmpdir, 'freesound_whoosh.mp3'),
+                is_music=False,
+            )
+            if sfx_mp3:
+                whoosh_sfx = sfx_mp3
+                providers_used = sorted(set(providers_used) | {sfx_tag})
         if not bgm_wav:
             bgm_wav = _generate_dynamic_ambient_wav(actual_dur + 1.0, os.path.join(tmpdir, 'ambient_score.wav'))
         final_mp4 = os.path.join(tmpdir, 'final_story_reel.mp4')
-        p2 = subprocess.run(
-            [
-                ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
-                '-i', raw_concat,
-                '-stream_loop', '-1', '-i', bgm_wav,
+        audio_cmd = [
+            ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
+            '-i', raw_concat,
+            '-stream_loop', '-1', '-i', bgm_wav,
+        ]
+        # Sidechain-duck ambient/Freesound music cleanly under spoken voiceover + mix scene-cut whoosh SFX when available
+        cut_times_ms = []
+        acc_t = 0.0
+        for d in clip_durs[:-1]:
+            acc_t += max(0.5, d - 0.35)
+            cut_times_ms.append(int(acc_t * 1000))
+        if whoosh_sfx and os.path.exists(whoosh_sfx) and cut_times_ms:
+            sfx_idx_start = 2
+            sfx_labels = []
+            sfx_filters = []
+            for wi, delay_ms in enumerate(cut_times_ms[:12]):
+                audio_cmd += ['-i', whoosh_sfx]
+                in_i = sfx_idx_start + wi
+                sfx_filters.append(f'[{in_i}:a]atrim=0:1.2,adelay={delay_ms}|{delay_ms},volume=0.22[ws{wi}]')
+                sfx_labels.append(f'[ws{wi}]')
+            fgraph = (
+                '[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,asplit=2[voice_main][voice_sc];'
+                '[1:a]lowpass=f=1200,volume=0.16[pad_raw];'
+                '[pad_raw][voice_sc]sidechaincompress=threshold=0.04:ratio=4:attack=25:release=220[pad];'
+                + ';'.join(sfx_filters)
+                + f';[voice_main][pad]{"".join(sfx_labels)}amix=inputs={2 + len(sfx_labels)}:duration=first:dropout_transition=3[aout]'
+            )
+            audio_cmd += ['-filter_complex', fgraph]
+        else:
+            audio_cmd += [
                 '-filter_complex',
-                '[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];'
-                '[1:a]lowpass=f=850,volume=0.18[pad];'
-                '[voice][pad]amix=inputs=2:duration=first:dropout_transition=3[aout]',
-                '-map', '0:v', '-map', '[aout]',
-                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
-                '-movflags', '+faststart',
-                final_mp4,
-            ],
-            capture_output=True, text=True, timeout=240,
-        )
+                '[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,asplit=2[voice_main][voice_sc];'
+                '[1:a]lowpass=f=1100,volume=0.16[pad_raw];'
+                '[pad_raw][voice_sc]sidechaincompress=threshold=0.04:ratio=4:attack=25:release=220[pad];'
+                '[voice_main][pad]amix=inputs=2:duration=first:dropout_transition=3[aout]',
+            ]
+        audio_cmd += ['-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', final_mp4]
+        p2 = subprocess.run(audio_cmd, capture_output=True, text=True, timeout=240)
+        if p2.returncode != 0 or not os.path.exists(final_mp4):
+            # Fallback without sidechain/SFX if custom FFmpeg lacks sidechaincompress
+            p2 = subprocess.run(
+                [
+                    ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
+                    '-i', raw_concat,
+                    '-stream_loop', '-1', '-i', bgm_wav,
+                    '-filter_complex',
+                    '[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];'
+                    '[1:a]lowpass=f=850,volume=0.18[pad];'
+                    '[voice][pad]amix=inputs=2:duration=first:dropout_transition=3[aout]',
+                    '-map', '0:v', '-map', '[aout]',
+                    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+                    '-movflags', '+faststart',
+                    final_mp4,
+                ],
+                capture_output=True, text=True, timeout=240,
+            )
         if p2.returncode != 0 or not os.path.exists(final_mp4):
             p3 = subprocess.run(
                 [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-i', raw_concat, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', final_mp4],
