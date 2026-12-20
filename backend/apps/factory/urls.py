@@ -1,8 +1,10 @@
 from django.urls import path
 
 from .views import (
+    ClaudeStrategistView,
     ContentLessonDetailView,
     ContentLessonsView,
+    MediaAutoEditView,
     PipelineEditVideoView,
     PipelineGenerateScriptView,
     PipelineItemDetailView,
@@ -44,4 +46,6 @@ urlpatterns = [
     path('series/<int:pk>/', VideoSeriesDetailView.as_view(), name='factory_series_detail'),
     path('videos/', ProVideoListCreateView.as_view(), name='factory_videos'),
     path('videos/<int:pk>/', ProVideoDetailView.as_view(), name='factory_video_detail'),
+    path('strategist/', ClaudeStrategistView.as_view(), name='factory_claude_strategist'),
+    path('edit-media/<int:media_id>/', MediaAutoEditView.as_view(), name='factory_media_auto_edit'),
 ]

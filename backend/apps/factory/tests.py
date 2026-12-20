@@ -567,3 +567,117 @@ class ContentFactoryAndApprovalsTests(APITestCase):
             self.assertTrue(os.path.exists(ae_clip))
             self.assertGreater(os.path.getsize(ae_clip), 15_000)
             self.assertGreater(len(prev_jpg), 2_000)
+
+    def test_google_veo_combined_pool_strategist_and_people_edit(self):
+        """
+        Verify Google Veo AI video path (plus non-cooldown on unbilled 403), combined
+        by_provider pool counts & reset countdowns, Claude Page Strategist draft-only API,
+        and Google Photos People selection + Original Video Auto-Edit route.
+        """
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.content.models import MediaAsset
+        from apps.factory.models import ContentPipelineItem, ProviderCredential, VideoRenderJob
+        from apps.factory.provider_pool import get_pool_summary
+        from apps.factory.reel_generator import _fetch_gemini_video
+
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Add multi-account credentials and verify by_provider + combined capacity + reset label
+        for prov, tok in (
+            ('anthropic', 'sk-ant-strat-1111'),
+            ('gemini', 'AIzaVeoKeyOne1111'),
+            ('gemini', 'AIzaVeoKeyTwo2222'),
+            ('elevenlabs', 'sk_el_1111'),
+        ):
+            r = self.client.post('/api/factory/providers/accounts/', {'provider': prov, 'token': tok}, format='json')
+            self.assertEqual(r.status_code, status.HTTP_201_CREATED)
+
+        summary_data = get_pool_summary(self.org, refresh_stale=False)
+        self.assertEqual(summary_data['summary']['total_connected_accounts'], 4)
+        self.assertEqual(summary_data['by_provider']['gemini']['active_accounts'], 2)
+        self.assertGreater(summary_data['by_provider']['gemini']['estimated_reels_left'], 0)
+        self.assertGreater(summary_data['summary']['combined_voice_reels_left'], 0)
+
+        # 2. Verify Google Veo video download AND verify unbilled 403 does NOT cool down the Gemini key
+        mock_client = MagicMock()
+        mock_op = SimpleNamespace(
+            done=True,
+            response=SimpleNamespace(generated_videos=[SimpleNamespace(video='files/veo_1')]),
+        )
+        mock_client.models.generate_videos.return_value = mock_op
+        mock_client.models.list.return_value = [SimpleNamespace(name='models/veo-3.1-fast-generate-preview')]
+        mock_client.files.download.return_value = b'0' * 16_000
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            with patch('google.genai.Client', return_value=mock_client):
+                vpath, veng = _fetch_gemini_video('Startup Hosur skyline', 'slow drone reveal', None, tmpd, 0, org=self.org)
+            self.assertTrue(vpath and os.path.exists(vpath))
+            self.assertIn('gemini_veo', veng)
+
+            # Billing/permission denial on Veo should NOT cool down Gemini credential
+            fail_client = MagicMock()
+            fail_client.models.list.return_value = [SimpleNamespace(name='models/veo-3.0-fast-generate-001')]
+            fail_client.models.generate_videos.side_effect = RuntimeError('403 Veo billing required')
+            with patch('google.genai.Client', return_value=fail_client):
+                vpath2, _ = _fetch_gemini_video('Test prompt', '', None, tmpd, 1, org=self.org)
+            self.assertIsNone(vpath2)
+            gem_creds = ProviderCredential.objects.filter(organization=self.org, provider='gemini')
+            self.assertTrue(all(c.status == 'active' for c in gem_creds))
+
+        # 3. Verify Claude Page Strategist generates plan + saves draft without auto-publishing
+        sres = self.client.post('/api/factory/strategist/', {'action': 'plan', 'account_id': self.ig.id}, format='json')
+        self.assertEqual(sres.status_code, status.HTTP_200_OK)
+        strategy = sres.data['strategy']
+        self.assertGreaterEqual(len(strategy['weekly_plan']), 1)
+
+        dres = self.client.post('/api/factory/strategist/', {
+            'action': 'draft_to_factory',
+            'concept': strategy['weekly_plan'][0],
+            'account_ids': [self.ig.id],
+        }, format='json')
+        self.assertEqual(dres.status_code, status.HTTP_201_CREATED)
+        draft_item = ContentPipelineItem.objects.get(pk=dres.data['item']['id'])
+        self.assertEqual(draft_item.status, 'script')
+
+        # 4. Verify Google Photos People photo selection + Original Video Auto-Edit route
+        person_img = MediaAsset.objects.create(
+            organization=self.org,
+            uploaded_by=self.admin,
+            file_type='image',
+            filename='founder_portrait.jpg',
+            file=SimpleUploadedFile('founder_portrait.jpg', b'JPEGDATA', content_type='image/jpeg'),
+            source='google_photos',
+            is_raw=True,
+        )
+        orig_vid = MediaAsset.objects.create(
+            organization=self.org,
+            uploaded_by=self.admin,
+            file_type='video',
+            filename='raw_interview.mp4',
+            file=SimpleUploadedFile('raw_interview.mp4', b'MP4DATA', content_type='video/mp4'),
+            source='google_photos',
+            is_raw=True,
+        )
+        with patch('apps.factory.views._execute_video_render_job'):
+            jres = self.client.post('/api/factory/videos/', {
+                'topic': 'Founder story',
+                'style': 'dark_ui_avatar',
+                'provider': 'gemini_veo',
+                'reference_media_ids': [person_img.id],
+                'person_label': 'Harsha · Founder',
+            }, format='json')
+        self.assertIn(jres.status_code, (status.HTTP_201_CREATED, status.HTTP_202_ACCEPTED))
+        job = VideoRenderJob.objects.get(pk=jres.data['id'])
+        self.assertEqual(job.storyboard.get('reference_media_ids'), [person_img.id])
+        self.assertEqual(job.storyboard.get('person_label'), 'Harsha · Founder')
+
+        with patch('apps.factory.views._execute_edit_job'):
+            eres = self.client.post(f'/api/factory/edit-media/{orig_vid.id}/', {
+                'edit_options': {'trim_silence': True, 'fit_reels_9x16': True},
+            }, format='json')
+        self.assertIn(eres.status_code, (status.HTTP_200_OK, status.HTTP_202_ACCEPTED))
+        self.assertEqual(eres.data['item']['raw_media_detail']['id'], orig_vid.id)

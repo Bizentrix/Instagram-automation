@@ -540,7 +540,8 @@ class VideoProvidersView(views.APIView):
             'pool': pool_data,
             'voices': AVAILABLE_VOICES,
             'providers': [
-                {'id': 'auto', 'label': 'Auto Best Stack (ElevenLabs + fal.ai + Replicate + Wan 2.2 + Pexels HD)'},
+                {'id': 'auto', 'label': 'Auto Best Stack (Gemini Veo + ElevenLabs + fal.ai + Replicate + Wan 2.2 + Pexels HD)'},
+                {'id': 'gemini_veo', 'label': 'Google Gemini Veo AI Video + Imagen (Uses Connected Gemini Keys)'},
                 {'id': 'fal_ai', 'label': 'fal.ai Cloud GPU Video (Wan 2.2 / Kling / LTX-Video API)'},
                 {'id': 'replicate', 'label': 'Replicate AI Video (Wan 2.2 Fast / Minimax Hailuo API)'},
                 {'id': 'pollinations_flux', 'label': 'Credit-Saver AI Video + Keyframes (Pollinations Sana + ZeroGPU Video Fleet)'},
@@ -856,7 +857,7 @@ class ProVideoListCreateView(views.APIView):
                             status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         provider = (d.get('provider') or 'auto').strip()
-        if provider not in ('auto', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
+        if provider not in ('auto', 'gemini_veo', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
             provider = 'auto'
         style = (d.get('style') or 'pixar_story').strip()
         if style not in ('pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern', 'dark_ui_avatar'):
@@ -886,6 +887,10 @@ class ProVideoListCreateView(views.APIView):
             last_ep = series.episodes.order_by('-episode_number').first()
             ep_num = (last_ep.episode_number + 1) if (last_ep and last_ep.episode_number) else (series.episodes.count() + 1)
 
+        raw_refs = [int(x) for x in (d.get('reference_media_ids') or []) if str(x).isdigit()][:6]
+        valid_refs = list(MediaAsset.objects.filter(organization=org, pk__in=raw_refs, file_type='image').values_list('id', flat=True)) if raw_refs else []
+        person_label = str(d.get('person_label') or '').strip()[:120]
+
         job = VideoRenderJob.objects.create(
             organization=org,
             created_by=request.user,
@@ -897,6 +902,7 @@ class ProVideoListCreateView(views.APIView):
             style=style,
             voice=voice[:64],
             target_seconds=target_sec,
+            storyboard={'reference_media_ids': valid_refs, 'person_label': person_label} if (valid_refs or person_label) else {},
             status='queued',
             progress_pct=5,
             step_label=(
@@ -924,3 +930,79 @@ class ProVideoDetailView(views.APIView):
         if not job:
             return Response({'error': 'Render job not found.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(VideoRenderJobSerializer(job, context={'request': request}).data)
+
+
+class ClaudeStrategistView(views.APIView):
+    """GET / POST /api/factory/strategist/ -> Claude Page Strategist (plan + draft only; never auto-publishes)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from .strategist_service import collect_page_growth_context
+        org = resolve_user_organization(request.user)
+        raw_acc = request.query_params.get('account_id')
+        acc_id = int(raw_acc) if raw_acc and str(raw_acc).isdigit() else None
+        ctx = collect_page_growth_context(org, account_id=acc_id)
+        return Response({'context': ctx})
+
+    def post(self, request):
+        from .strategist_service import create_draft_pipeline_from_concept, generate_claude_page_strategy
+        org = resolve_user_organization(request.user)
+        action = (request.data.get('action') or 'plan').strip().lower()
+        if action == 'draft_to_factory':
+            concept = request.data.get('concept') or {}
+            acc_ids = request.data.get('account_ids') or []
+            if current_scope() is not None and acc_ids:
+                invalid_ids = set(int(x) for x in acc_ids if str(x).isdigit()) - current_scope().account_ids
+                if invalid_ids:
+                    return Response({'error': 'You can only draft for accounts assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
+            item = create_draft_pipeline_from_concept(org, request.user, concept, account_ids=acc_ids)
+            return Response({'drafted': True, 'item': ContentPipelineItemSerializer(item, context={'request': request}).data}, status=status.HTTP_201_CREATED)
+
+        raw_acc = request.data.get('account_id')
+        acc_id = int(raw_acc) if raw_acc and str(raw_acc).isdigit() else None
+        strategy = generate_claude_page_strategy(org, account_id=acc_id)
+        return Response({'strategy': strategy})
+
+
+class MediaAutoEditView(views.APIView):
+    """POST /api/factory/edit-media/<int:media_id>/ -> Auto-edit any Google Photos or uploaded original video into 9:16 Reels draft."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, media_id):
+        org = resolve_user_organization(request.user)
+        asset = MediaAsset.objects.filter(pk=media_id, organization=org).first()
+        if not asset:
+            return Response({'error': 'Media asset not found in your workspace.'}, status=status.HTTP_404_NOT_FOUND)
+        if asset.file_type != 'video':
+            return Response({'error': 'Select an original video clip to auto-edit.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        opts = request.data.get('edit_options') if isinstance(request.data.get('edit_options'), dict) else {}
+        item, _ = ContentPipelineItem.objects.get_or_create(
+            organization=org,
+            raw_media=asset,
+            defaults={
+                'created_by': request.user,
+                'title': (asset.filename or f'Original Video #{asset.id}')[:255],
+                'target_format': 'reel',
+                'status': 'footage',
+                'edit_options': {
+                    'trim_silence': opts.get('trim_silence', True),
+                    'noise_clean': opts.get('noise_clean', True),
+                    'normalize_audio': opts.get('normalize_audio', True),
+                    'fit_reels_9x16': opts.get('fit_reels_9x16', True),
+                },
+            },
+        )
+        if opts:
+            item.edit_options = {**(item.edit_options or {}), **opts}
+        item.edit_job_status = 'queued'
+        item.edit_job_error = ''
+        item.save(update_fields=['edit_options', 'edit_job_status', 'edit_job_error', 'updated_at'])
+
+        if _run_inline():
+            _execute_edit_job(item.id, request.user.id)
+            item.refresh_from_db()
+            return Response({'item': ContentPipelineItemSerializer(item, context={'request': request}).data})
+
+        threading.Thread(target=_execute_edit_job, args=(item.id, request.user.id), daemon=True).start()
+        return Response({'item': ContentPipelineItemSerializer(item, context={'request': request}).data}, status=status.HTTP_202_ACCEPTED)

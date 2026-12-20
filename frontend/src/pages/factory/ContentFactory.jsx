@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
+import { contentService } from '../../services/contentService';
 import factoryService from '../../services/factoryService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
@@ -76,6 +77,17 @@ export default function ContentFactory() {
   const [addingAcct, setAddingAcct] = useState(false);
   const [refreshingPool, setRefreshingPool] = useState(false);
 
+  // Claude Autonomous Page Strategist + Google Photos People/Original Video state
+  const [strategyAccountId, setStrategyAccountId] = useState('');
+  const [loadingStrategy, setLoadingStrategy] = useState(false);
+  const [strategyData, setStrategyData] = useState(null);
+  const [studioMedia, setStudioMedia] = useState([]);
+  const [selectedRefIds, setSelectedRefIds] = useState([]);
+  const [personLabel, setPersonLabel] = useState('');
+  const [editingMediaId, setEditingMediaId] = useState(null);
+  const [editedClipResult, setEditedClipResult] = useState(null);
+  const [uploadingStudioClip, setUploadingStudioClip] = useState(false);
+
   const loadPipeline = async () => {
     setLoadingItems(true);
     try {
@@ -147,6 +159,14 @@ export default function ContentFactory() {
     }
   };
 
+  const loadStudioMedia = async () => {
+    try {
+      const data = await contentService.getMediaFiles('all');
+      const list = Array.isArray(data) ? data : (data?.results || data?.media || []);
+      setStudioMedia(list.slice(0, 30));
+    } catch {}
+  };
+
   const loadProStudio = async (refreshCredits = false) => {
     try {
       const [p, v, s] = await Promise.all([
@@ -164,6 +184,7 @@ export default function ContentFactory() {
           watchProJob(jobs[0]);
         }
       }
+      loadStudioMedia();
     } catch {}
   };
 
@@ -1179,6 +1200,139 @@ export default function ContentFactory() {
               })()}
 
               <div className="space-y-3">
+                <div className="p-3 rounded-xl bg-surface-container/60 border border-outline-variant/30 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[16px] text-primary">photo_camera_back</span>
+                        Google Photos · Select People Photos &amp; Original Videos
+                      </p>
+                      <p className="text-[11px] text-on-surface-variant">
+                        Import from Google Photos (use People &amp; Albums inside Picker) or upload directly — select People to animate into Veo/After Effects Reels, or auto-edit original clips to 9:16.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { setActiveItem(null); setGpOpen(true); }}
+                        className="px-2.5 py-1.5 rounded-lg bg-primary text-on-primary text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">photo_library</span>
+                        Google Photos
+                      </button>
+                      <label className="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/30 text-[11px] font-bold cursor-pointer hover:bg-surface-container">
+                        {uploadingStudioClip ? 'Uploading...' : '+ Upload Photo/Video'}
+                        <input
+                          type="file"
+                          accept="image/*,video/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            setUploadingStudioClip(true);
+                            try {
+                              await contentService.uploadMedia(f, f.name, 'studio');
+                              await loadStudioMedia();
+                              showToast('Uploaded to Studio Library!', 'success');
+                            } catch {
+                              showToast('Upload failed.', 'error');
+                            } finally {
+                              setUploadingStudioClip(false);
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Select People Photos for Video Generation */}
+                  {studioMedia.some((m) => m.file_type === 'image') && (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-on-surface">
+                          Select People Photos ({selectedRefIds.length} selected for Veo/I2V &amp; Avatar Badge)
+                        </span>
+                        <input
+                          type="text"
+                          value={personLabel}
+                          onChange={(e) => setPersonLabel(e.target.value)}
+                          placeholder="Person Name / Role (e.g. Harsha · Founder)"
+                          className="px-2.5 py-1 rounded-lg bg-surface-container-lowest text-[11px] border border-outline-variant/30 w-60"
+                        />
+                      </div>
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {studioMedia.filter((m) => m.file_type === 'image').slice(0, 12).map((img) => {
+                          const sel = selectedRefIds.includes(img.id);
+                          return (
+                            <button
+                              key={img.id}
+                              type="button"
+                              onClick={() => setSelectedRefIds((prev) => (sel ? prev.filter((x) => x !== img.id) : [...prev.slice(-5), img.id]))}
+                              className={`relative shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${sel ? 'border-emerald-500 ring-2 ring-emerald-500/40' : 'border-outline-variant/30'}`}
+                              title={img.filename}
+                            >
+                              <img src={img.thumbnail_url || img.file_url} alt={img.filename} className="w-full h-full object-cover" />
+                              {sel && (
+                                <span className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center">✓</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Auto-Edit Selected Original Videos */}
+                  {studioMedia.some((m) => m.file_type === 'video') && (
+                    <div className="space-y-1.5 pt-1 border-t border-outline-variant/20">
+                      <span className="text-[11px] font-bold text-on-surface">
+                        Original Raw Videos (Auto-Edit Silence, Noise &amp; 9:16 Reels)
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {studioMedia.filter((m) => m.file_type === 'video').slice(0, 6).map((vid) => (
+                          <button
+                            key={vid.id}
+                            type="button"
+                            disabled={editingMediaId === vid.id}
+                            onClick={async () => {
+                              setEditingMediaId(vid.id);
+                              try {
+                                const res = await factoryService.autoEditMedia(vid.id, { trim_silence: true, noise_clean: true, normalize_audio: true, fit_reels_9x16: true });
+                                const it = res.item;
+                                if (it?.edited_media_detail) {
+                                  setEditedClipResult(it);
+                                  showToast('Original video auto-edited & ready!', 'success');
+                                } else {
+                                  showToast('Auto-editing original video in background — check Pipeline in a moment.', 'info');
+                                  loadPipeline();
+                                }
+                              } catch (e) {
+                                showToast(e?.response?.data?.error || 'Could not edit original video.', 'error');
+                              } finally {
+                                setEditingMediaId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/30 text-[11px] font-semibold hover:bg-primary/10 cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <span className="material-symbols-outlined text-[14px] text-primary">movie_edit</span>
+                            {editingMediaId === vid.id ? 'Editing...' : `Auto-Edit: ${(vid.filename || `Video #${vid.id}`).slice(0, 22)}`}
+                          </button>
+                        ))}
+                      </div>
+                      {editedClipResult?.edited_media_detail && (
+                        <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-emerald-800">
+                            Edited Ready: {editedClipResult.edited_media_detail.filename} ({editedClipResult.edited_media_detail.dimensions})
+                          </span>
+                          <a href={editedClipResult.edited_media_detail.file_url} target="_blank" rel="noreferrer" className="text-primary font-bold underline">
+                            Open Edited Video ↗
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <label className="text-xs font-semibold text-on-surface-variant">Topic or Reel Prompt</label>
                   <textarea
@@ -1222,7 +1376,8 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.providers || [
-                        { id: 'auto', label: 'Auto Best Stack (ElevenLabs + fal.ai + Replicate + Wan 2.2 + Pexels HD)' },
+                        { id: 'auto', label: 'Auto Best Stack (Gemini Veo + ElevenLabs + fal.ai + Replicate + Wan 2.2 + Pexels HD)' },
+                        { id: 'gemini_veo', label: 'Google Gemini Veo AI Video + Imagen (Uses Connected Gemini Keys)' },
                         { id: 'fal_ai', label: 'fal.ai Cloud GPU Video (Wan 2.2 / Kling / LTX-Video API)' },
                         { id: 'replicate', label: 'Replicate AI Video (Wan 2.2 Fast / Minimax Hailuo API)' },
                         { id: 'pollinations_flux', label: 'Credit-Saver AI Video + Keyframes (Pollinations Sana + ZeroGPU Video Fleet)' },
@@ -1287,6 +1442,8 @@ export default function ContentFactory() {
                         provider: proProvider,
                         voice: proVoice,
                         target_seconds: proTargetSec,
+                        reference_media_ids: selectedRefIds,
+                        person_label: personLabel.trim(),
                       };
                       if (selectedSeriesId === '__new__' && newSeriesTitle.trim()) {
                         payload.create_series_title = newSeriesTitle.trim();
@@ -1359,45 +1516,158 @@ export default function ContentFactory() {
                 </button>
               </div>
 
-              {/* Aggregate Pool Leftover Credits Summary */}
+              {/* Combined Aggregate Pool Capacity & Reset Meter */}
               {providersInfo?.pool?.summary && (
-                <div className="p-3 rounded-xl bg-surface-container border border-outline-variant/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-on-surface">
-                        AI Script Brain: {providersInfo.pool.summary.active_claude_accounts > 0 ? 'Claude' : '—'}
-                        {' / '}
-                        {providersInfo.pool.summary.active_gemini_accounts > 0 ? 'Gemini' : '—'}
-                      </span>
-                      <span className="text-on-surface-variant">·</span>
-                      <span className="font-bold text-on-surface">
-                        Voice: {providersInfo.pool.summary.active_elevenlabs_accounts > 0
-                          ? `ElevenLabs Studio (${(providersInfo.pool.summary.elevenlabs_chars_left || 0).toLocaleString()} chars left)`
-                          : 'Free Edge-TTS'}
-                      </span>
-                      <span className="text-on-surface-variant">·</span>
-                      <span className="font-bold text-on-surface">
-                        Cloud Video APIs: {providersInfo.pool.summary.active_video_api_accounts || 0}
-                      </span>
-                      <span className="text-on-surface-variant">·</span>
-                      <span className="font-bold text-on-surface">
-                        HF Active: {providersInfo.pool.summary.active_hf_accounts}
-                      </span>
-                      {providersInfo.pool.summary.cooldown_hf_accounts > 0 && (
-                        <span className="text-amber-600 font-semibold">
-                          ({providersInfo.pool.summary.cooldown_hf_accounts} cooling down)
+                <div className="space-y-2.5">
+                  <div className="p-3 rounded-xl bg-surface-container border border-outline-variant/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-on-surface">
+                          Connected Accounts: {providersInfo.pool.summary.active_total_accounts || 0} active / {providersInfo.pool.summary.total_connected_accounts || 0} total
                         </span>
-                      )}
+                        <span className="text-on-surface-variant">·</span>
+                        <span className="font-bold text-on-surface">
+                          Claude: {providersInfo.pool.summary.active_claude_accounts || 0} · Gemini: {providersInfo.pool.summary.active_gemini_accounts || 0}
+                        </span>
+                        <span className="text-on-surface-variant">·</span>
+                        <span className="font-bold text-on-surface">
+                          ElevenLabs: {(providersInfo.pool.summary.elevenlabs_chars_left || 0).toLocaleString()} chars (~{providersInfo.pool.summary.combined_voice_reels_left || 0} Reels)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-on-surface-variant">
+                        HF ZeroGPU: <strong>~{providersInfo.pool.summary.total_estimated_scenes_left} scenes</strong> ({providersInfo.pool.summary.total_remaining_gpu_sec}s GPU) · Auto-Failover: <strong className="text-emerald-600">ON</strong>
+                      </p>
                     </div>
-                    <p className="text-[11px] text-on-surface-variant">
-                      HF Leftover Capacity: <strong>~{providersInfo.pool.summary.total_estimated_scenes_left} Wan 2.2 scenes</strong> ({providersInfo.pool.summary.total_remaining_gpu_sec}s GPU) · Auto-Failover: <strong className="text-emerald-600">ON</strong>
-                    </p>
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-bold">
+                      ~{providersInfo.pool.summary.combined_video_reels_left || 0} AI Video Reels + Unlimited UI/Stock
+                    </span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-bold">
-                    {providersInfo.pool.summary.estimated_65s_reels_left} HF Reels + Cloud/UI Fallback
-                  </span>
+
+                  {/* Per-Provider Combined Capacity Cards (Antigravity Usage Meter style) */}
+                  {providersInfo?.pool?.by_provider && Object.keys(providersInfo.pool.by_provider).length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {Object.values(providersInfo.pool.by_provider).map((pb) => (
+                        <div key={pb.provider} className="p-2.5 rounded-xl bg-surface-container/70 border border-outline-variant/25 space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-on-surface truncate">{pb.label}</span>
+                            <span className="font-bold text-emerald-700">{pb.pct_left}% left</span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+                            <div className={`h-full ${pb.pct_left > 35 ? 'bg-emerald-500' : pb.pct_left > 10 ? 'bg-amber-500' : 'bg-error'}`} style={{ width: `${pb.pct_left || 0}%` }} />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-on-surface-variant">
+                            <span>{pb.active_accounts}/{pb.total_accounts} accts · ~{pb.estimated_reels_left} Reels</span>
+                            {pb.reset_in_label && <span className="text-amber-700 font-semibold">{pb.reset_in_label}</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Claude Autonomous Page Strategist Card */}
+              <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/25 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px] text-primary">psychology</span>
+                      Claude Page Strategist (Plan + Drafts to Approvals Only)
+                    </h4>
+                    <p className="text-[11px] text-on-surface-variant">
+                      Audits your Page insights, best posting hours &amp; past posts to propose high-reach viral Reel concepts.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {accounts.length > 0 && (
+                      <select
+                        value={strategyAccountId}
+                        onChange={(e) => setStrategyAccountId(e.target.value)}
+                        className="px-2 py-1.5 rounded-lg bg-surface-container-lowest text-[11px] border border-outline-variant/30"
+                      >
+                        <option value="">All Connected Pages</option>
+                        {accounts.map((a) => (
+                          <option key={a.id} value={String(a.id)}>@{String(a.username || '').replace(/^@/, '')}</option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      disabled={loadingStrategy}
+                      onClick={async () => {
+                        setLoadingStrategy(true);
+                        try {
+                          const res = await factoryService.planPageStrategy({ account_id: strategyAccountId || undefined });
+                          setStrategyData(res.strategy);
+                          showToast(`Page Growth Plan generated via ${res.strategy?.engine_used || 'Strategist'}!`, 'success');
+                        } catch {
+                          showToast('Could not generate Page strategy.', 'error');
+                        } finally {
+                          setLoadingStrategy(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingStrategy ? 'Analyzing Page...' : 'Plan Next Week'}
+                    </button>
+                  </div>
+                </div>
+                {strategyData && (
+                  <div className="space-y-2 text-xs">
+                    <div className="p-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant/30 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-on-surface">{strategyData.account_handle} · Growth Score: {strategyData.growth_score}/100</span>
+                        <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-bold">{strategyData.engine_used}</span>
+                      </div>
+                      <p className="text-[11px] text-on-surface-variant">{strategyData.diagnosis}</p>
+                      <p className="text-[11px] font-semibold text-emerald-700">Best Reach Window: {strategyData.best_posting_window}</p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      {(strategyData.weekly_plan || []).map((c, ci) => (
+                        <div key={ci} className="p-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col justify-between gap-2">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px] font-bold text-primary">
+                              <span>{c.day}</span>
+                              <span>{c.style}</span>
+                            </div>
+                            <p className="font-bold text-on-surface text-[11.5px] leading-snug">{c.title}</p>
+                            <p className="text-[10.5px] text-on-surface-variant line-clamp-2">&ldquo;{c.hook}&rdquo;</p>
+                            <p className="text-[10px] text-emerald-700 font-semibold">{c.predicted_reach}</p>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProTopic(c.topic_prompt || c.title);
+                                if (c.style) setProStyle(c.style);
+                                showToast('Loaded concept into Video Studio — click Generate when ready!', 'info');
+                              }}
+                              className="flex-1 py-1 px-2 rounded-lg bg-primary text-on-primary text-[10.5px] font-bold cursor-pointer"
+                            >
+                              Load Studio
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await factoryService.draftStrategyToFactory(c, strategyAccountId ? [Number(strategyAccountId)] : []);
+                                  await loadPipeline();
+                                  showToast('Saved draft to Pipeline (requires your Approval OK).', 'success');
+                                } catch {
+                                  showToast('Could not save draft.', 'error');
+                                }
+                              }}
+                              className="py-1 px-2 rounded-lg bg-surface-container border border-outline-variant/30 text-[10.5px] font-semibold cursor-pointer"
+                            >
+                              + Draft
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Connected Accounts List with Individual Quota Bars */}
               {(providersInfo?.pool?.accounts || []).length > 0 && (
@@ -1421,7 +1691,7 @@ export default function ContentFactory() {
                                 ? 'bg-amber-500/15 text-amber-700'
                                 : 'bg-error/15 text-error'
                           }`}>
-                            {!acc.is_active ? 'Paused' : acc.status === 'active' ? `${acc.quota_pct_left}% Left (~${acc.estimated_scenes_left} scenes)` : acc.status}
+                            {!acc.is_active ? 'Paused' : acc.status === 'active' ? `${acc.quota_pct_left}% Left (~${acc.estimated_scenes_left} scenes)` : `${acc.status}${acc.reset_in_label ? ` · ${acc.reset_in_label}` : ''}`}
                           </span>
                           {providersInfo?.can_edit && (
                             <>
@@ -1553,6 +1823,9 @@ export default function ContentFactory() {
                       setProvidersInfo((prev) => ({
                         ...(prev || {}),
                         hf_configured: res.pool?.summary?.active_hf_accounts > 0 || prev?.hf_configured,
+                        claude_configured: res.pool?.summary?.active_claude_accounts > 0 || prev?.claude_configured,
+                        gemini_configured: res.pool?.summary?.active_gemini_accounts > 0 || prev?.gemini_configured,
+                        elevenlabs_configured: res.pool?.summary?.active_elevenlabs_accounts > 0 || prev?.elevenlabs_configured,
                         pool: res.pool,
                       }));
                       setNewAcctLabel('');
@@ -1750,6 +2023,7 @@ export default function ContentFactory() {
         pipelineItemId={activeItem?.id || null}
         onImported={() => {
           loadPipeline();
+          loadStudioMedia();
         }}
       />
     </div>

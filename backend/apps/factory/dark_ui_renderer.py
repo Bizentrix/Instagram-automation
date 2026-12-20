@@ -829,6 +829,38 @@ def generate_ui_sfx_wav(duration: float, pop_times: list[float], out_wav: str) -
     return out_wav
 
 
+def _build_portrait_medallion(photo_path: str, person_label: str = '') -> Image.Image | None:
+    """Create circular Neon Acid-Lime framed subject photo medallion from selected Google Photos person photo."""
+    if not photo_path or not os.path.exists(photo_path):
+        return None
+    try:
+        size = 132
+        with Image.open(photo_path) as im:
+            rgb = im.convert('RGB')
+            w, h = rgb.size
+            side = min(w, h)
+            left = (w - side) // 2
+            top = max(0, (h - side) // 4)  # top-weighted crop to frame human faces cleanly
+            crop = rgb.crop((left, top, left + side, top + side)).resize((size, size), Image.Resampling.LANCZOS)
+        mask = Image.new('L', (size, size), 0)
+        ImageDraw.Draw(mask).ellipse([4, 4, size - 4, size - 4], fill=255)
+        badge_h = size + (30 if person_label else 8)
+        badge = Image.new('RGBA', (max(size, 170), badge_h), (0, 0, 0, 0))
+        bx = (badge.width - size) // 2
+        bd = ImageDraw.Draw(badge, 'RGBA')
+        bd.ellipse([bx, 0, bx + size, size], fill=(14, 18, 13, 240), outline=LIME, width=4)
+        badge.paste(crop, (bx, 0), mask)
+        if person_label:
+            f_tag = _font('Poppins-Bold.ttf', 13)
+            lbl = _fit_text(bd, person_label.strip(), f_tag, 156)
+            bd.rounded_rectangle([6, size - 10, badge.width - 6, badge_h - 2], radius=12, fill=LIME, outline=TEXT_DARK, width=2)
+            tw = bd.textbbox((0, 0), lbl, font=f_tag)[2]
+            bd.text(((badge.width - tw) // 2, size - 6), lbl, font=f_tag, fill=TEXT_DARK)
+        return badge
+    except Exception:
+        return None
+
+
 def render_dark_ui_ae_scene_mp4(
     *,
     scene_idx: int,
@@ -841,6 +873,8 @@ def render_dark_ui_ae_scene_mp4(
     org_name: str,
     topic_prompt: str,
     out_clip: str,
+    ref_photo_path: str = '',
+    person_label: str = '',
 ) -> tuple[str, bytes]:
     """
     Render a true 30fps keyframed After Effects scene clip (`1080x1920` via crisp 720x1280 LANCZOS pipe)
@@ -909,6 +943,8 @@ def render_dark_ui_ae_scene_mp4(
     ed.ellipse([2, 10, 10, 18], fill=LIME)
     ed.text((18, 4), f'BEAT #{scene_idx + 1:02d}  //  MOTION UI', font=_font('Poppins-Medium.ttf', 15), fill=(184, 245, 0, 210))
 
+    medallion = _build_portrait_medallion(ref_photo_path, person_label=person_label)
+
     prev_frame_img = None
     mid_preview_idx = max(12, min(total_frames - 2, int(total_frames * 0.45)))
 
@@ -929,6 +965,10 @@ def render_dark_ui_ae_scene_mp4(
             card_spr = card_at(t)
             float_y = int(6 * math.sin(t * 1.9))
             frame.paste(card_spr, (40, 128 + float_y + whip_y), card_spr)
+
+            if medallion is not None and t >= 0.25:
+                mp = _ease_out_back(_sub_t(t, 0.25, 0.55))
+                _paste_scaled(frame, medallion, 578, 178 + float_y, mp)
 
             # Articulated, audio-amplitude-synced, blinking 2D avatar at bottom-right
             vol = env[f]

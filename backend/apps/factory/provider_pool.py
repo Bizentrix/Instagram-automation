@@ -707,11 +707,24 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
         elif c.provider == 'elevenlabs':
             quota_label = f'{rem_units:,} / {quota:,} chars'
         elif c.provider in ('anthropic', 'gemini'):
-            quota_label = f'{c.scenes_generated} AI calls · {c.status.upper()}'
+            quota_label = f'{rem_units} / {quota} AI reqs · {c.status.upper()}'
         elif c.provider in ('fal_ai', 'replicate'):
-            quota_label = f'{c.scenes_generated} clips run · {c.status.upper()}'
+            quota_label = f'{rem_units} / {quota} clips · {c.status.upper()}'
         else:
-            quota_label = f'{c.scenes_generated} fetches · Ready'
+            quota_label = f'{rem_units} fetches · Ready'
+
+        reset_in_label = ''
+        if c.status == 'cooldown' and c.cooldown_until and c.cooldown_until > now:
+            secs = max(60, int((c.cooldown_until - now).total_seconds()))
+            hrs, rem_m = divmod(secs // 60, 60)
+            reset_in_label = f'Resets in {hrs}h {rem_m}m' if hrs else f'Resets in {rem_m}m'
+        elif c.provider == 'huggingface':
+            next_midnight = timezone.make_aware(
+                timezone.datetime.combine(today + timedelta(days=1), timezone.datetime.min.time())
+            ) if timezone.is_aware(now) else (now.replace(hour=0, minute=0, second=0) + timedelta(days=1))
+            secs = max(60, int((next_midnight - now).total_seconds()))
+            hrs, rem_m = divmod(secs // 60, 60)
+            reset_in_label = f'Daily reset in {hrs}h {rem_m}m'
 
         accounts_out.append({
             'id': c.id,
@@ -723,6 +736,7 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'is_active': c.is_active,
             'status': c.status,
             'cooldown_until': c.cooldown_until.isoformat() if c.cooldown_until else None,
+            'reset_in_label': reset_in_label,
             'daily_gpu_quota_sec': quota,
             'gpu_seconds_used_today': used_today,
             'remaining_gpu_sec': rem_units,
@@ -736,10 +750,66 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'last_checked_at': c.last_checked_at.isoformat() if c.last_checked_at else None,
         })
 
+    # Per-provider combined pool rollup ("Reels you can still make" + combined tokens/credits per engine)
+    by_provider: dict[str, dict] = {}
+    scenes_per_reel = 12
+    provider_labels = {
+        'anthropic': 'Claude AI (Scripts & Strategy)',
+        'gemini': 'Google Gemini (Veo Video + Imagen + Scripts)',
+        'elevenlabs': 'ElevenLabs Studio Voice',
+        'fal_ai': 'fal.ai Cloud GPU Video',
+        'replicate': 'Replicate AI Video',
+        'huggingface': 'Hugging Face ZeroGPU Video',
+        'pexels': 'Pexels 4K Stock B-Roll',
+        'pixabay': 'Pixabay HD Stock Video',
+    }
+    for acc in accounts_out:
+        prov = acc['provider']
+        b = by_provider.setdefault(prov, {
+            'provider': prov,
+            'label': provider_labels.get(prov, prov.title()),
+            'total_accounts': 0,
+            'active_accounts': 0,
+            'cooldown_accounts': 0,
+            'remaining_units': 0,
+            'total_quota': 0,
+            'pct_left': 0,
+            'estimated_scenes_left': 0,
+            'estimated_reels_left': 0,
+            'reset_in_label': '',
+        })
+        b['total_accounts'] += 1
+        if acc['is_active'] and acc['status'] == 'active':
+            b['active_accounts'] += 1
+            b['remaining_units'] += int(acc['remaining_gpu_sec'] or 0)
+            b['total_quota'] += int(acc['daily_gpu_quota_sec'] or 0)
+            b['estimated_scenes_left'] += int(acc['estimated_scenes_left'] or 0)
+        elif acc['status'] == 'cooldown':
+            b['cooldown_accounts'] += 1
+            if not b['reset_in_label'] and acc['reset_in_label']:
+                b['reset_in_label'] = acc['reset_in_label']
+
+    combined_video_reels = 0
+    for prov, b in by_provider.items():
+        b['pct_left'] = max(0, min(100, int(round((b['remaining_units'] / max(1, b['total_quota'])) * 100)))) if b['active_accounts'] else 0
+        if prov == 'elevenlabs':
+            b['estimated_reels_left'] = b['remaining_units'] // 950  # ~950 chars per 45-60s Reel
+        elif prov in ('anthropic', 'gemini'):
+            b['estimated_reels_left'] = b['remaining_units'] if prov == 'anthropic' else (b['remaining_units'] // 4)
+        elif prov in ('pexels', 'pixabay'):
+            b['estimated_reels_left'] = max(50, b['active_accounts'] * 50)
+        else:
+            b['estimated_reels_left'] = b['estimated_scenes_left'] // scenes_per_reel
+        if prov in ('gemini', 'fal_ai', 'replicate', 'huggingface'):
+            combined_video_reels += b['estimated_reels_left']
+
     est_total_scenes = total_rem_gpu // HF_AVG_SCENE_GPU_SEC
     return {
         'accounts': accounts_out,
+        'by_provider': by_provider,
         'summary': {
+            'total_connected_accounts': len(accounts_out),
+            'active_total_accounts': sum(1 for a in accounts_out if a['is_active'] and a['status'] == 'active'),
             'total_hf_accounts': total_hf,
             'active_hf_accounts': active_hf,
             'cooldown_hf_accounts': cooldown_hf,
@@ -747,11 +817,13 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'active_gemini_accounts': active_gemini,
             'active_elevenlabs_accounts': active_eleven,
             'elevenlabs_chars_left': eleven_chars_left,
+            'combined_voice_reels_left': eleven_chars_left // 950,
             'active_video_api_accounts': active_video_apis,
             'total_remaining_gpu_sec': total_rem_gpu,
             'total_estimated_scenes_left': est_total_scenes,
             'estimated_65s_reels_left': est_total_scenes // 14,
             'estimated_115s_reels_left': est_total_scenes // 24,
+            'combined_video_reels_left': combined_video_reels,
             'auto_failover_active': True,
             'unstoppable_fallback': 'Dark UI Explainer + Pexels/Pixabay HD + Pollinations Sana',
         },

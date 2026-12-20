@@ -63,6 +63,13 @@ const factoryService = {
   getProVideos: () => api.get('/api/factory/videos/').then((r) => r.data),
   generateProVideo: (data) => api.post('/api/factory/videos/', data).then((r) => r.data),
   getProVideo: (id) => api.get(`/api/factory/videos/${id}/`).then((r) => r.data),
+
+  // Claude Autonomous Page Growth Strategist & Direct Original Video Auto-Edit
+  planPageStrategy: (data = {}) => api.post('/api/factory/strategist/', { action: 'plan', ...data }).then((r) => r.data),
+  draftStrategyToFactory: (concept, accountIds = []) =>
+    api.post('/api/factory/strategist/', { action: 'draft_to_factory', concept, account_ids: accountIds }).then((r) => r.data),
+  autoEditMedia: (mediaId, editOptions = {}) =>
+    api.post(`/api/factory/edit-media/${mediaId}/`, { edit_options: editOptions }).then((r) => r.data),
 };
 
 export default factoryService;

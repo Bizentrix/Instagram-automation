@@ -1063,6 +1063,103 @@ def _pick_gemini_image_models(client, cache_key: str) -> tuple[list[str], list[s
     return imagen[:2], flash[:2]
 
 
+def _pick_gemini_video_models(client, cache_key: str) -> list[str]:
+    """Veo model IDs this key can use (live list preferred: veo-3.1-fast > veo-3.1 > veo-3.0 > veo-2.0)."""
+    names = _gemini_models_for(client, cache_key)
+
+    def _score(n: str) -> tuple[float, int]:
+        m = re.match(r'veo-(\d+(?:\.\d+)?)', n)
+        ver = float(m.group(1)) if m else 0.0
+        fast = 1 if 'fast' in n else 0
+        return (ver, fast)
+
+    veos = sorted((n for n in names if n.startswith('veo-') and ('generate' in n or 'preview' in n)), key=_score, reverse=True)
+    if not veos:
+        veos = ['veo-3.1-fast-generate-preview', 'veo-3.0-fast-generate-001', 'veo-2.0-generate-001']
+    return veos[:2]
+
+
+def _fetch_gemini_video(
+    visual_prompt: str,
+    motion_prompt: str,
+    ref_img_path: str | None,
+    tmpdir: str,
+    idx: int,
+    org=None,
+) -> tuple[str | None, str]:
+    """
+    Google Gemini Veo AI Video generation (`veo-3.1-fast` / `veo-3.0` / `veo-2.0`) using pooled `gemini` keys.
+    Supports Image-to-Video when `ref_img_path` (selected People Photo or keyframe) is supplied.
+    Never cools down a key simply for lacking Veo billing (`403`/`404`/not enabled).
+    """
+    cands = gemini_candidates(org, _gemini_configured)
+    if not cands:
+        return None, ''
+
+    prompt_txt = f"{visual_prompt}. {motion_prompt}".strip('. ')
+    from google import genai as _genai
+    import hashlib as _hashlib
+
+    for cred_id, gtok, acct_lbl in cands:
+        try:
+            client = _genai.Client(api_key=gtok) if gtok else get_gemini_client()
+        except Exception:
+            continue
+
+        cache_key = _hashlib.sha256((gtok or 'env').encode()).hexdigest()[:16]
+        veo_models = _pick_gemini_video_models(client, cache_key)
+        img_obj = None
+        if ref_img_path and os.path.exists(ref_img_path):
+            try:
+                img_obj = types.Image.from_file(location=ref_img_path)
+            except Exception:
+                img_obj = None
+
+        for vmodel in veo_models:
+            try:
+                cfg = types.GenerateVideosConfig(aspect_ratio='9:16', duration_seconds=6)
+                op = client.models.generate_videos(
+                    model=vmodel,
+                    prompt=prompt_txt,
+                    image=img_obj,
+                    config=cfg,
+                )
+                for _ in range(18):
+                    if getattr(op, 'done', False):
+                        break
+                    time.sleep(5)
+                    op = client.operations.get(op)
+                resp = getattr(op, 'response', None) or getattr(op, 'result', None)
+                gen_vids = getattr(resp, 'generated_videos', None) or []
+                if gen_vids and getattr(gen_vids[0], 'video', None):
+                    out_mp4 = os.path.join(tmpdir, f'veo_{idx}.mp4')
+                    raw_bytes = client.files.download(file=gen_vids[0].video, destination=out_mp4)
+                    if not os.path.exists(out_mp4) and isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 10_000:
+                        with open(out_mp4, 'wb') as vf:
+                            vf.write(raw_bytes)
+                    if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 10_000:
+                        if cred_id:
+                            record_credential_usage(cred_id, units=1)
+                        tag = 'gemini_veo_i2v' if img_obj else 'gemini_veo'
+                        return out_mp4, (f'{tag}@{acct_lbl}' if acct_lbl not in ('gemini', 'env_gemini') else tag)
+            except Exception as exc:
+                err_s = str(exc)
+                low = err_s.lower()
+                logger.info('Gemini Veo (%s) unavailable: %s', vmodel, err_s[:180])
+                # Free-tier / unbilled keys return billing/permission/not-found for Veo -> do NOT cool down key!
+                if any(k in low for k in ('billing', 'not enabled', 'permission', 'not found', '403', '404', 'unsupported')):
+                    continue
+                if '429' in low or 'resource_exhausted' in low or 'quota' in low:
+                    if cred_id:
+                        mark_credential_issue(cred_id, err_s[:220], is_invalid=False)
+                    break
+                if '401' in low or 'api key not valid' in low:
+                    if cred_id:
+                        mark_credential_issue(cred_id, err_s[:220], is_invalid=True)
+                    break
+    return None, ''
+
+
 def _fetch_gemini_image(prompt: str, tmpdir: str, idx: int, org=None) -> str | None:
     """Google Gemini Imagen 3/4 & Flash Image generator using pooled `gemini` keys or `.env` fallback."""
     cands = gemini_candidates(org, _gemini_configured)
@@ -2209,6 +2306,8 @@ def _render_dark_ui_avatar_scene(
     tmpdir: str,
     org_name: str,
     topic_prompt: str,
+    ref_photo_path: str = '',
+    person_label: str = '',
 ) -> tuple[str, str, bytes]:
     """
     Render genuine 30fps keyframed After Effects motion graphics (`after_effects_dark_ui`):
@@ -2226,6 +2325,8 @@ def _render_dark_ui_avatar_scene(
         org_name=org_name,
         topic_prompt=topic_prompt,
         out_clip=out_clip,
+        ref_photo_path=ref_photo_path,
+        person_label=person_label,
     )
     return out_clip, 'after_effects_dark_ui', preview_bytes
 
@@ -2246,6 +2347,8 @@ def _render_scene_video_with_captions(
     org=None,
     style: str = 'pixar_story',
     topic_prompt: str = '',
+    ref_photo_path: str = '',
+    person_label: str = '',
 ) -> tuple[str, str, bytes]:
     if style == 'dark_ui_avatar':
         return _render_dark_ui_avatar_scene(
@@ -2258,12 +2361,16 @@ def _render_scene_video_with_captions(
             tmpdir=tmpdir,
             org_name=org_name,
             topic_prompt=topic_prompt,
+            ref_photo_path=ref_photo_path,
+            person_label=person_label,
         )
 
     vid_src = None
     img_src = None
     used = ''
     vprompt = scene.get('visual_prompt') or scene.get('narration', '')
+    if person_label:
+        vprompt = f"Featuring {person_label}. {vprompt}"
     mprompt = scene.get('motion_prompt') or ''
     pquery = scene.get('pexels_query') or 'person city'
 
@@ -2273,10 +2380,19 @@ def _render_scene_video_with_captions(
     px_candidates = get_provider_candidates(org, 'pexels') if org else ([(None, pexels_key, 'pexels')] if pexels_key else [])
     pix_candidates = get_provider_candidates(org, 'pixabay') if org else []
 
+    # 0. Google Gemini Veo AI Video (explicit `gemini_veo`, selected People photo hero scenes, or auto hero scenes)
+    if not vid_src and provider in ('gemini_veo', 'auto'):
+        run_veo = (provider == 'gemini_veo') or bool(ref_photo_path) or (scene_idx % 4 == 0)
+        if run_veo:
+            vpath, v_eng = _fetch_gemini_video(vprompt, mprompt, ref_photo_path or None, tmpdir, scene_idx, org=org)
+            if vpath:
+                vid_src = vpath
+                used = v_eng
+
     # 1. Dedicated Cloud AI Video APIs first (fal.ai Wan 2.2 / LTX, Replicate Wan 2.2 / Minimax)
-    if provider in ('fal_ai', 'auto') and fal_candidates:
+    if not vid_src and provider in ('fal_ai', 'auto') and fal_candidates:
         for cred_id, fkey, acct_lbl in fal_candidates:
-            vpath, feng, fcode, fmsg = _fetch_fal_ai_video(vprompt, mprompt, None, fkey, tmpdir, scene_idx)
+            vpath, feng, fcode, fmsg = _fetch_fal_ai_video(vprompt, mprompt, ref_photo_path or None, fkey, tmpdir, scene_idx)
             if vpath:
                 vid_src = vpath
                 used = f'{feng}@{acct_lbl}' if acct_lbl not in ('fal_ai', 'env_fal_ai') else feng
@@ -2291,7 +2407,7 @@ def _render_scene_video_with_captions(
 
     if not vid_src and provider in ('replicate', 'auto') and rep_candidates:
         for cred_id, rtok, acct_lbl in rep_candidates:
-            vpath, reng, rcode, rmsg = _fetch_replicate_video(vprompt, mprompt, None, rtok, tmpdir, scene_idx)
+            vpath, reng, rcode, rmsg = _fetch_replicate_video(vprompt, mprompt, ref_photo_path or None, rtok, tmpdir, scene_idx)
             if vpath:
                 vid_src = vpath
                 used = f'{reng}@{acct_lbl}' if acct_lbl not in ('replicate', 'env_replicate') else reng
@@ -2318,8 +2434,11 @@ def _render_scene_video_with_captions(
                 break
             # Check if InferenceClient hit quota; keep trying remaining accounts cleanly
 
-    # 2. Gemini Imagen 3/4 + Flash Image (uses pooled `gemini` accounts cleanly)
-    if not vid_src and not img_src and provider in ('auto', 'huggingface'):
+    # 2. Gemini Imagen 3/4 + Flash Image (or People Reference Photo fallback -> animate with I2V!)
+    if not vid_src and not img_src and ref_photo_path and os.path.exists(ref_photo_path):
+        img_src = ref_photo_path
+        used = 'google_photos_person'
+    if not vid_src and not img_src and provider in ('auto', 'gemini_veo', 'huggingface'):
         img_src = _fetch_gemini_image(vprompt, tmpdir, scene_idx, org=org)
         if img_src:
             used = 'gemini_imagen'
@@ -2658,16 +2777,26 @@ def generate_60s_reel_job(job) -> MediaAsset:
     )
     job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
+    # Preserve any selected Google Photos People reference IDs attached at job creation
+    prior_board = dict(job.storyboard or {})
+    ref_ids = [int(x) for x in (prior_board.get('reference_media_ids') or []) if str(x).isdigit()]
+    person_label = str(prior_board.get('person_label') or '').strip()
+
     custom_script = job.pipeline_item.body_script if job.pipeline_item_id else ''
+    effective_topic = f"{person_label}: {job.topic_prompt}" if (person_label and person_label.lower() not in job.topic_prompt.lower()) else job.topic_prompt
     board = plan_60s_reel_storyboard(
         org,
-        job.topic_prompt,
+        effective_topic,
         target_seconds=job.target_seconds or 65,
         custom_script=custom_script,
         style=style,
         series=series,
         episode_number=ep_num,
     )
+    if ref_ids:
+        board['reference_media_ids'] = ref_ids
+    if person_label:
+        board['person_label'] = person_label
     scenes = board['scenes']
     job.storyboard = board
     job.episode_recap = board.get('episode_recap') or ''
@@ -2724,8 +2853,22 @@ def generate_60s_reel_job(job) -> MediaAsset:
         done_scenes = {'count': 0}
         live_previews: list[dict] = []
 
+        ref_photo_paths: list[str] = []
+        if ref_ids:
+            for rk, masset in enumerate(MediaAsset.objects.filter(organization=org, pk__in=ref_ids, file_type='image').order_by('id')):
+                if masset.file and masset.file.name:
+                    try:
+                        rp = os.path.join(tmpdir, f'ref_person_{rk}.jpg')
+                        with default_storage.open(masset.file.name, 'rb') as src, open(rp, 'wb') as dst:
+                            dst.write(src.read())
+                        if os.path.exists(rp) and os.path.getsize(rp) > 1000:
+                            ref_photo_paths.append(rp)
+                    except Exception:
+                        pass
+
         def _render_one(idx):
             dur, phrases, amp3 = scene_audio[idx]
+            assigned_ref = ref_photo_paths[idx % len(ref_photo_paths)] if ref_photo_paths else ''
             clip_path, eng_used, prev_bytes = _render_scene_video_with_captions(
                 scene_idx=idx,
                 scene=scenes[idx],
@@ -2741,6 +2884,8 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 org=org,
                 style=style,
                 topic_prompt=job.topic_prompt,
+                ref_photo_path=assigned_ref,
+                person_label=person_label,
             )
             prev_url = ''
             if prev_bytes:
@@ -2749,7 +2894,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                     prev_url = default_storage.url(prev_rel)
                 except Exception:
                     prev_url = ''
-            is_ai_video = any(k in (eng_used or '') for k in ('wan', 'hunyuan', 'cogvideo', 'pyramid', 'ltx', 'video', 'i2v', 't2v', 'dark_ui', 'fal_', 'replicate_'))
+            is_ai_video = any(k in (eng_used or '') for k in ('wan', 'hunyuan', 'cogvideo', 'pyramid', 'ltx', 'video', 'i2v', 't2v', 'dark_ui', 'fal_', 'replicate_', 'veo'))
             with progress_lock:
                 done_scenes['count'] += 1
                 n_done = done_scenes['count']
