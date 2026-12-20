@@ -70,6 +70,11 @@ const factoryService = {
     api.post('/api/factory/strategist/', { action: 'draft_to_factory', concept, account_ids: accountIds }).then((r) => r.data),
   autoEditMedia: (mediaId, editOptions = {}) =>
     api.post(`/api/factory/edit-media/${mediaId}/`, { edit_options: editOptions }).then((r) => r.data),
+
+  // Creator AI Digital Twin (Camera Face Capture + Voice Cloning + Lip-Sync)
+  getCreatorAvatars: () => api.get('/api/factory/avatars/').then((r) => r.data),
+  createCreatorAvatar: (data) => api.post('/api/factory/avatars/', data).then((r) => r.data),
+  deleteCreatorAvatar: (id) => api.delete(`/api/factory/avatars/${id}/`),
 };
 
 export default factoryService;

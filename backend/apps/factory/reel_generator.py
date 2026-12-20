@@ -143,6 +143,10 @@ STYLE_PRESETS = {
         'High-retention Hybrid Montage Director alternating fullscreen Google Photos portraits and raw video clips '
         'on Hook/CTA beats with sleek Dark Tech UI After Effects explainer cards and B-roll transitions.'
     ),
+    'talking_avatar': (
+        'Realistic Talking Creator Twin Reel featuring your captured camera face, voice clone/twin audio, '
+        'eye contact framing, natural talking-head motion, and bold animated lower-third subtitles.'
+    ),
 }
 
 TRANSITION_TYPES = ('fade', 'dissolve', 'smoothleft', 'smoothup')
@@ -1057,14 +1061,21 @@ def synthesize_scene_audio(
     chunk_size: int = 4,
     org=None,
     rate: str = '-4%',
+    avatar=None,
 ) -> tuple[float, list[dict], str]:
-    """Generate ElevenLabs / Sarvam AI / Kokoro-82M / Edge-TTS narration + Groq Whisper or neural subtitle cues."""
+    """Generate Cloned Twin / ElevenLabs / Sarvam AI / Kokoro-82M / Edge-TTS narration + subtitle cues."""
     words = None
     voice_engine = 'edge_tts'
     v_str = str(voice or '')
 
     if org and not _is_testing_env():
-        if v_str.startswith('sarvam_'):
+        if avatar is not None:
+            from .avatar_twin_service import synthesize_twin_voice
+            tw_words, tw_eng = synthesize_twin_voice(org, avatar, text, out_mp3, ffmpeg_exe)
+            if tw_words is not None and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                words = tw_words
+                voice_engine = tw_eng
+        if words is None and v_str.startswith('sarvam_'):
             from .ai_tools_service import sarvam_tts_audio
             ok_sv, sv_eng = sarvam_tts_audio(org, text, out_mp3, voice=v_str, ffmpeg_exe=ffmpeg_exe)
             if ok_sv:
@@ -2493,16 +2504,43 @@ def _render_scene_video_with_captions(
     vid_src = None
     img_src = None
     used = ''
-    if ref_video_path and os.path.exists(ref_video_path) and (scene_idx % 3 == 1 or (is_hybrid and not ref_photo_path)):
+    hf_candidates = get_hf_candidates(org) if org else ([(None, hf_token, 'hf')] if hf_token else [])
+
+    # Audio-driven Realistic Lip-Sync Talking Avatar when `talking_avatar` (or Hybrid Hook when Twin face present)
+    if (
+        (style == 'talking_avatar' or (is_hybrid and scene_idx == 0))
+        and ref_photo_path
+        and os.path.exists(ref_photo_path)
+        and audio_mp3
+        and os.path.exists(audio_mp3)
+        and not _is_testing_env()
+    ):
+        from .avatar_twin_service import generate_lipsync_talking_avatar_video
+        ls_mp4, ls_eng = generate_lipsync_talking_avatar_video(
+            org,
+            ref_photo_path,
+            audio_mp3,
+            os.path.join(tmpdir, f'lipsync_{scene_idx}.mp4'),
+            hf_candidates=hf_candidates,
+            scene_idx=scene_idx,
+        )
+        if ls_mp4:
+            vid_src = ls_mp4
+            used = ls_eng
+
+    if not vid_src and ref_video_path and os.path.exists(ref_video_path) and (
+        scene_idx % 3 == 1
+        or (style == 'talking_avatar' and scene_idx % 2 == 1)
+        or (is_hybrid and not ref_photo_path)
+    ):
         vid_src = ref_video_path
-        used = 'google_photos_clip'
+        used = 'google_photos_clip' if style != 'talking_avatar' else 'captured_twin_video'
     vprompt = scene.get('visual_prompt') or scene.get('narration', '')
     if person_label:
         vprompt = f"Featuring {person_label}. {vprompt}"
     mprompt = scene.get('motion_prompt') or ''
     pquery = scene.get('pexels_query') or 'person city'
 
-    hf_candidates = get_hf_candidates(org) if org else ([(None, hf_token, 'hf')] if hf_token else [])
     fal_candidates = get_provider_candidates(org, 'fal_ai') if org else []
     rep_candidates = get_provider_candidates(org, 'replicate') if org else []
     px_candidates = get_provider_candidates(org, 'pexels') if org else ([(None, pexels_key, 'pexels')] if pexels_key else [])
@@ -2930,10 +2968,18 @@ def generate_60s_reel_job(job) -> MediaAsset:
     )
     job.save(update_fields=['status', 'progress_pct', 'step_label', 'updated_at'])
 
-    # Preserve any selected Google Photos People reference IDs attached at job creation
+    # Preserve any selected Creator Digital Twin (`avatar`) + Google Photos People/Video refs
+    avatar = getattr(job, 'avatar', None)
     prior_board = dict(job.storyboard or {})
     ref_ids = [int(x) for x in (prior_board.get('reference_media_ids') or []) if str(x).isdigit()]
+    if avatar:
+        if avatar.face_image_id and avatar.face_image_id not in ref_ids:
+            ref_ids.insert(0, avatar.face_image_id)
+        if avatar.source_video_id and avatar.source_video_id not in ref_ids:
+            ref_ids.append(avatar.source_video_id)
     person_label = str(prior_board.get('person_label') or '').strip()
+    if avatar and not person_label:
+        person_label = f"{avatar.name} · {avatar.role_title}" if avatar.role_title else avatar.name
 
     custom_script = job.pipeline_item.body_script if job.pipeline_item_id else ''
     effective_topic = f"{person_label}: {job.topic_prompt}" if (person_label and person_label.lower() not in job.topic_prompt.lower()) else job.topic_prompt
@@ -2989,6 +3035,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 chunk_size=chunk_len,
                 org=org,
                 rate=voice_rate,
+                avatar=avatar,
             )
             voice_engines.add(v_eng)
             scene_audio.append((dur, phrases, amp3))

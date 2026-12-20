@@ -300,6 +300,32 @@ class ProviderCredential(models.Model):
         super().save(*args, **kwargs)
 
 
+class CreatorAvatar(models.Model):
+    """Realistic Creator Digital Twin: captured face portrait + recorded reference video + voice clone / sample."""
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='creator_avatars')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    name = models.CharField(max_length=120)
+    role_title = models.CharField(max_length=120, blank=True, default='')
+    source_video = models.ForeignKey(
+        MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='avatar_source_videos'
+    )
+    face_image = models.ForeignKey(
+        MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='avatar_face_images'
+    )
+    voice_sample_path = models.CharField(max_length=500, blank=True, default='')
+    elevenlabs_voice_id = models.CharField(max_length=128, blank=True, default='')
+    voice_clone_engine = models.CharField(max_length=40, blank=True, default='f5_tts_zero_shot')
+    status_note = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.name} Twin (Org {self.organization_id})"
+
+
 class VideoRenderJob(models.Model):
     """Background 60s AI Reel rendering job (Gemini script + edge-tts voice + HF/Pexels/Motion B-roll + subtitles)."""
     STATUS_CHOICES = (
@@ -318,6 +344,9 @@ class VideoRenderJob(models.Model):
     )
     series = models.ForeignKey(
         VideoSeries, on_delete=models.SET_NULL, null=True, blank=True, related_name='episodes'
+    )
+    avatar = models.ForeignKey(
+        CreatorAvatar, on_delete=models.SET_NULL, null=True, blank=True, related_name='render_jobs'
     )
     episode_number = models.PositiveIntegerField(null=True, blank=True)
     episode_recap = models.TextField(blank=True, default='')

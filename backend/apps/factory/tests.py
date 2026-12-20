@@ -864,3 +864,86 @@ class ContentFactoryAndApprovalsTests(APITestCase):
 
         fx, fy = _detect_portrait_focus(_Img.new('RGB', (120, 160), color=(210, 160, 130)))
         self.assertTrue(0.2 <= fx <= 0.8 and 0.15 <= fy <= 0.75)
+
+    def test_creator_ai_twin_capture_voice_clone_and_talking_avatar_reel(self):
+        """Verify AI Twin creation from camera/photo media, ElevenLabs IVC + fallback, and talking_avatar job creation."""
+        import os
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.factory.avatar_twin_service import synthesize_twin_voice
+        from apps.factory.models import CreatorAvatar, ProviderCredential, VideoRenderJob
+
+        el_cred = ProviderCredential.objects.create(
+            organization=self.org, provider='elevenlabs', label='EL', status='active', is_active=True,
+        )
+        el_cred.set_token('sk_el_test_123456')
+        el_cred.save()
+
+        face_img = MediaAsset.objects.create(
+            organization=self.org, uploaded_by=self.admin, file_type='image',
+            filename='harsha_cam_face.jpg', file=SimpleUploadedFile('harsha_cam_face.jpg', b'JPEGDATA', content_type='image/jpeg'),
+            source='creator_twin', is_raw=False,
+        )
+        cam_vid = MediaAsset.objects.create(
+            organization=self.org, uploaded_by=self.admin, file_type='video',
+            filename='harsha_cam_twin.webm', file=SimpleUploadedFile('harsha_cam_twin.webm', b'WEBMDATA', content_type='video/webm'),
+            source='creator_twin', is_raw=True,
+        )
+
+        with patch('apps.factory.avatar_twin_service.resolve_ffmpeg_binary', return_value=None):
+            cres = self.client.post('/api/factory/avatars/', {
+                'name': 'Harsha',
+                'role_title': 'Founder & AI Builder',
+                'source_video_id': cam_vid.id,
+                'face_image_id': face_img.id,
+                'try_elevenlabs_clone': True,
+            }, format='json')
+        self.assertEqual(cres.status_code, status.HTTP_201_CREATED)
+        av_data = cres.data['avatar']
+        self.assertEqual(av_data['name'], 'Harsha')
+        self.assertEqual(av_data['face_image'], face_img.id)
+        self.assertEqual(av_data['source_video'], cam_vid.id)
+
+        avatar = CreatorAvatar.objects.get(pk=av_data['id'])
+        avatar.elevenlabs_voice_id = 'voice_harsha_cloned_99'
+        avatar.voice_clone_engine = 'elevenlabs_clone'
+        avatar.save()
+
+        # Verify ElevenLabs cloned voice TTS call path
+        import base64 as _b64
+        fake_el_resp = MagicMock(
+            status_code=200,
+            json=MagicMock(return_value={
+                'audio_base64': _b64.b64encode(b'ID3' + b'\x00' * 512).decode(),
+                'alignment': {'characters': list('Hi!'), 'character_start_times_seconds': [0.0, 0.1, 0.2], 'character_end_times_seconds': [0.1, 0.2, 0.35]},
+            }),
+        )
+        with tempfile.TemporaryDirectory() as tmpd:
+            out_mp3 = os.path.join(tmpd, 'twin.mp3')
+            with patch('apps.factory.avatar_twin_service.requests.post', return_value=fake_el_resp):
+                words, eng = synthesize_twin_voice(self.org, avatar, 'Hi!', out_mp3, 'ffmpeg')
+            self.assertEqual(eng, 'elevenlabs_twin:Harsha')
+            self.assertTrue(os.path.exists(out_mp3))
+            self.assertEqual([w['word'] for w in words], ['Hi!'])
+
+        # Verify ProVideo creation with avatar_id & talking_avatar auto-attaches Twin face/video refs
+        with patch('apps.factory.views._execute_video_render_job'):
+            jres = self.client.post('/api/factory/videos/', {
+                'topic': 'Tell my startup story as a realistic AI twin',
+                'style': 'talking_avatar',
+                'avatar_id': avatar.id,
+                'target_seconds': 45,
+            }, format='json')
+        self.assertIn(jres.status_code, (status.HTTP_201_CREATED, status.HTTP_202_ACCEPTED))
+        job = VideoRenderJob.objects.get(pk=jres.data['id'])
+        self.assertEqual(job.avatar_id, avatar.id)
+        self.assertEqual(job.style, 'talking_avatar')
+        self.assertEqual(job.storyboard.get('person_label'), 'Harsha · Founder & AI Builder')
+        self.assertEqual(sorted(job.storyboard.get('reference_media_ids') or []), sorted([face_img.id, cam_vid.id]))
+
+        # List and delete endpoints
+        lres = self.client.get('/api/factory/avatars/')
+        self.assertEqual(lres.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(lres.data['avatars']), 1)
+        dres = self.client.delete(f'/api/factory/avatars/{avatar.id}/')
+        self.assertEqual(dres.status_code, status.HTTP_204_NO_CONTENT)

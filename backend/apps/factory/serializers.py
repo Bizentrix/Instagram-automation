@@ -4,6 +4,7 @@ from apps.content.serializers import MediaAssetSerializer
 from .models import (
     ContentLesson,
     ContentPipelineItem,
+    CreatorAvatar,
     TrendTopic,
     VideoRenderJob,
     VideoSeries,
@@ -87,9 +88,36 @@ class VideoSeriesSerializer(serializers.ModelSerializer):
         ]
 
 
+class CreatorAvatarSerializer(serializers.ModelSerializer):
+    source_video_detail = MediaAssetSerializer(source='source_video', read_only=True)
+    face_image_detail = MediaAssetSerializer(source='face_image', read_only=True)
+
+    class Meta:
+        model = CreatorAvatar
+        fields = [
+            'id',
+            'organization',
+            'created_by',
+            'name',
+            'role_title',
+            'source_video',
+            'source_video_detail',
+            'face_image',
+            'face_image_detail',
+            'voice_sample_path',
+            'elevenlabs_voice_id',
+            'voice_clone_engine',
+            'status_note',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['organization', 'created_by', 'created_at', 'updated_at']
+
+
 class VideoRenderJobSerializer(serializers.ModelSerializer):
     output_media_detail = MediaAssetSerializer(source='output_media', read_only=True)
     series_title = serializers.CharField(source='series.title', read_only=True, default='')
+    avatar_name = serializers.CharField(source='avatar.name', read_only=True, default='')
 
     class Meta:
         model = VideoRenderJob

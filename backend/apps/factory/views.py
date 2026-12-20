@@ -18,6 +18,7 @@ from .learning_service import run_weekly_learning_loop
 from .models import (
     ContentLesson,
     ContentPipelineItem,
+    CreatorAvatar,
     ProviderCredential,
     TrendTopic,
     VideoRenderJob,
@@ -34,6 +35,7 @@ from .script_service import generate_reel_script
 from .serializers import (
     ContentLessonSerializer,
     ContentPipelineItemSerializer,
+    CreatorAvatarSerializer,
     TrendTopicSerializer,
     VideoRenderJobSerializer,
     VideoSeriesSerializer,
@@ -552,6 +554,7 @@ class VideoProvidersView(views.APIView):
                 {'id': 'motion_ai', 'label': 'Cinema Gradient + Voice + Clean Subtitles (Instant)'},
             ],
             'styles': [
+                {'id': 'talking_avatar', 'label': '★ Realistic Talking Twin Avatar (Camera Face + Voice Lip-Sync)'},
                 {'id': 'hybrid_director', 'label': '★ Hybrid Montage Director (Your Photos + Raw Clips + Dark UI)'},
                 {'id': 'dark_ui_avatar', 'label': 'Dark Tech UI + 2D Avatar Explainer (IG Viral Style)'},
                 {'id': 'pixar_story', 'label': '3D Pixar Storytelling (Sample-Abaa)'},
@@ -862,7 +865,7 @@ class ProVideoListCreateView(views.APIView):
         if provider not in ('auto', 'gemini_veo', 'fal_ai', 'replicate', 'huggingface', 'pollinations_flux', 'ai_horde', 'wikimedia', 'pexels', 'motion_ai'):
             provider = 'auto'
         style = (d.get('style') or 'pixar_story').strip()
-        if style not in ('hybrid_director', 'pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern', 'dark_ui_avatar'):
+        if style not in ('talking_avatar', 'hybrid_director', 'pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern', 'dark_ui_avatar'):
             style = 'pixar_story'
         voice = (d.get('voice') or 'en-US-AndrewNeural').strip()
         try:
@@ -889,15 +892,27 @@ class ProVideoListCreateView(views.APIView):
             last_ep = series.episodes.order_by('-episode_number').first()
             ep_num = (last_ep.episode_number + 1) if (last_ep and last_ep.episode_number) else (series.episodes.count() + 1)
 
+        avatar = None
+        raw_avatar_id = d.get('avatar_id')
+        if raw_avatar_id and str(raw_avatar_id).isdigit():
+            avatar = CreatorAvatar.objects.filter(pk=int(raw_avatar_id), organization=org).first()
+
         raw_refs = [int(x) for x in (d.get('reference_media_ids') or []) if str(x).isdigit()][:10]
+        if avatar:
+            for extra_id in (avatar.face_image_id, avatar.source_video_id):
+                if extra_id and extra_id not in raw_refs:
+                    raw_refs.append(extra_id)
         valid_refs = list(MediaAsset.objects.filter(organization=org, pk__in=raw_refs, file_type__in=('image', 'video')).values_list('id', flat=True)) if raw_refs else []
         person_label = str(d.get('person_label') or '').strip()[:120]
+        if avatar and not person_label:
+            person_label = f"{avatar.name} · {avatar.role_title}"[:120] if avatar.role_title else avatar.name[:120]
 
         job = VideoRenderJob.objects.create(
             organization=org,
             created_by=request.user,
             pipeline_item=pipeline_item,
             series=series,
+            avatar=avatar,
             episode_number=ep_num,
             topic_prompt=topic[:500],
             provider=provider,
@@ -1010,3 +1025,59 @@ class MediaAutoEditView(views.APIView):
 
         threading.Thread(target=_execute_edit_job, args=(item.id, request.user.id), daemon=True).start()
         return Response({'item': ContentPipelineItemSerializer(item, context={'request': request}).data}, status=status.HTTP_202_ACCEPTED)
+
+
+class CreatorAvatarListCreateView(views.APIView):
+    """GET/POST /api/factory/avatars/ -> List or build a realistic Face+Voice AI Twin from recorded video/photo."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        org = resolve_user_organization(request.user)
+        qs = CreatorAvatar.objects.filter(organization=org).select_related('source_video', 'face_image')[:25]
+        return Response({'avatars': CreatorAvatarSerializer(qs, many=True, context={'request': request}).data})
+
+    def post(self, request):
+        from .avatar_twin_service import build_creator_avatar_from_media
+        org = resolve_user_organization(request.user)
+        name = str(request.data.get('name') or '').strip()[:120]
+        role_title = str(request.data.get('role_title') or '').strip()[:120]
+        if not name:
+            return Response({'error': 'Enter a person name for this AI Twin (e.g. Harsha).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        sv_id = request.data.get('source_video_id')
+        fi_id = request.data.get('face_image_id')
+        src_vid = MediaAsset.objects.filter(pk=int(sv_id), organization=org, file_type='video').first() if (sv_id and str(sv_id).isdigit()) else None
+        face_img = MediaAsset.objects.filter(pk=int(fi_id), organization=org, file_type='image').first() if (fi_id and str(fi_id).isdigit()) else None
+        if not src_vid and not face_img:
+            return Response(
+                {'error': 'Record or select a camera video (or face portrait) to create this Digital Twin.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try_el = parse_bool(request.data.get('try_elevenlabs_clone', True), default=True)
+        avatar = build_creator_avatar_from_media(
+            org,
+            request.user,
+            name=name,
+            role_title=role_title,
+            source_video=src_vid,
+            face_image=face_img,
+            try_elevenlabs_clone=try_el,
+        )
+        return Response(
+            {'avatar': CreatorAvatarSerializer(avatar, context={'request': request}).data},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class CreatorAvatarDetailView(views.APIView):
+    """DELETE /api/factory/avatars/<pk>/ -> Delete a saved Creator AI Twin."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, pk):
+        org = resolve_user_organization(request.user)
+        av = CreatorAvatar.objects.filter(pk=pk, organization=org).first()
+        if not av:
+            return Response({'error': 'Avatar twin not found.'}, status=status.HTTP_404_NOT_FOUND)
+        av.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

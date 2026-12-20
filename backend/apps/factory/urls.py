@@ -4,6 +4,8 @@ from .views import (
     ClaudeStrategistView,
     ContentLessonDetailView,
     ContentLessonsView,
+    CreatorAvatarDetailView,
+    CreatorAvatarListCreateView,
     MediaAutoEditView,
     PipelineEditVideoView,
     PipelineGenerateScriptView,
@@ -48,4 +50,6 @@ urlpatterns = [
     path('videos/<int:pk>/', ProVideoDetailView.as_view(), name='factory_video_detail'),
     path('strategist/', ClaudeStrategistView.as_view(), name='factory_claude_strategist'),
     path('edit-media/<int:media_id>/', MediaAutoEditView.as_view(), name='factory_media_auto_edit'),
+    path('avatars/', CreatorAvatarListCreateView.as_view(), name='factory_creator_avatars'),
+    path('avatars/<int:pk>/', CreatorAvatarDetailView.as_view(), name='factory_creator_avatar_detail'),
 ]

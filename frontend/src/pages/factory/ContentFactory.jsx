@@ -6,6 +6,7 @@ import factoryService from '../../services/factoryService';
 import { useSocialAccounts } from '../../context/SocialAccountsContext';
 import { useToast } from '../../context/ToastContext';
 import GooglePhotosPickerModal from '../../components/factory/GooglePhotosPickerModal';
+import CreatorTwinModal from '../../components/factory/CreatorTwinModal';
 
 const STAGES = [
   { id: 'idea', label: '1. Idea & Script', statuses: ['idea', 'script'] },
@@ -87,6 +88,9 @@ export default function ContentFactory() {
   const [editingMediaId, setEditingMediaId] = useState(null);
   const [editedClipResult, setEditedClipResult] = useState(null);
   const [uploadingStudioClip, setUploadingStudioClip] = useState(false);
+  const [creatorAvatars, setCreatorAvatars] = useState([]);
+  const [selectedAvatarId, setSelectedAvatarId] = useState('');
+  const [twinModalOpen, setTwinModalOpen] = useState(false);
 
   const loadPipeline = async () => {
     setLoadingItems(true);
@@ -169,13 +173,15 @@ export default function ContentFactory() {
 
   const loadProStudio = async (refreshCredits = false) => {
     try {
-      const [p, v, s] = await Promise.all([
+      const [p, v, s, av] = await Promise.all([
         factoryService.getVideoProviders(refreshCredits),
         factoryService.getProVideos(),
         factoryService.getVideoSeries().catch(() => ({ series: [] })),
+        factoryService.getCreatorAvatars().catch(() => ({ avatars: [] })),
       ]);
       setProvidersInfo(p);
       setSeriesList(s.series || []);
+      setCreatorAvatars(av.avatars || []);
       const jobs = v.jobs || [];
       setProJobs(jobs);
       if (!activeProJob && jobs.length > 0) {
@@ -1200,6 +1206,84 @@ export default function ContentFactory() {
               })()}
 
               <div className="space-y-3">
+                {/* Realistic AI Creator Twin (Camera Face + Cloned Voice Lip-Sync) */}
+                <div className="p-3 rounded-xl bg-primary/5 border border-primary/25 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[16px] text-primary">record_voice_over</span>
+                        AI Creator Twin (Record Face + Voice → Realistic Talking Reels)
+                      </p>
+                      <p className="text-[11px] text-on-surface-variant">
+                        Record a live camera video or pick a talking clip to build your digital Twin (e.g. Harsha). Then generate any storytelling Reel or custom script as that person!
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTwinModalOpen(true)}
+                      className="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">videocam</span>
+                      + Record Face &amp; Voice Twin
+                    </button>
+                  </div>
+                  {creatorAvatars.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {creatorAvatars.map((av) => {
+                        const isSel = String(selectedAvatarId) === String(av.id);
+                        return (
+                          <div
+                            key={av.id}
+                            className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${isSel ? 'bg-emerald-500/15 border-emerald-500 text-on-surface font-bold' : 'bg-surface-container-lowest border-outline-variant/30 text-on-surface-variant'}`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isSel) {
+                                  setSelectedAvatarId('');
+                                } else {
+                                  setSelectedAvatarId(String(av.id));
+                                  setProStyle('talking_avatar');
+                                  setPersonLabel(av.role_title ? `${av.name} · ${av.role_title}` : av.name);
+                                  showToast(`Selected "${av.name}" AI Twin — switched style to Talking Twin Avatar!`, 'success');
+                                }
+                              }}
+                              className="flex items-center gap-2 cursor-pointer text-left"
+                            >
+                              {av.face_image_detail?.file_url ? (
+                                <img src={av.face_image_detail.file_url} alt={av.name} className="w-7 h-7 rounded-full object-cover border border-outline-variant/40" />
+                              ) : (
+                                <span className="material-symbols-outlined text-[18px] text-primary">person</span>
+                              )}
+                              <div>
+                                <div className="text-[11px] font-bold text-on-surface leading-tight">
+                                  {isSel ? '✓ ' : ''}{av.name} {av.role_title ? `· ${av.role_title}` : ''}
+                                </div>
+                                <div className="text-[9.5px] text-on-surface-variant">
+                                  {av.elevenlabs_voice_id ? 'ElevenLabs Cloned' : 'F5-TTS Voice Twin'} · {av.face_image ? 'Face Ready' : 'Clip Ready'}
+                                </div>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete Twin"
+                              onClick={async () => {
+                                if (!window.confirm(`Remove "${av.name}" AI Twin?`)) return;
+                                await factoryService.deleteCreatorAvatar(av.id);
+                                setCreatorAvatars((prev) => prev.filter((x) => x.id !== av.id));
+                                if (String(selectedAvatarId) === String(av.id)) setSelectedAvatarId('');
+                              }}
+                              className="text-[11px] text-error hover:underline cursor-pointer px-1"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 <div className="p-3 rounded-xl bg-surface-container/60 border border-outline-variant/30 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -1365,6 +1449,7 @@ export default function ContentFactory() {
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                     >
                       {(providersInfo?.styles || [
+                        { id: 'talking_avatar', label: '★ Realistic Talking Twin Avatar (Camera Face + Voice Lip-Sync)' },
                         { id: 'hybrid_director', label: '★ Hybrid Montage Director (Your Photos + Raw Clips + Dark UI)' },
                         { id: 'dark_ui_avatar', label: 'Dark Tech UI + 2D Avatar Explainer (IG Viral Style)' },
                         { id: 'pixar_story', label: '3D Pixar Storytelling (Sample-Abaa)' },
@@ -1375,6 +1460,11 @@ export default function ContentFactory() {
                         <option key={st.id} value={st.id}>{st.label}</option>
                       ))}
                     </select>
+                    {proStyle === 'talking_avatar' && (
+                      <p className="text-[10.5px] text-emerald-700 font-semibold mt-1">
+                        Uses your captured AI Twin face + cloned/studio voice with SadTalker / EchoMimic / Hallo2 lip-sync.
+                      </p>
+                    )}
                     {proStyle === 'hybrid_director' && (
                       <p className="text-[10.5px] text-emerald-700 font-semibold mt-1">
                         Alternates your fullscreen Google Photos, raw .MOV clips &amp; Dark Tech UI explainer cards seamlessly.
@@ -1464,6 +1554,7 @@ export default function ContentFactory() {
                         target_seconds: proTargetSec,
                         reference_media_ids: selectedRefIds,
                         person_label: personLabel.trim(),
+                        avatar_id: selectedAvatarId ? Number(selectedAvatarId) : undefined,
                       };
                       if (selectedSeriesId === '__new__' && newSeriesTitle.trim()) {
                         payload.create_series_title = newSeriesTitle.trim();
@@ -2063,6 +2154,20 @@ export default function ContentFactory() {
         onImported={() => {
           loadPipeline();
           loadStudioMedia();
+        }}
+      />
+      <CreatorTwinModal
+        isOpen={twinModalOpen}
+        onClose={() => setTwinModalOpen(false)}
+        studioMedia={studioMedia}
+        onCreated={async (createdAvatar) => {
+          if (createdAvatar) {
+            setCreatorAvatars((prev) => [createdAvatar, ...prev.filter((x) => x.id !== createdAvatar.id)]);
+            setSelectedAvatarId(String(createdAvatar.id));
+            setProStyle('talking_avatar');
+            setPersonLabel(createdAvatar.role_title ? `${createdAvatar.name} · ${createdAvatar.role_title}` : createdAvatar.name);
+          }
+          await loadStudioMedia();
         }}
       />
     </div>

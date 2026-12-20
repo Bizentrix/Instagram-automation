@@ -227,7 +227,7 @@ Return STRICT valid JSON (no markdown fences) matching this exact schema:
   ]
 }}
 Rules:
-- For `style`, choose ONLY from: `hybrid_director`, `dark_ui_avatar`, `pixar_story`, `cinematic_doc`, `anime_studio`, `tech_modern`.
+- For `style`, choose ONLY from: `talking_avatar`, `hybrid_director`, `dark_ui_avatar`, `pixar_story`, `cinematic_doc`, `anime_studio`, `tech_modern`.
 - Generate 3–4 diverse high-potential items in `weekly_plan`.
 - Never claim metrics that are not in the JSON context."""
 
@@ -308,7 +308,7 @@ Rules:
 
 def _normalize_strategy_payload(raw: dict, engine_used: str, target: dict, handle: str) -> dict:
     plan = []
-    valid_styles = {'hybrid_director', 'dark_ui_avatar', 'pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern'}
+    valid_styles = {'talking_avatar', 'hybrid_director', 'dark_ui_avatar', 'pixar_story', 'cinematic_doc', 'anime_studio', 'tech_modern'}
     for idx, it in enumerate(raw.get('weekly_plan') or [], start=1):
         if not isinstance(it, dict):
             continue
