@@ -581,6 +581,7 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from apps.content.models import MediaAsset
         from apps.factory.models import ContentPipelineItem, ProviderCredential, VideoRenderJob
+        from apps.factory.models import ProviderCredential
         from apps.factory.provider_pool import get_pool_summary
         from apps.factory.reel_generator import _fetch_gemini_video
 
@@ -681,3 +682,134 @@ class ContentFactoryAndApprovalsTests(APITestCase):
             }, format='json')
         self.assertIn(eres.status_code, (status.HTTP_200_OK, status.HTTP_202_ACCEPTED))
         self.assertEqual(eres.data['item']['raw_media_detail']['id'], orig_vid.id)
+
+    def test_zero_cost_ai_tools_pool_whisper_freesound_cloudflare_sarvam_youtube(self):
+        """Verify all 6 $0 AI tool providers register, report pool quotas, and route helpers cleanly."""
+        import os
+        import tempfile
+        from apps.factory.ai_tools_service import (
+            fetch_cloudflare_flux_image,
+            fetch_freesound_audio_clip,
+            fetch_youtube_viral_trends,
+            llm_pool_json,
+            sarvam_tts_audio,
+            transcribe_audio_with_groq_whisper,
+        )
+        from apps.factory.models import ProviderCredential
+        from apps.factory.provider_pool import get_pool_summary
+
+        for prov, tok in (
+            ('groq', 'gsk_test_free_123456'),
+            ('openrouter', 'sk-or-v1-testfree123456'),
+            ('cloudflare_ai', 'cf_acct_32chars_0123456789abcdef:cf_tok_secret'),
+            ('freesound', 'fs_free_token_123456'),
+            ('sarvam', 'sarvam_free_token_123456'),
+            ('youtube', 'AIzaSyYouTubeFreeTestKey123456'),
+        ):
+            r = self.client.post('/api/factory/providers/accounts/', {'provider': prov, 'token': tok}, format='json')
+            self.assertEqual(r.status_code, status.HTTP_201_CREATED, f'{prov} failed: {r.content}')
+
+        summary = get_pool_summary(self.org, refresh_stale=False)['summary']
+        self.assertEqual(summary['active_groq_accounts'], 1)
+        self.assertEqual(summary['active_openrouter_accounts'], 1)
+        self.assertEqual(summary['active_cloudflare_accounts'], 1)
+        self.assertEqual(summary['active_freesound_accounts'], 1)
+        self.assertEqual(summary['active_sarvam_accounts'], 1)
+        self.assertEqual(summary['active_youtube_accounts'], 1)
+
+        # Failover test: Groq 429 -> OpenRouter succeeds cleanly
+        def _fake_post(url, **kwargs):
+            resp = MagicMock()
+            if 'api.groq.com/openai/v1/chat' in url:
+                resp.status_code = 429
+                resp.text = 'rate limit'
+                return resp
+            if 'openrouter.ai' in url:
+                resp.status_code = 200
+                resp.json.return_value = {
+                    'choices': [{'message': {'content': '{"weekly_plan": [{"title": "Viral Hook"}], "growth_score": 88}'}}]
+                }
+                return resp
+            if 'audio/transcriptions' in url:
+                resp.status_code = 200
+                resp.json.return_value = {'words': [{'word': 'Hosur', 'start': 0.1, 'end': 0.45}, {'word': 'Boom', 'start': 0.5, 'end': 0.9}]}
+                return resp
+            if 'api.sarvam.ai' in url:
+                import base64 as _b64
+                resp.status_code = 200
+                resp.json.return_value = {'audios': [_b64.b64encode(b'RIFF' + b'\x00' * 400).decode()]}
+                return resp
+            resp.status_code = 404
+            return resp
+
+        import io as _io
+        from PIL import Image as _Img
+        cf_img = _Img.effect_noise((320, 320), 64.0).convert('RGB')
+        png_buf = _io.BytesIO()
+        cf_img.save(png_buf, format='JPEG', quality=95)
+        cf_jpeg = png_buf.getvalue()
+
+        def _fake_cf_post(url, **kwargs):
+            if 'flux-1-schnell' in url:
+                r = MagicMock(status_code=200, headers={'content-type': 'image/jpeg'}, content=cf_jpeg)
+                return r
+            return _fake_post(url, **kwargs)
+
+        def _fake_get(url, **kwargs):
+            resp = MagicMock()
+            if 'youtube/v3' in url:
+                resp.status_code = 200
+                resp.json.return_value = {
+                    'items': [{
+                        'id': 'abc123yt',
+                        'snippet': {'title': 'StartupHosur Viral Reel Breakdown', 'channelTitle': 'TechIndia', 'description': 'Fast SaaS'},
+                        'statistics': {'viewCount': '95000', 'likeCount': '4200'},
+                    }]
+                }
+                return resp
+            if 'previews/' in url:
+                resp.status_code = 200
+                resp.content = b'ID3' + b'\x00' * 6000
+                return resp
+            if 'freesound.org' in url:
+                resp.status_code = 200
+                resp.json.return_value = {
+                    'results': [{'id': 9, 'name': 'Ambient Beat', 'previews': {'preview-hq-mp3': 'https://freesound.org/data/previews/9/9_hq.mp3'}}]
+                }
+                return resp
+            resp.status_code = 404
+            return resp
+
+        with patch('apps.factory.ai_tools_service.requests.post', side_effect=_fake_cf_post):
+            data, eng = llm_pool_json(self.org, 'test prompt')
+            self.assertIsNotNone(data)
+            self.assertIn('openrouter_', eng)
+
+            # Re-enable Groq key for Whisper test after simulated 429 cooldown
+            ProviderCredential.objects.filter(organization=self.org, provider='groq').update(status='active', cooldown_until=None)
+            with tempfile.TemporaryDirectory() as tmpd:
+                fake_mp3 = os.path.join(tmpd, 'voice.mp3')
+                with open(fake_mp3, 'wb') as f:
+                    f.write(b'ID3' + b'\x00' * 1024)
+                words = transcribe_audio_with_groq_whisper(self.org, fake_mp3)
+                self.assertEqual([w['word'] for w in words], ['Hosur', 'Boom'])
+
+                cf_out = os.path.join(tmpd, 'cf.jpg')
+                cf_path, cf_tag = fetch_cloudflare_flux_image(self.org, 'cyber startup skyline', cf_out, idx=0)
+                self.assertEqual(cf_tag, 'cloudflare_flux_1')
+                self.assertTrue(cf_path and os.path.exists(cf_path))
+
+                sv_out = os.path.join(tmpd, 'sv.mp3')
+                ok_sv, sv_tag = sarvam_tts_audio(self.org, 'Welcome to StartupHosur!', sv_out)
+                self.assertTrue(ok_sv)
+                self.assertEqual(sv_tag, 'sarvam_tts')
+
+        with patch('apps.factory.ai_tools_service.requests.get', side_effect=_fake_get):
+            yt = fetch_youtube_viral_trends(self.org)
+            self.assertEqual(len(yt), 1)
+            self.assertEqual(yt[0]['link'], 'https://www.youtube.com/watch?v=abc123yt')
+            with tempfile.TemporaryDirectory() as tmpd:
+                fs_out = os.path.join(tmpd, 'bgm.mp3')
+                fs_path, fs_tag = fetch_freesound_audio_clip(self.org, 'lofi ambient', fs_out, is_music=True)
+                self.assertEqual(fs_tag, 'freesound_music')
+                self.assertTrue(fs_path and os.path.exists(fs_path))

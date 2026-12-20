@@ -605,7 +605,8 @@ class ProviderAccountsView(views.APIView):
                             status=status.HTTP_403_FORBIDDEN)
         org = resolve_user_organization(request.user)
         provider = (request.data.get('provider') or 'huggingface').strip().lower()
-        if provider not in ('anthropic', 'gemini', 'elevenlabs', 'fal_ai', 'replicate', 'huggingface', 'pexels', 'pixabay'):
+        from .provider_pool import PROVIDER_VERIFIER_URLS
+        if provider not in PROVIDER_VERIFIER_URLS:
             return Response({'error': 'Unsupported provider type.'}, status=status.HTTP_400_BAD_REQUEST)
         token = str(request.data.get('token') or request.data.get('api_key') or '').strip()
         label = str(request.data.get('label') or '').strip()
@@ -990,6 +991,8 @@ class MediaAutoEditView(views.APIView):
                     'noise_clean': opts.get('noise_clean', True),
                     'normalize_audio': opts.get('normalize_audio', True),
                     'fit_reels_9x16': opts.get('fit_reels_9x16', True),
+                    'auto_captions': opts.get('auto_captions', True),
+                    'use_freesound_music': opts.get('use_freesound_music', True),
                 },
             },
         )

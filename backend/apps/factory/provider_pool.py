@@ -2,7 +2,13 @@
 Multi-Account AI Provider Credential Pool, Live Quota/Credit Monitor & Automatic Failover.
 
 Unified across Voice & Video generation APIs:
+  - `groq`: Ultra-fast free Llama/Qwen LLM + `whisper-large-v3-turbo` audio-to-word captions
+  - `openrouter`: Free `:free` Open-Source LLM router (DeepSeek / Qwen / Llama failover)
+  - `cloudflare_ai`: Cloudflare Workers AI (`10,000` free neurons/day · FLUX.1-schnell + Llama)
   - `elevenlabs`: Studio AI voiceover + word timestamps + live `/v1/user/subscription` character balance
+  - `sarvam`: Sarvam AI Indian-English / Tamil / Hindi natural TTS voices
+  - `freesound`: Royalty-free transition SFX (whoosh/pop) & background beats
+  - `youtube`: YouTube Data API v3 live trending Shorts/topics radar
   - `fal_ai`: Fast Cloud GPU Video (`fal-ai/wan/v2.2-a14b/image-to-video`, `fal-ai/ltx-video`, `fal-ai/flux`)
   - `replicate`: Cloud AI Video (`wan-video/wan-2.2`, `minimax/video-01-live`)
   - `huggingface`: Free & Pro ZeroGPU spaces + `/api/whoami-v2` & `/api/settings/billing/credits`
@@ -45,7 +51,13 @@ _QUOTA_TOKENS = (
 PROVIDER_VERIFIER_URLS = {
     'anthropic',
     'gemini',
+    'groq',
+    'openrouter',
+    'cloudflare_ai',
     'elevenlabs',
+    'sarvam',
+    'freesound',
+    'youtube',
     'fal_ai',
     'replicate',
     'huggingface',
@@ -372,11 +384,186 @@ def verify_gemini_token(raw_token: str) -> dict:
     return {'valid': True, 'username': 'Google Gemini', 'plan_tier': 'gemini_api', 'daily_gpu_quota_sec': 1500}
 
 
+def parse_cloudflare_token(raw_token: str) -> tuple[str, str]:
+    """Accept `<account_id>:<api_token>` or bare `<api_token>` (+ env CLOUDFLARE_ACCOUNT_ID)."""
+    tok = (raw_token or '').strip()
+    if ':' in tok and len(tok.split(':', 1)[0].strip()) in (32, 36):
+        acct, key = tok.split(':', 1)
+        return acct.strip(), key.strip()
+    import os
+    acct_env = (getattr(settings, 'CLOUDFLARE_ACCOUNT_ID', '') or os.getenv('CLOUDFLARE_ACCOUNT_ID', '')).strip()
+    return acct_env, tok
+
+
+def verify_groq_token(raw_token: str) -> dict:
+    """Validate a Groq (`gsk_...`) free-tier API key via `/openai/v1/models`."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty Groq API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'Groq Whisper + Llama 3.3', 'plan_tier': 'groq_free', 'daily_gpu_quota_sec': 14400}
+    try:
+        r = requests.get('https://api.groq.com/openai/v1/models', headers={'Authorization': f'Bearer {token}'}, timeout=10)
+        if r.status_code in (401, 403):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid Groq API key.'}
+        if r.status_code == 429:
+            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 14400, 'quota_exhausted': True}
+        if r.status_code == 200:
+            return {'valid': True, 'username': 'Groq Whisper + Llama 3.3', 'plan_tier': 'groq_free', 'daily_gpu_quota_sec': 14400}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 14400}
+    return {'valid': True, 'username': 'Groq AI', 'plan_tier': 'groq_free', 'daily_gpu_quota_sec': 14400}
+
+
+def verify_openrouter_token(raw_token: str) -> dict:
+    """Validate an OpenRouter (`sk-or-...`) free key via `/api/v1/key`."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty OpenRouter API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'OpenRouter Free Models', 'plan_tier': 'openrouter_free', 'daily_gpu_quota_sec': 1000}
+    try:
+        r = requests.get('https://openrouter.ai/api/v1/key', headers={'Authorization': f'Bearer {token}'}, timeout=10)
+        if r.status_code == 404:
+            r = requests.get('https://openrouter.ai/api/v1/auth/key', headers={'Authorization': f'Bearer {token}'}, timeout=10)
+        if r.status_code in (401, 403):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid OpenRouter API key.'}
+        if r.status_code == 402:
+            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 1000, 'quota_exhausted': True}
+        if r.status_code == 200:
+            data = (r.json() or {}).get('data') or {}
+            lbl = str(data.get('label') or 'OpenRouter Free Models')[:60]
+            return {
+                'valid': True,
+                'username': lbl,
+                'plan_tier': 'free_tier' if data.get('is_free_tier', True) else 'openrouter_api',
+                'daily_gpu_quota_sec': int(data.get('limit_remaining') or 1000),
+            }
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 1000}
+    return {'valid': True, 'username': 'OpenRouter', 'plan_tier': 'openrouter_free', 'daily_gpu_quota_sec': 1000}
+
+
+def verify_cloudflare_token(raw_token: str) -> dict:
+    """Validate a Cloudflare Workers AI token (10,000 free neurons/day)."""
+    acct_id, token = parse_cloudflare_token(raw_token)
+    if not token:
+        return {'valid': False, 'error': 'Empty Cloudflare Workers AI token.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'Cloudflare AI (10k Neurons/d)', 'plan_tier': 'cf_free_10k', 'daily_gpu_quota_sec': 10000}
+    try:
+        headers = {'Authorization': f'Bearer {token}'}
+        r = requests.get('https://api.cloudflare.com/client/v4/user/tokens/verify', headers=headers, timeout=10)
+        if r.status_code in (401, 403):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid Cloudflare API token.'}
+        if not acct_id:
+            ar = requests.get('https://api.cloudflare.com/client/v4/accounts?per_page=1', headers=headers, timeout=8)
+            if ar.status_code == 200:
+                accts = (ar.json() or {}).get('result') or []
+                if accts and accts[0].get('name'):
+                    acct_id = str(accts[0]['name'])[:50]
+        return {
+            'valid': True,
+            'username': f'Cloudflare AI ({acct_id or "10k Neurons/d"})'[:60],
+            'plan_tier': 'cf_free_10k',
+            'daily_gpu_quota_sec': 10000,
+        }
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 10000}
+
+
+def verify_freesound_token(raw_token: str) -> dict:
+    """Validate a Freesound API v2 token (royalty-free SFX & music beats)."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty Freesound API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'Freesound SFX & Music', 'plan_tier': 'freesound_free', 'daily_gpu_quota_sec': 2000}
+    try:
+        r = requests.get(
+            'https://freesound.org/apiv2/search/text/',
+            params={'query': 'whoosh', 'page_size': 1, 'token': token},
+            timeout=10,
+        )
+        if r.status_code in (401, 403):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid Freesound API key.'}
+        if r.status_code == 429:
+            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 2000, 'quota_exhausted': True}
+        if r.status_code == 200:
+            return {'valid': True, 'username': 'Freesound SFX & Music', 'plan_tier': 'freesound_free', 'daily_gpu_quota_sec': 2000}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 2000}
+    return {'valid': True, 'username': 'Freesound API', 'plan_tier': 'freesound_free', 'daily_gpu_quota_sec': 2000}
+
+
+def verify_sarvam_token(raw_token: str) -> dict:
+    """Validate a Sarvam AI API subscription key without incurring synthesis usage."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty Sarvam AI API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'Sarvam AI (IN Voices)', 'plan_tier': 'sarvam_free', 'daily_gpu_quota_sec': 10000}
+    try:
+        # Empty payload tests authentication first without consuming synthesis credits
+        r = requests.post(
+            'https://api.sarvam.ai/text-to-speech',
+            headers={'api-subscription-key': token, 'Content-Type': 'application/json'},
+            json={},
+            timeout=8,
+        )
+        if r.status_code in (401, 403):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid Sarvam AI subscription key.'}
+        if r.status_code in (402, 429):
+            return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 10000, 'quota_exhausted': True}
+        return {'valid': True, 'username': 'Sarvam AI (IN English/Tamil/Hindi)', 'plan_tier': 'sarvam_free', 'daily_gpu_quota_sec': 10000}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 10000}
+
+
+def verify_youtube_token(raw_token: str) -> dict:
+    """Validate a Google YouTube Data API v3 key (10,000 free quota units/day)."""
+    token = (raw_token or '').strip()
+    if not token:
+        return {'valid': False, 'error': 'Empty YouTube Data API key.'}
+    if _is_testing():
+        return {'valid': True, 'username': 'YouTube Data v3 Radar', 'plan_tier': 'yt_free_10k', 'daily_gpu_quota_sec': 10000}
+    try:
+        r = requests.get(
+            'https://www.googleapis.com/youtube/v3/videos',
+            params={'part': 'id', 'chart': 'mostPopular', 'regionCode': 'IN', 'maxResults': 1, 'key': token},
+            timeout=10,
+        )
+        if r.status_code in (400, 401):
+            return {'valid': False, 'status_code': r.status_code, 'error': 'Invalid YouTube Data API v3 key.'}
+        if r.status_code == 403:
+            txt = (r.text or '').lower()
+            if 'quota' in txt:
+                return {'valid': True, 'plan_tier': 'cooldown', 'daily_gpu_quota_sec': 10000, 'quota_exhausted': True}
+            return {'valid': False, 'status_code': 403, 'error': 'Enable YouTube Data API v3 in Google Cloud Console first.'}
+        if r.status_code == 200:
+            return {'valid': True, 'username': 'YouTube Viral Trends v3', 'plan_tier': 'yt_free_10k', 'daily_gpu_quota_sec': 10000}
+    except Exception as exc:
+        return {'valid': True, 'warning': str(exc)[:160], 'daily_gpu_quota_sec': 10000}
+    return {'valid': True, 'username': 'YouTube Data v3', 'plan_tier': 'yt_free_10k', 'daily_gpu_quota_sec': 10000}
+
+
 def _verify_provider_token(provider: str, raw_token: str) -> dict:
     if provider == 'anthropic':
         return verify_anthropic_token(raw_token)
     if provider == 'gemini':
         return verify_gemini_token(raw_token)
+    if provider == 'groq':
+        return verify_groq_token(raw_token)
+    if provider == 'openrouter':
+        return verify_openrouter_token(raw_token)
+    if provider == 'cloudflare_ai':
+        return verify_cloudflare_token(raw_token)
+    if provider == 'freesound':
+        return verify_freesound_token(raw_token)
+    if provider == 'sarvam':
+        return verify_sarvam_token(raw_token)
+    if provider == 'youtube':
+        return verify_youtube_token(raw_token)
     if provider == 'huggingface':
         return verify_huggingface_token(raw_token)
     if provider == 'elevenlabs':
@@ -497,7 +684,18 @@ def add_provider_credential(
             return existing, False
 
     count = ProviderCredential.objects.filter(organization=org, provider=provider).count()
-    default_quotas = {'huggingface': HF_FREE_DAILY_GPU_SEC, 'elevenlabs': 10000, 'fal_ai': 100, 'replicate': 100}
+    default_quotas = {
+        'huggingface': HF_FREE_DAILY_GPU_SEC,
+        'elevenlabs': 10000,
+        'sarvam': 10000,
+        'groq': 14400,
+        'openrouter': 1000,
+        'cloudflare_ai': 10000,
+        'freesound': 2000,
+        'youtube': 10000,
+        'fal_ai': 100,
+        'replicate': 100,
+    }
     cred = ProviderCredential(
         organization=org,
         provider=provider,
@@ -706,8 +904,14 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             quota_label = f'{rem_units}s / {quota}s GPU'
         elif c.provider == 'elevenlabs':
             quota_label = f'{rem_units:,} / {quota:,} chars'
-        elif c.provider in ('anthropic', 'gemini'):
+        elif c.provider == 'sarvam':
+            quota_label = f'{rem_units:,} / {quota:,} IN voice chars'
+        elif c.provider in ('anthropic', 'gemini', 'groq', 'openrouter'):
             quota_label = f'{rem_units} / {quota} AI reqs · {c.status.upper()}'
+        elif c.provider == 'cloudflare_ai':
+            quota_label = f'{rem_units:,} / {quota:,} neurons · {c.status.upper()}'
+        elif c.provider in ('freesound', 'youtube'):
+            quota_label = f'{rem_units:,} / {quota:,} calls · {c.status.upper()}'
         elif c.provider in ('fal_ai', 'replicate'):
             quota_label = f'{rem_units} / {quota} clips · {c.status.upper()}'
         else:
@@ -756,10 +960,16 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
     provider_labels = {
         'anthropic': 'Claude AI (Scripts & Strategy)',
         'gemini': 'Google Gemini (Veo Video + Imagen + Scripts)',
+        'groq': 'Groq AI (Whisper Captions + Fast LLM)',
+        'openrouter': 'OpenRouter Free Models (DeepSeek/Qwen/Llama)',
+        'cloudflare_ai': 'Cloudflare Workers AI (FLUX + Llama · 10k/d)',
         'elevenlabs': 'ElevenLabs Studio Voice',
+        'sarvam': 'Sarvam AI Voice (IN English/Tamil/Hindi)',
+        'freesound': 'Freesound Royalty-Free SFX & Music',
+        'youtube': 'YouTube Data v3 Viral Trends Radar',
         'fal_ai': 'fal.ai Cloud GPU Video',
         'replicate': 'Replicate AI Video',
-        'huggingface': 'Hugging Face ZeroGPU Video',
+        'huggingface': 'Hugging Face ZeroGPU Video + Kokoro + LivePortrait',
         'pexels': 'Pexels 4K Stock B-Roll',
         'pixabay': 'Pixabay HD Stock Video',
     }
@@ -792,15 +1002,17 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
     combined_video_reels = 0
     for prov, b in by_provider.items():
         b['pct_left'] = max(0, min(100, int(round((b['remaining_units'] / max(1, b['total_quota'])) * 100)))) if b['active_accounts'] else 0
-        if prov == 'elevenlabs':
+        if prov in ('elevenlabs', 'sarvam'):
             b['estimated_reels_left'] = b['remaining_units'] // 950  # ~950 chars per 45-60s Reel
-        elif prov in ('anthropic', 'gemini'):
+        elif prov in ('anthropic', 'gemini', 'groq', 'openrouter'):
             b['estimated_reels_left'] = b['remaining_units'] if prov == 'anthropic' else (b['remaining_units'] // 4)
-        elif prov in ('pexels', 'pixabay'):
+        elif prov == 'cloudflare_ai':
+            b['estimated_reels_left'] = max(1, b['remaining_units'] // 450)
+        elif prov in ('pexels', 'pixabay', 'freesound', 'youtube'):
             b['estimated_reels_left'] = max(50, b['active_accounts'] * 50)
         else:
             b['estimated_reels_left'] = b['estimated_scenes_left'] // scenes_per_reel
-        if prov in ('gemini', 'fal_ai', 'replicate', 'huggingface'):
+        if prov in ('gemini', 'cloudflare_ai', 'fal_ai', 'replicate', 'huggingface'):
             combined_video_reels += b['estimated_reels_left']
 
     est_total_scenes = total_rem_gpu // HF_AVG_SCENE_GPU_SEC
@@ -815,6 +1027,12 @@ def get_pool_summary(org, *, refresh_stale: bool = False) -> dict:
             'cooldown_hf_accounts': cooldown_hf,
             'active_claude_accounts': active_claude,
             'active_gemini_accounts': active_gemini,
+            'active_groq_accounts': by_provider.get('groq', {}).get('active_accounts', 0),
+            'active_openrouter_accounts': by_provider.get('openrouter', {}).get('active_accounts', 0),
+            'active_cloudflare_accounts': by_provider.get('cloudflare_ai', {}).get('active_accounts', 0),
+            'active_freesound_accounts': by_provider.get('freesound', {}).get('active_accounts', 0),
+            'active_sarvam_accounts': by_provider.get('sarvam', {}).get('active_accounts', 0),
+            'active_youtube_accounts': by_provider.get('youtube', {}).get('active_accounts', 0),
             'active_elevenlabs_accounts': active_eleven,
             'elevenlabs_chars_left': eleven_chars_left,
             'combined_voice_reels_left': eleven_chars_left // 950,

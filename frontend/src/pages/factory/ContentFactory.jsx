@@ -1286,7 +1286,7 @@ export default function ContentFactory() {
                   {studioMedia.some((m) => m.file_type === 'video') && (
                     <div className="space-y-1.5 pt-1 border-t border-outline-variant/20">
                       <span className="text-[11px] font-bold text-on-surface">
-                        Original Raw Videos (Auto-Edit Silence, Noise &amp; 9:16 Reels)
+                        Original Raw Videos (Auto-Edit Silence, Noise, 9:16 Reels + Groq Whisper Captions)
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {studioMedia.filter((m) => m.file_type === 'video').slice(0, 6).map((vid) => (
@@ -1527,11 +1527,11 @@ export default function ContentFactory() {
                         </span>
                         <span className="text-on-surface-variant">·</span>
                         <span className="font-bold text-on-surface">
-                          Claude: {providersInfo.pool.summary.active_claude_accounts || 0} · Gemini: {providersInfo.pool.summary.active_gemini_accounts || 0}
+                          Claude: {providersInfo.pool.summary.active_claude_accounts || 0} · Gemini: {providersInfo.pool.summary.active_gemini_accounts || 0} · Groq: {providersInfo.pool.summary.active_groq_accounts || 0} · OpenRouter: {providersInfo.pool.summary.active_openrouter_accounts || 0} · CF AI: {providersInfo.pool.summary.active_cloudflare_accounts || 0}
                         </span>
                         <span className="text-on-surface-variant">·</span>
                         <span className="font-bold text-on-surface">
-                          ElevenLabs: {(providersInfo.pool.summary.elevenlabs_chars_left || 0).toLocaleString()} chars (~{providersInfo.pool.summary.combined_voice_reels_left || 0} Reels)
+                          ElevenLabs: {(providersInfo.pool.summary.elevenlabs_chars_left || 0).toLocaleString()} chars · Freesound: {providersInfo.pool.summary.active_freesound_accounts || 0} · YouTube: {providersInfo.pool.summary.active_youtube_accounts || 0} · Sarvam: {providersInfo.pool.summary.active_sarvam_accounts || 0}
                         </span>
                       </div>
                       <p className="text-[11px] text-on-surface-variant">
@@ -1755,28 +1755,37 @@ export default function ContentFactory() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-on-surface">+ Link Voice AI, Cloud Video AI, or Stock Video API Key</p>
                   <a
-                    href={
-                      newAcctProvider === 'anthropic'
-                        ? 'https://console.anthropic.com/settings/keys'
-                        : newAcctProvider === 'gemini'
-                          ? 'https://aistudio.google.com/apikey'
-                          : newAcctProvider === 'elevenlabs'
-                            ? 'https://elevenlabs.io/app/settings/api-keys'
-                            : newAcctProvider === 'fal_ai'
-                              ? 'https://fal.ai/dashboard/keys'
-                              : newAcctProvider === 'replicate'
-                                ? 'https://replicate.com/account/api-tokens'
-                                : newAcctProvider === 'pexels'
-                                  ? 'https://www.pexels.com/api/new/'
-                                  : newAcctProvider === 'pixabay'
-                                    ? 'https://pixabay.com/api/docs/'
-                                    : 'https://huggingface.co/settings/tokens'
-                    }
+                    href={(({
+                      anthropic: 'https://console.anthropic.com/settings/keys',
+                      gemini: 'https://aistudio.google.com/apikey',
+                      groq: 'https://console.groq.com/keys',
+                      openrouter: 'https://openrouter.ai/keys',
+                      cloudflare_ai: 'https://dash.cloudflare.com/profile/api-tokens',
+                      elevenlabs: 'https://elevenlabs.io/app/settings/api-keys',
+                      sarvam: 'https://dashboard.sarvam.ai/',
+                      freesound: 'https://freesound.org/apiv2/apply/',
+                      youtube: 'https://console.cloud.google.com/apis/library/youtube.googleapis.com',
+                      fal_ai: 'https://fal.ai/dashboard/keys',
+                      replicate: 'https://replicate.com/account/api-tokens',
+                      pexels: 'https://www.pexels.com/api/new/',
+                      pixabay: 'https://pixabay.com/api/docs/',
+                      huggingface: 'https://huggingface.co/settings/tokens',
+                    })[newAcctProvider] || 'https://huggingface.co/settings/tokens')}
                     target="_blank"
                     rel="noreferrer"
                     className="text-[11px] font-bold text-primary hover:underline"
                   >
-                    Get {newAcctProvider === 'anthropic' ? 'Claude' : newAcctProvider === 'gemini' ? 'Google Gemini' : newAcctProvider.replace('_', '.')} API Key ↗
+                    Get {({
+                      anthropic: 'Claude',
+                      gemini: 'Google Gemini',
+                      groq: 'Groq Free (gsk_...)',
+                      openrouter: 'OpenRouter Free',
+                      cloudflare_ai: 'Cloudflare Workers AI',
+                      elevenlabs: 'ElevenLabs',
+                      sarvam: 'Sarvam AI Voice',
+                      freesound: 'Freesound SFX/Music',
+                      youtube: 'YouTube Data v3',
+                    }[newAcctProvider] || newAcctProvider.replace('_', '.'))} API Key ↗
                   </a>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -1785,27 +1794,37 @@ export default function ContentFactory() {
                     onChange={(e) => setNewAcctProvider(e.target.value)}
                     className="px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   >
-                    <option value="anthropic">Claude AI (Anthropic · sk-ant-...)</option>
+                    <option value="groq">Groq Free ($0 · Whisper Auto-Captions + Llama 3.3)</option>
+                    <option value="openrouter">OpenRouter ($0 `:free` DeepSeek / Qwen / Llama)</option>
+                    <option value="cloudflare_ai">Cloudflare Workers AI ($0 · 10k Neurons/d FLUX)</option>
+                    <option value="freesound">Freesound ($0 · Royalty-Free Music &amp; SFX)</option>
+                    <option value="sarvam">Sarvam AI Voice (Indian English / Tamil / Hindi)</option>
+                    <option value="youtube">YouTube Data v3 ($0 · Live Viral Trends Radar)</option>
+                    <option value="pexels">Pexels Free 4K Video B-Roll ($0)</option>
+                    <option value="pixabay">Pixabay Free HD Stock Video ($0)</option>
+                    <option value="huggingface">Hugging Face ZeroGPU + Kokoro + LivePortrait (hf_...)</option>
                     <option value="gemini">Google Gemini AI (AIza... · Flash &amp; Imagen)</option>
                     <option value="elevenlabs">ElevenLabs Voice AI (10k free chars/mo)</option>
+                    <option value="anthropic">Claude AI (Anthropic · sk-ant-...)</option>
                     <option value="fal_ai">fal.ai Cloud Video (Wan 2.2 / Kling / LTX)</option>
                     <option value="replicate">Replicate AI Video (Wan 2.2 / Minimax)</option>
-                    <option value="huggingface">Hugging Face ZeroGPU (hf_...)</option>
-                    <option value="pexels">Pexels Free 4K Video B-Roll</option>
-                    <option value="pixabay">Pixabay Free HD Stock Video</option>
                   </select>
                   <input
                     type="text"
                     value={newAcctLabel}
                     onChange={(e) => setNewAcctLabel(e.target.value)}
-                    placeholder="Label (e.g. ElevenLabs #1)"
+                    placeholder="Label (e.g. Groq Free #1)"
                     className="px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   />
                   <input
                     type="password"
                     value={newAcctToken}
                     onChange={(e) => setNewAcctToken(e.target.value)}
-                    placeholder="Paste sk_... / Key / r8_... / hf_..."
+                    placeholder={
+                      newAcctProvider === 'cloudflare_ai'
+                        ? 'Paste <account_id>:<api_token> or bare token'
+                        : 'Paste gsk_... / sk-or-... / AIza... / hf_...'
+                    }
                     className="sm:col-span-2 px-3 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
                   />
                 </div>

@@ -100,9 +100,10 @@ def generate_reel_script(org, *, title: str, summary: str = '', source_url: str 
         .values_list('lesson_text', flat=True)[:5]
     )
 
-    from .provider_pool import gemini_candidates, gemini_client_for, is_quota_or_auth_error, mark_credential_issue, record_credential_usage
+    from .provider_pool import gemini_candidates, gemini_client_for, get_provider_candidates, is_quota_or_auth_error, mark_credential_issue, record_credential_usage
     gem_cands = gemini_candidates(org, _gemini_configured)
-    if not gem_cands:
+    has_free_pool = any(get_provider_candidates(org, p) for p in ('groq', 'openrouter', 'cloudflare_ai'))
+    if not gem_cands and not has_free_pool:
         return _fallback_script(title, summary, source_url, voice, active_lessons)
 
     sample_scripts = (getattr(voice, 'sample_scripts', None) or [])[:3]
@@ -164,6 +165,42 @@ STRICT RULES:
   ]
 }}"""
 
+    def _normalize_script_payload(data: dict, provider_name: str) -> dict:
+        raw_hooks = data.get('hooks') or []
+        clean_hooks = []
+        default_types = ['question', 'bold_claim', 'result_first']
+        for idx in range(3):
+            item = raw_hooks[idx] if idx < len(raw_hooks) and isinstance(raw_hooks[idx], dict) else {}
+            htype = item.get('type') or default_types[idx]
+            htext = _clamp_hook(item.get('text') or f'{title[:50]}', 11)
+            clean_hooks.append({
+                'type': htype,
+                'text': htext,
+                'words': len(htext.split()),
+            })
+        cues = data.get('visual_cues') or []
+        body = (data.get('body_script') or '').strip()
+        if not body and cues:
+            body = '\n\n'.join(
+                f"[{c.get('beat', 'Beat')}] {c.get('spoken', '')}\n[WHAT THE VIEWER SEES]: {c.get('viewer_sees', '')}"
+                for c in cues
+            )
+        checks = []
+        for fc in data.get('fact_checks') or []:
+            if isinstance(fc, str):
+                checks.append({'claim': fc, 'status': 'pending'})
+            elif isinstance(fc, dict) and fc.get('claim'):
+                checks.append({'claim': str(fc['claim']), 'status': fc.get('status') or 'pending'})
+        return {
+            'hooks': clean_hooks,
+            'visual_cues': cues,
+            'body_script': body,
+            'caption': (data.get('caption') or '').strip(),
+            'fact_checks': checks,
+            'lessons_applied': active_lessons,
+            'ai_provider': provider_name,
+        }
+
     for cred_id, gtok, _lbl in gem_cands:
         try:
             client = gemini_client_for(gtok)
@@ -178,42 +215,9 @@ STRICT RULES:
                     config=types.GenerateContentConfig(response_mime_type='application/json'),
                 )
                 data = json.loads(_strip_json_fences(getattr(resp, 'text', '') or '{}'))
-                raw_hooks = data.get('hooks') or []
-                clean_hooks = []
-                default_types = ['question', 'bold_claim', 'result_first']
-                for idx in range(3):
-                    item = raw_hooks[idx] if idx < len(raw_hooks) and isinstance(raw_hooks[idx], dict) else {}
-                    htype = item.get('type') or default_types[idx]
-                    htext = _clamp_hook(item.get('text') or f'{title[:50]}', 11)
-                    clean_hooks.append({
-                        'type': htype,
-                        'text': htext,
-                        'words': len(htext.split()),
-                    })
-                cues = data.get('visual_cues') or []
-                body = (data.get('body_script') or '').strip()
-                if not body and cues:
-                    body = '\n\n'.join(
-                        f"[{c.get('beat', 'Beat')}] {c.get('spoken', '')}\n[WHAT THE VIEWER SEES]: {c.get('viewer_sees', '')}"
-                        for c in cues
-                    )
-                checks = []
-                for fc in data.get('fact_checks') or []:
-                    if isinstance(fc, str):
-                        checks.append({'claim': fc, 'status': 'pending'})
-                    elif isinstance(fc, dict) and fc.get('claim'):
-                        checks.append({'claim': str(fc['claim']), 'status': fc.get('status') or 'pending'})
                 if cred_id:
                     record_credential_usage(cred_id, units=1)
-                return {
-                    'hooks': clean_hooks,
-                    'visual_cues': cues,
-                    'body_script': body,
-                    'caption': (data.get('caption') or '').strip(),
-                    'fact_checks': checks,
-                    'lessons_applied': active_lessons,
-                    'ai_provider': model_name,
-                }
+                return _normalize_script_payload(data, model_name)
             except Exception as exc:
                 logger.warning('Gemini script generation failed on %s: %s', model_name, exc)
                 should_fo, is_inv = is_quota_or_auth_error(None, str(exc))
@@ -221,5 +225,14 @@ STRICT RULES:
                     if cred_id:
                         mark_credential_issue(cred_id, str(exc)[:220], is_invalid=is_inv)
                     break
+
+    from .ai_tools_service import llm_pool_json
+    pool_data, pool_eng = llm_pool_json(
+        org,
+        prompt,
+        validator=lambda d: bool(d.get('hooks') or d.get('body_script') or d.get('visual_cues')),
+    )
+    if pool_data:
+        return _normalize_script_payload(pool_data, pool_eng)
 
     return _fallback_script(title, summary, source_url, voice, active_lessons)

@@ -222,6 +222,8 @@ def refresh_trends_for_org(org, *, query: str = '', limit: int = 12) -> list[Tre
     with ThreadPoolExecutor(max_workers=6) as pool:
         futures = [pool.submit(_fetch_rss_category, u, cat) for u, cat in feed_specs]
         futures.append(pool.submit(_fetch_hacker_news, 18))
+        from .ai_tools_service import fetch_youtube_viral_trends
+        futures.append(pool.submit(fetch_youtube_viral_trends, org, query=query, max_results=8))
         for fut in futures:
             try:
                 raw_items.extend(fut.result() or [])

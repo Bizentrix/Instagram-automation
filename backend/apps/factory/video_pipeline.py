@@ -173,7 +173,35 @@ def run_edit_pipeline(item, user=None) -> MediaAsset:
                 if proc.returncode == 0 and os.path.exists(cut_path):
                     working_path = cut_path
 
-        # Step 2: Sound Booth + Reels 9:16 Framing + Optional Background Music
+        # Step 1.5: Optional Groq Whisper synced word-level viral captions + Freesound background beat
+        cap_pngs = []
+        auto_captions = opts.get('auto_captions', True)
+        if auto_captions and has_audio and item.organization_id:
+            try:
+                from .ai_tools_service import transcribe_audio_with_groq_whisper
+                from .reel_generator import _build_karaoke_subtitle_events, _render_karaoke_subtitle_png
+                w_mp3 = os.path.join(tmpdir, 'whisper_audio.mp3')
+                aproc = subprocess.run(
+                    [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-i', working_path, '-vn', '-ar', '16000', '-ac', '1', '-b:a', '48k', w_mp3],
+                    capture_output=True, text=True, timeout=60,
+                )
+                if aproc.returncode == 0 and os.path.exists(w_mp3):
+                    words = transcribe_audio_with_groq_whisper(item.organization, w_mp3)
+                    if words:
+                        w_dur = _probe_duration(ffmpeg_exe, working_path) or duration or (words[-1]['end'] + 0.5)
+                        events = _build_karaoke_subtitle_events(words, '', w_dur, chunk_size=3)
+                        for p_idx, phr in enumerate(events[:85]):
+                            if phr.get('words'):
+                                png = _render_karaoke_subtitle_png(
+                                    phr['words'],
+                                    int(phr.get('active_idx', -1)),
+                                    os.path.join(tmpdir, f'edit_cap_{p_idx}.png'),
+                                )
+                                cap_pngs.append((png, phr['start'], phr['end']))
+            except Exception as exc:
+                logger.info('Edit Bay auto-captions skipped cleanly: %s', exc)
+
+        # Step 2: Sound Booth + Reels 9:16 Framing + Optional Background Music + Whisper Captions
         out_path = os.path.join(tmpdir, 'edited_draft.mp4')
         v_filters = []
         if fit_9x16:
@@ -200,24 +228,49 @@ def run_edit_pipeline(item, user=None) -> MediaAsset:
                     out.write(src.read())
             except Exception:
                 bg_local = None
+        elif opts.get('use_freesound_music', True) and item.organization_id:
+            try:
+                from .ai_tools_service import fetch_freesound_audio_clip
+                fs_bg = os.path.join(tmpdir, 'freesound_bg.mp3')
+                got_bg, _ = fetch_freesound_audio_clip(item.organization, 'lofi chill ambient beat', fs_bg, is_music=True)
+                if got_bg:
+                    bg_local = got_bg
+            except Exception:
+                bg_local = None
 
         cmd = [ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error', '-i', working_path]
+        next_in = 1
+        filter_parts = [f'[0:v]{",".join(v_filters)}[vbase]']
+        last_v = '[vbase]'
         if bg_local and os.path.exists(bg_local):
             cmd += ['-stream_loop', '-1', '-i', bg_local]
+            bg_idx = next_in
+            next_in += 1
+        else:
+            bg_idx = None
+
+        for c_i, (cpng, st, en) in enumerate(cap_pngs):
+            cmd += ['-i', cpng]
+            vnext = f'[vc{c_i}]'
+            filter_parts.append(f"{last_v}[{next_in}:v]overlay=0:1290:enable='between(t,{st:.2f},{en:.2f})'{vnext}")
+            last_v = vnext
+            next_in += 1
+
+        if bg_idx is not None:
             if has_audio:
                 voice_chain = ','.join(a_filters) if a_filters else 'anull'
-                fcomplex = (
-                    f'[0:v]{",".join(v_filters)}[vout];'
-                    f'[0:a]{voice_chain}[voice];'
-                    f'[1:a]volume={max(0.03, min(0.4, music_volume)):.2f}[bgm];'
-                    f'[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]'
-                )
+                filter_parts.append(f'[0:a]{voice_chain}[voice]')
+                filter_parts.append(f'[{bg_idx}:a]volume={max(0.03, min(0.4, music_volume)):.2f}[bgm]')
+                filter_parts.append('[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]')
             else:
-                fcomplex = (
-                    f'[0:v]{",".join(v_filters)}[vout];'
-                    f'[1:a]volume={max(0.05, min(0.5, music_volume * 2.0)):.2f}[aout]'
-                )
-            cmd += ['-filter_complex', fcomplex, '-map', '[vout]', '-map', '[aout]']
+                filter_parts.append(f'[{bg_idx}:a]volume={max(0.05, min(0.5, music_volume * 2.0)):.2f}[aout]')
+            cmd += ['-filter_complex', ';'.join(filter_parts), '-map', last_v, '-map', '[aout]']
+        elif cap_pngs:
+            cmd += ['-filter_complex', ';'.join(filter_parts), '-map', last_v]
+            if has_audio:
+                cmd += ['-map', '0:a']
+                if a_filters:
+                    cmd += ['-af', ','.join(a_filters)]
         else:
             cmd += ['-vf', ','.join(v_filters)]
             if a_filters and has_audio:

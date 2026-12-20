@@ -82,6 +82,11 @@ AVAILABLE_VOICES = [
     {'id': 'eleven_josh', 'label': '★ ElevenLabs Josh (Energetic Tech Explainer · Uses ElevenLabs API)'},
     {'id': 'eleven_bella', 'label': '★ ElevenLabs Bella (Warm Narrative Female · Uses ElevenLabs API)'},
     {'id': 'eleven_charlie', 'label': '★ ElevenLabs Charlie (Casual Conversational · Uses ElevenLabs API)'},
+    {'id': 'kokoro_adam', 'label': '★ Kokoro-82M Adam (Natural Studio Male · Free HF Space)'},
+    {'id': 'kokoro_bella', 'label': '★ Kokoro-82M Bella (Warm Storytelling Female · Free HF Space)'},
+    {'id': 'sarvam_anushka', 'label': '★ Sarvam Anushka (Indian English · Uses Sarvam AI)'},
+    {'id': 'sarvam_abhilash', 'label': '★ Sarvam Abhilash (Indian English Male · Uses Sarvam AI)'},
+    {'id': 'sarvam_vidya', 'label': '★ Sarvam Vidya (Tamil Natural · Uses Sarvam AI)'},
     {'id': 'en-US-AndrewNeural', 'label': 'Andrew (Auto-Upgrades to ElevenLabs if linked · Free Edge-TTS fallback)'},
     {'id': 'en-IN-PrabhatNeural', 'label': 'Prabhat (India Male · Storytelling & Tech)'},
     {'id': 'en-IN-NeerjaNeural', 'label': 'Neerja (India Female · Warm Narrative)'},
@@ -98,6 +103,11 @@ ELEVENLABS_VOICE_IDS = {
     'eleven_josh': 'TxGEqnHWrfWFTfGW9XjX',
     'eleven_bella': 'EXAVITQu4vr4xnSDxMaL',
     'eleven_charlie': 'IKne3meq5aSn9XLyUdCD',
+    'kokoro_adam': 'pNInz6obpgDQGcFmaJgB',
+    'kokoro_bella': 'EXAVITQu4vr4xnSDxMaL',
+    'sarvam_anushka': '21m00Tcm4TlvDq8ikWAM',
+    'sarvam_abhilash': 'pNInz6obpgDQGcFmaJgB',
+    'sarvam_vidya': 'EXAVITQu4vr4xnSDxMaL',
     'en-US-AndrewNeural': 'pNInz6obpgDQGcFmaJgB',
     'en-IN-PrabhatNeural': 'TxGEqnHWrfWFTfGW9XjX',
     'en-IN-NeerjaNeural': '21m00Tcm4TlvDq8ikWAM',
@@ -465,6 +475,19 @@ Return STRICT JSON:
                         break
         except Exception as exc:
             logger.info('Gemini client init skipped: %s', exc)
+
+    # 2b. Zero-Cost LLM Pool (`groq` -> `openrouter` `:free` -> `cloudflare_ai`)
+    if org and not _is_testing_env():
+        from .ai_tools_service import llm_pool_json
+        pool_data, pool_eng = llm_pool_json(
+            org,
+            prompt,
+            validator=lambda d: len(d.get('scenes') or []) >= 4,
+        )
+        if pool_data:
+            finalized = _finalize_board(pool_data, pool_eng)
+            if finalized:
+                return finalized
 
     # 3. Hugging Face Open-Source LLM (rotates across connected HF accounts)
     hf_cands = get_hf_candidates(org) if org else []
@@ -986,24 +1009,53 @@ def synthesize_scene_audio(
     org=None,
     rate: str = '-4%',
 ) -> tuple[float, list[dict], str]:
-    """Generate ElevenLabs Studio narration (when linked) or Edge-TTS neural voiceover + timed subtitle cues."""
+    """Generate ElevenLabs / Sarvam AI / Kokoro-82M / Edge-TTS narration + Groq Whisper or neural subtitle cues."""
     words = None
     voice_engine = 'edge_tts'
+    v_str = str(voice or '')
 
     if org and not _is_testing_env():
-        el_words, el_used = _elevenlabs_tts_with_timestamps(text, voice, out_mp3, org)
-        if el_words is not None and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
-            words = el_words
-            voice_engine = el_used
+        if v_str.startswith('sarvam_'):
+            from .ai_tools_service import sarvam_tts_audio
+            ok_sv, sv_eng = sarvam_tts_audio(org, text, out_mp3, voice=v_str, ffmpeg_exe=ffmpeg_exe)
+            if ok_sv:
+                words = []
+                voice_engine = sv_eng
+        if words is None and v_str.startswith('kokoro_'):
+            from .ai_tools_service import kokoro_hf_tts_audio
+            ok_ko, ko_eng = kokoro_hf_tts_audio(org, text, out_mp3, voice=v_str, ffmpeg_exe=ffmpeg_exe)
+            if ok_ko:
+                words = []
+                voice_engine = ko_eng
+        if words is None:
+            el_words, el_used = _elevenlabs_tts_with_timestamps(text, voice, out_mp3, org)
+            if el_words is not None and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                words = el_words
+                voice_engine = el_used
+        if words is None:
+            from .ai_tools_service import sarvam_tts_audio
+            ok_sv, sv_eng = sarvam_tts_audio(org, text, out_mp3, voice='sarvam_anushka', ffmpeg_exe=ffmpeg_exe)
+            if ok_sv:
+                words = []
+                voice_engine = sv_eng
 
     if words is None:
         try:
-            edge_voice = voice if ('-' in str(voice)) else 'en-US-AndrewNeural'
+            edge_voice = voice if ('-' in v_str) else 'en-US-AndrewNeural'
             words = _run_async_safe(_edge_tts_synthesize_scene(text, edge_voice, out_mp3, rate=rate)) or []
             voice_engine = 'edge_tts'
         except Exception as exc:
             logger.warning('edge-tts failed, using fallback silence: %s', exc)
             words = []
+
+    if org and not _is_testing_env() and words == [] and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+        try:
+            from .ai_tools_service import transcribe_audio_with_groq_whisper
+            w_words = transcribe_audio_with_groq_whisper(org, out_mp3)
+            if w_words:
+                words = w_words
+        except Exception:
+            pass
 
     if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
         dur = _probe_duration(ffmpeg_exe, out_mp3)
@@ -2434,10 +2486,23 @@ def _render_scene_video_with_captions(
                 break
             # Check if InferenceClient hit quota; keep trying remaining accounts cleanly
 
-    # 2. Gemini Imagen 3/4 + Flash Image (or People Reference Photo fallback -> animate with I2V!)
+    # 2. Gemini Imagen 3/4 + Flash Image (or People Reference Photo fallback -> animate with LivePortrait / I2V!)
     if not vid_src and not img_src and ref_photo_path and os.path.exists(ref_photo_path):
-        img_src = ref_photo_path
-        used = 'google_photos_person'
+        if scene_idx == 0 and provider in ('auto', 'huggingface') and not _is_testing_env():
+            from .ai_tools_service import animate_liveportrait_hf
+            lp_mp4, lp_eng = animate_liveportrait_hf(
+                org,
+                ref_photo_path,
+                os.path.join(tmpdir, f'liveportrait_{scene_idx}.mp4'),
+                hf_candidates=hf_candidates,
+                scene_idx=scene_idx,
+            )
+            if lp_mp4:
+                vid_src = lp_mp4
+                used = lp_eng
+        if not vid_src:
+            img_src = ref_photo_path
+            used = 'google_photos_person'
     if not vid_src and not img_src and provider in ('auto', 'gemini_veo', 'huggingface'):
         img_src = _fetch_gemini_image(vprompt, tmpdir, scene_idx, org=org)
         if img_src:
@@ -2495,6 +2560,16 @@ def _render_scene_video_with_captions(
             img_src = _fetch_ai_horde_image(vprompt, tmpdir, scene_idx)
             if img_src:
                 used = 'ai_horde_open'
+        if not img_src and org and not _is_testing_env():
+            from .ai_tools_service import fetch_cloudflare_flux_image
+            img_src, cf_used = fetch_cloudflare_flux_image(
+                org,
+                vprompt,
+                os.path.join(tmpdir, f'cf_flux_{scene_idx}.jpg'),
+                idx=scene_idx,
+            )
+            if img_src:
+                used = cf_used
         # Use HF Image Spaces only if free keyframe generators were temporarily unreachable
         if not img_src:
             img_src, hs_used = _fetch_hf_space_image(
@@ -2945,13 +3020,26 @@ def generate_60s_reel_job(job) -> MediaAsset:
                 raise RuntimeError(f'Concat failed: {(p1.stderr or "")[-300:]}')
 
         actual_dur = _probe_duration(ffmpeg_exe, raw_concat) or total_dur
-        bgm_wav = _generate_dynamic_ambient_wav(actual_dur + 1.0, os.path.join(tmpdir, 'ambient_score.wav'))
+        bgm_wav = None
+        if org and not _is_testing_env():
+            from .ai_tools_service import fetch_freesound_audio_clip
+            fs_mp3, fs_tag = fetch_freesound_audio_clip(
+                org,
+                'cinematic ambient lofi beat',
+                os.path.join(tmpdir, 'freesound_bgm.mp3'),
+                is_music=True,
+            )
+            if fs_mp3:
+                bgm_wav = fs_mp3
+                providers_used = sorted(set(providers_used) | {fs_tag})
+        if not bgm_wav:
+            bgm_wav = _generate_dynamic_ambient_wav(actual_dur + 1.0, os.path.join(tmpdir, 'ambient_score.wav'))
         final_mp4 = os.path.join(tmpdir, 'final_story_reel.mp4')
         p2 = subprocess.run(
             [
                 ffmpeg_exe, '-y', '-hide_banner', '-loglevel', 'error',
                 '-i', raw_concat,
-                '-i', bgm_wav,
+                '-stream_loop', '-1', '-i', bgm_wav,
                 '-filter_complex',
                 '[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];'
                 '[1:a]lowpass=f=850,volume=0.18[pad];'

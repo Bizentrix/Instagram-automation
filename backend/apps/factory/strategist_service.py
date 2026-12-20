@@ -87,6 +87,10 @@ def collect_page_growth_context(org, account_id: int | None = None) -> dict:
     )
     bvs = BrandVoiceSettings.objects.filter(organization=org).first()
 
+    from .ai_tools_service import fetch_youtube_viral_trends
+    yt_trends = fetch_youtube_viral_trends(org, query='', max_results=5) if org else []
+    trends = trends or yt_trends
+
     return {
         'target_account': {
             'id': target_acc.id,
@@ -289,6 +293,16 @@ Rules:
         except Exception:
             pass
 
+    # 3. Free AI LLM Pool (Groq Llama/Qwen -> OpenRouter `:free` -> Cloudflare Workers AI)
+    from .ai_tools_service import llm_pool_json
+    pool_data, pool_eng = llm_pool_json(
+        org,
+        prompt,
+        validator=lambda d: isinstance(d.get('weekly_plan'), list) and bool(d['weekly_plan']),
+    )
+    if pool_data:
+        return _normalize_strategy_payload(pool_data, pool_eng, target, handle)
+
     return _fallback_strategy(ctx)
 
 
@@ -314,6 +328,10 @@ def _normalize_strategy_payload(raw: dict, engine_used: str, target: dict, handl
             'recommended_time': str(it.get('recommended_time') or 'Peak evening window').strip()[:80],
             'predicted_reach': str(it.get('predicted_reach') or 'High save/share potential').strip()[:140],
         })
+    from .ai_tools_service import fetch_youtube_viral_trends, llm_pool_json
+    yt_trends = fetch_youtube_viral_trends(org, query='', max_results=5) if org else []
+    trends = trends or yt_trends
+
     return {
         'engine_used': engine_used,
         'account_id': target.get('id'),

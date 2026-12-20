@@ -220,7 +220,13 @@ class ProviderCredential(models.Model):
     PROVIDER_CHOICES = (
         ('anthropic', 'Claude AI (Anthropic)'),
         ('gemini', 'Google Gemini AI'),
+        ('groq', 'Groq Fast LLM + Whisper AI'),
+        ('openrouter', 'OpenRouter Free LLMs'),
+        ('cloudflare_ai', 'Cloudflare Workers AI (10k Neurons/d)'),
         ('elevenlabs', 'ElevenLabs Voice AI'),
+        ('sarvam', 'Sarvam AI Voice (IN English/Tamil/Hindi)'),
+        ('freesound', 'Freesound Music & SFX'),
+        ('youtube', 'YouTube Data API v3 (Viral Trends)'),
         ('fal_ai', 'fal.ai Video AI'),
         ('replicate', 'Replicate Video AI'),
         ('huggingface', 'Hugging Face'),
