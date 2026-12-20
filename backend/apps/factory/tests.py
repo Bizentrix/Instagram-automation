@@ -813,3 +813,12 @@ class ContentFactoryAndApprovalsTests(APITestCase):
                 fs_path, fs_tag = fetch_freesound_audio_clip(self.org, 'lofi ambient', fs_out, is_music=True)
                 self.assertEqual(fs_tag, 'freesound_music')
                 self.assertTrue(fs_path and os.path.exists(fs_path))
+
+        # Regression check: long engine names in VideoRenderJob.step_label must stay <= 200 chars for PostgreSQL
+        from apps.factory.models import VideoRenderJob
+        many_engines = sorted({f'hf_wan2_2_engine_{i}+google_photos_person' for i in range(8)})
+        short_tag = ', '.join(many_engines[:4]) + (f' +{len(many_engines) - 4}' if len(many_engines) > 4 else '')
+        lbl = f'Ready (1:05, 14 scenes · {short_tag})'[:197]
+        self.assertLessEqual(len(lbl), 200)
+        vjob = VideoRenderJob.objects.create(organization=self.org, created_by=self.admin, topic_prompt='t', step_label=lbl)
+        self.assertLessEqual(len(vjob.step_label), 200)

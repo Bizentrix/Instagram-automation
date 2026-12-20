@@ -48,7 +48,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from google.genai import types
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from apps.accounts.models import BrandVoiceSettings
 from apps.accounts.security_utils import is_s3_storage_active
@@ -2933,11 +2933,28 @@ def generate_60s_reel_job(job) -> MediaAsset:
             for rk, masset in enumerate(MediaAsset.objects.filter(organization=org, pk__in=ref_ids, file_type='image').order_by('id')):
                 if masset.file and masset.file.name:
                     try:
+                        rp_raw = os.path.join(tmpdir, f'ref_raw_{rk}')
                         rp = os.path.join(tmpdir, f'ref_person_{rk}.jpg')
-                        with default_storage.open(masset.file.name, 'rb') as src, open(rp, 'wb') as dst:
+                        with default_storage.open(masset.file.name, 'rb') as src, open(rp_raw, 'wb') as dst:
                             dst.write(src.read())
-                        if os.path.exists(rp) and os.path.getsize(rp) > 1000:
-                            ref_photo_paths.append(rp)
+                        if os.path.exists(rp_raw) and os.path.getsize(rp_raw) > 1000:
+                            try:
+                                with Image.open(rp_raw) as im0:
+                                    im_up = ImageOps.exif_transpose(im0).convert('RGB')
+                                    iw, ih = im_up.size
+                                    if iw > ih * 1.15:
+                                        bg = ImageOps.fit(im_up, (1080, 1920), method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=28))
+                                        fg_w = 1000
+                                        fg_h = max(320, int(round(ih * (fg_w / max(1, iw)))))
+                                        fg = im_up.resize((fg_w, fg_h), Image.Resampling.LANCZOS)
+                                        bg.paste(fg, ((1080 - fg_w) // 2, max(260, (1620 - fg_h) // 2)))
+                                        bg.save(rp, 'JPEG', quality=92)
+                                    else:
+                                        fitted = ImageOps.fit(im_up, (1080, 1920), method=Image.Resampling.LANCZOS, centering=(0.5, 0.30))
+                                        fitted.save(rp, 'JPEG', quality=92)
+                                ref_photo_paths.append(rp)
+                            except Exception:
+                                ref_photo_paths.append(rp_raw)
                     except Exception:
                         pass
 
@@ -2986,7 +3003,7 @@ def generate_60s_reel_job(job) -> MediaAsset:
                     job.storyboard = dict(board)
                 pct = 50 + int((n_done / max(1, len(scenes))) * 35)
                 job.progress_pct = min(85, pct)
-                job.step_label = f'Animated Scene {n_done}/{len(scenes)} ({eng_used})...'
+                job.step_label = f'Animated Scene {n_done}/{len(scenes)} ({eng_used})...'[:197]
                 try:
                     job.save(update_fields=['storyboard', 'progress_pct', 'step_label', 'updated_at'])
                 except Exception:
@@ -3101,7 +3118,8 @@ def generate_60s_reel_job(job) -> MediaAsset:
     job.output_media = asset
     job.status = 'completed'
     job.progress_pct = 100
-    job.step_label = f'Ready ({vmeta.get("duration") or "65s"}, {len(scenes)} scenes · engines: {", ".join(providers_used)})'
+    engines_short = ', '.join(providers_used[:4]) + (f' +{len(providers_used) - 4}' if len(providers_used) > 4 else '')
+    job.step_label = f'Ready ({vmeta.get("duration") or "65s"}, {len(scenes)} scenes · {engines_short})'[:197]
     job.save(update_fields=['storyboard', 'output_media', 'status', 'progress_pct', 'step_label', 'updated_at'])
 
     if series:
