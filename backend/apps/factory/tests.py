@@ -926,6 +926,25 @@ class ContentFactoryAndApprovalsTests(APITestCase):
             self.assertTrue(os.path.exists(out_mp3))
             self.assertEqual([w['word'] for w in words], ['Hi!'])
 
+            # Regression check: S3 403 Forbidden on voice_sample_path must NOT crash synthesize_twin_voice
+            avatar.elevenlabs_voice_id = ''
+            avatar.voice_sample_path = 'creator_twins/voices/missing.wav'
+            avatar.save()
+            with patch('apps.factory.avatar_twin_service.default_storage.open', side_effect=PermissionError('403 Forbidden')):
+                words2, eng2 = synthesize_twin_voice(self.org, avatar, 'Hi!', out_mp3, 'ffmpeg')
+            self.assertIsNone(words2)
+            self.assertEqual(eng2, '')
+
+        # Explicit Scene 1..9 custom_script lines must be preserved verbatim
+        from apps.factory.reel_generator import plan_60s_reel_storyboard
+        exact_script = '\n'.join([f'Scene {i}: Line {i} from NTTF Bangalore to Abu Dhabi WorldSkills.' for i in range(1, 10)])
+        sb = plan_60s_reel_storyboard(self.org, 'Harsha Seshadri', target_seconds=45, custom_script=exact_script, style='talking_avatar')
+        self.assertEqual(sb['generator'], 'creator_approved_script')
+        self.assertEqual(len(sb['scenes']), 9)
+        self.assertEqual(sb['scenes'][0]['narration'], 'Line 1 from NTTF Bangalore to Abu Dhabi WorldSkills.')
+        avatar.elevenlabs_voice_id = 'voice_harsha_cloned_99'
+        avatar.save()
+
         # Verify ProVideo creation with avatar_id & talking_avatar auto-attaches Twin face/video refs
         with patch('apps.factory.views._execute_video_render_job'):
             jres = self.client.post('/api/factory/videos/', {

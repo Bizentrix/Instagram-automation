@@ -391,6 +391,16 @@ def _build_episode_continuity_context(series, episode_number: int | None) -> tup
     return block, locked_char, prev_cliff
 
 
+def _parse_explicit_scene_script(raw_text: str) -> list[str]:
+    """Extract clean ordered narration lines when creator supplied `Scene 1: ...` or multi-line beats."""
+    lines = []
+    for ln in (raw_text or '').splitlines():
+        cleaned = re.sub(r'^\s*(?:scene|beat|step)?\s*\d+\s*[\.\):\-–]+\s*', '', ln, flags=re.I).strip()
+        if cleaned and len(cleaned.split()) >= 4:
+            lines.append(cleaned)
+    return lines if len(lines) >= 6 else []
+
+
 def plan_60s_reel_storyboard(
     org,
     topic_prompt: str,
@@ -423,6 +433,9 @@ def plan_60s_reel_storyboard(
 
     ep_block, locked_char, prev_cliff = _build_episode_continuity_context(series, episode_number)
     ep_num = int(episode_number or (series.episodes.count() + 1)) if series else None
+    explicit_lines = _parse_explicit_scene_script(custom_script) or _parse_explicit_scene_script(topic_clean)
+    if explicit_lines:
+        scene_count = len(explicit_lines[:24])
     script_hint = f"\nAdapt or include the creator's script notes below:\n{custom_script[:1500]}\n" if custom_script.strip() else ""
     dark_ui_hint = (
         f"\nIMPORTANT FOR DYNAMIC UI / HYBRID STYLE: Write ultra-punchy <= {max_words_scene} spoken word creator beats per scene "
@@ -483,6 +496,46 @@ Return STRICT JSON:
             'caption': (raw_data.get('caption') or f"{topic_clean}\n\n#Storytelling #Series #LevelUp #Reels").strip(),
             'scenes': scenes[:scene_count],
             'generator': generator_name,
+        }
+
+    if explicit_lines:
+        char_id = locked_char or f'{visual_style_instruction}, expressive tech founder & DevOps engineer'
+        shot_angles = (
+            'close-up direct eye-contact hero portrait with rim lighting',
+            'warm candid indoor study & laptop portrait',
+            'confident blazer editorial medium portrait',
+            'dynamic wide builder & server workspace motion',
+            'sleek technology engineering dark-grid showcase',
+            'golden-hour city skyline silhouette portrait',
+            'fast-paced hands-on product coding movement',
+            'cinematic horizon pull-out inspirational shot',
+            'confident front-facing closing creator portrait',
+        )
+        short_label = ' '.join(re.split(r'\s+', topic_clean)[:5]).strip(' .,:;-') or 'Creator Story'
+        scenes = []
+        for si, line in enumerate(explicit_lines[:24]):
+            ed_t = ''
+            if si == 0:
+                ed_t = f"*{short_label[:24]}*"
+            elif si == 2:
+                ed_t = "*WorldSkills · India*" if 'abudhabi' in line.lower() or 'abu dhabi' in line.lower() or 'worldskills' in line.lower() else "*Chapter 01*"
+            elif si == len(explicit_lines[:24]) - 1:
+                ed_t = "*Follow Next*"
+            scenes.append({
+                'narration': line,
+                'editorial_title': ed_t,
+                'visual_prompt': f'{char_id}, {shot_angles[si % len(shot_angles)]}, visual context: {line}',
+                'motion_prompt': 'smooth natural cinema camera push-in, crisp lighting, subtle head/eye motion',
+                'pexels_query': 'tech founder laptop city',
+            })
+        return {
+            'title': (topic_clean.splitlines()[0] or 'Creator Story Reel')[:180],
+            'character_sheet': char_id,
+            'episode_recap': topic_clean[:350],
+            'cliffhanger_hook': explicit_lines[-1][:300],
+            'caption': f"{topic_clean[:220]}\n\n#LevelUpWithHarsha #BuildInPublic #AIFounder #DevOps #Reels",
+            'scenes': scenes,
+            'generator': 'creator_approved_script',
         }
 
     # 1. Anthropic Claude API (rotates across connected `anthropic` pool accounts)

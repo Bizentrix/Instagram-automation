@@ -91,6 +91,7 @@ export default function ContentFactory() {
   const [creatorAvatars, setCreatorAvatars] = useState([]);
   const [selectedAvatarId, setSelectedAvatarId] = useState('');
   const [twinModalOpen, setTwinModalOpen] = useState(false);
+  const [selectedPipelineId, setSelectedPipelineId] = useState('');
 
   const loadPipeline = async () => {
     setLoadingItems(true);
@@ -1244,7 +1245,9 @@ export default function ContentFactory() {
                                 } else {
                                   setSelectedAvatarId(String(av.id));
                                   setProStyle('talking_avatar');
-                                  setPersonLabel(av.role_title ? `${av.name} · ${av.role_title}` : av.name);
+                                  if (!personLabel.trim()) {
+                                    setPersonLabel(av.role_title ? `${av.name} · ${av.role_title}` : av.name);
+                                  }
                                   showToast(`Selected "${av.name}" AI Twin — switched style to Talking Twin Avatar!`, 'success');
                                 }
                               }}
@@ -1429,6 +1432,27 @@ export default function ContentFactory() {
                   )}
                 </div>
 
+                {items.some((it) => (it.body_script || '').trim().length > 0) && (
+                  <div>
+                    <label className="text-xs font-semibold text-on-surface-variant">Attach Saved Pipeline Script (Optional · Uses exact lines)</label>
+                    <select
+                      value={selectedPipelineId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedPipelineId(val);
+                        const found = items.find((x) => String(x.id) === val);
+                        if (found && !proTopic.trim()) setProTopic(found.title || '');
+                      }}
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-surface-container text-xs border border-outline-variant/30"
+                    >
+                      <option value="">-- Generate fresh script from Topic Prompt below --</option>
+                      {items.filter((it) => (it.body_script || '').trim()).map((it) => (
+                        <option key={it.id} value={String(it.id)}>Script: {it.title}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
                   <label className="text-xs font-semibold text-on-surface-variant">Topic or Reel Prompt</label>
                   <textarea
@@ -1555,6 +1579,7 @@ export default function ContentFactory() {
                         reference_media_ids: selectedRefIds,
                         person_label: personLabel.trim(),
                         avatar_id: selectedAvatarId ? Number(selectedAvatarId) : undefined,
+                        pipeline_item_id: selectedPipelineId ? Number(selectedPipelineId) : undefined,
                       };
                       if (selectedSeriesId === '__new__' && newSeriesTitle.trim()) {
                         payload.create_series_title = newSeriesTitle.trim();

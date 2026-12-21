@@ -132,7 +132,7 @@ def build_creator_avatar_from_media(
                         with open(out_face, 'rb') as fp:
                             face_bytes = fp.read()
                         fkey = uuid.uuid4().hex
-                        frel = default_storage.save(f'creator_twins/faces/{fkey}.jpg', ContentFile(face_bytes))
+                        frel = default_storage.save(f'content_library/twin_faces/{fkey}.jpg', ContentFile(face_bytes))
                         extracted_face_asset = MediaAsset.objects.create(
                             organization=org,
                             uploaded_by=user,
@@ -166,7 +166,7 @@ def build_creator_avatar_from_media(
                         with open(wav_sample, 'rb') as wf:
                             wav_bytes = wf.read()
                         vkey = uuid.uuid4().hex
-                        voice_rel_path = default_storage.save(f'creator_twins/voices/{vkey}.wav', ContentFile(wav_bytes))
+                        voice_rel_path = default_storage.save(f'content_library/twin_voices/{vkey}.wav', ContentFile(wav_bytes))
                         notes.append('Voice sample extracted')
             except Exception as exc:
                 logger.info('Creator Twin media extraction skipped cleanly: %s', exc)
@@ -275,7 +275,8 @@ def synthesize_twin_voice(org, avatar: CreatorAvatar | None, text: str, out_mp3:
                 logger.info('ElevenLabs Twin voice skipped cleanly: %s', exc)
 
     # 2. Free $0 Zero-Shot Voice Clone via Hugging Face F5-TTS Space using captured voice_sample_path
-    if avatar.voice_sample_path and default_storage.exists(avatar.voice_sample_path):
+    # Never call default_storage.exists() outside try: (S3 HeadObject returns 403 if ListBucket is restricted)
+    if avatar.voice_sample_path:
         from .reel_generator import _gradio_call_with_failover, _gradio_headers
         hf_cands = get_hf_candidates(org) if org else []
         try:
@@ -283,6 +284,8 @@ def synthesize_twin_voice(org, avatar: CreatorAvatar | None, text: str, out_mp3:
                 ref_wav = os.path.join(tdir, 'ref.wav')
                 with default_storage.open(avatar.voice_sample_path, 'rb') as src, open(ref_wav, 'wb') as dst:
                     dst.write(src.read())
+                if not os.path.exists(ref_wav) or os.path.getsize(ref_wav) < 1024:
+                    raise FileNotFoundError('Empty voice sample')
                 for eng_tag, host, endpoint in ZERO_SHOT_VOICE_SPACES:
                     media_url, used_tok, _ = _gradio_call_with_failover(
                         host,
