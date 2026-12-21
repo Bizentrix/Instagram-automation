@@ -18,7 +18,7 @@ import subprocess
 import wave
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 FONTS_DIR = Path(__file__).resolve().parent.parent / 'ai_images' / 'fonts'
 
@@ -602,94 +602,230 @@ def build_card_compositor(scene: dict, topic: str, org_name: str, scene_idx: int
     return _render_m5
 
 
+def _shift_mask(alpha: Image.Image, dx: int, dy: int) -> Image.Image:
+    """Shift an L-mode alpha mask without wrapping pixels across edges."""
+    shifted = Image.new('L', alpha.size, 0)
+    shifted.paste(alpha, (dx, dy))
+    return shifted
+
+
+def _apply_3d_volume(
+    sprite: Image.Image,
+    key_shift: tuple[int, int] = (-18, -22),
+    rim_shift: tuple[int, int] = (10, 6),
+    rim_color: tuple[int, int, int, int] = (184, 245, 0, 140),
+    blur_radius: float = 16.0,
+) -> Image.Image:
+    """
+    Clip soft 3D key-light gradients, core shadows, and neon studio rim lighting
+    inside an RGBA sprite's exact alpha silhouette.
+    """
+    w, h = sprite.size
+    alpha = sprite.getchannel('A')
+    out = sprite.copy()
+
+    # Soft bottom-right ambient shadow opposite upper-left studio key light
+    shadow_src = Image.new('RGBA', (w, h), (10, 14, 22, 110))
+    shifted_alpha = _shift_mask(alpha, -key_shift[0], -key_shift[1])
+    inv_alpha = ImageChops.subtract(alpha, shifted_alpha)
+    shadow_mask = inv_alpha.filter(ImageFilter.GaussianBlur(blur_radius * 0.7))
+    shadow_layer = Image.composite(shadow_src, Image.new('RGBA', (w, h), (0, 0, 0, 0)), shadow_mask)
+    shadow_layer.putalpha(ImageChops.multiply(shadow_layer.getchannel('A'), alpha))
+    out = Image.alpha_composite(out, shadow_layer)
+
+    # Soft upper-left key-light specular lift
+    hi_src = Image.new('RGBA', (w, h), (255, 250, 242, 62))
+    hi_shifted = _shift_mask(alpha, key_shift[0] // 2, key_shift[1] // 2)
+    hi_edge = ImageChops.subtract(alpha, hi_shifted).filter(ImageFilter.GaussianBlur(blur_radius))
+    hi_layer = Image.composite(hi_src, Image.new('RGBA', (w, h), (0, 0, 0, 0)), hi_edge)
+    hi_layer.putalpha(ImageChops.multiply(hi_layer.getchannel('A'), alpha))
+    out = Image.alpha_composite(out, hi_layer)
+
+    # Sharp studio rim-light accent along right edge only (avoids lighting flat bottom cutoffs)
+    rim_src = Image.new('RGBA', (w, h), rim_color)
+    rim_shifted = _shift_mask(alpha, -abs(rim_shift[0]), 0)
+    rim_mask = ImageChops.subtract(alpha, rim_shifted).filter(ImageFilter.GaussianBlur(max(2.0, blur_radius * 0.25)))
+    rim_layer = Image.composite(rim_src, Image.new('RGBA', (w, h), (0, 0, 0, 0)), rim_mask)
+    rim_layer.putalpha(ImageChops.multiply(rim_layer.getchannel('A'), alpha))
+    return Image.alpha_composite(out, rim_layer)
+
+
 def _build_avatar_parts(scene_idx: int) -> dict:
     """
-    Build clean 2x-supersampled articulated avatar parts at 720p target (`310x410` total box):
-      - `torso`: hoodie & drawstrings
-      - `heads`: 6 cached `(eyes_open, mouth_level 0..2)` frames (`closed`, `mid`, `wide`, blinking variants)
-      - `arm`: separate oscillating gesture hand/forearm sprite pivoted cleanly!
+    Build 2x-supersampled 3D-shaded stylized tech creator avatar parts (`310x410` target):
+      - `torso`: volumetric hoodie with 3D folds, zipper speculars & studio rim glow
+      - `heads`: 6 cached `(blink, mouth_lvl 0..2)` volumetric-lit heads w/ LED headphones
+      - `arm`: articulated 3D-shaded gesture arm/hand sprite (4 poses)
     """
-    skin = (224, 172, 138, 255)
-    skin_shadow = (196, 142, 108, 255)
-    hair = (24, 27, 34, 255)
-    hoodie = (30, 35, 42, 255)
-    hoodie_hi = (45, 52, 62, 255)
-    outline = (14, 16, 20, 255)
+    skin = (224, 170, 136, 255)
+    skin_shadow = (176, 118, 90, 255)
+    skin_hi = (252, 214, 188, 120)
+    blush = (232, 112, 102, 58)
+    hair = (22, 26, 36, 255)
+    hair_hi = (78, 94, 124, 125)
+    hoodie = (26, 31, 40, 255)
+    hoodie_hi = (48, 56, 72, 255)
+    headset_metal = (44, 50, 62, 255)
+    headset_cushion = (20, 23, 30, 255)
+    cyan_rim = (56, 189, 248, 135)
+    outline = (14, 18, 26, 210)
 
-    # Torso sprite (620x460 -> 310x230)
-    torso = Image.new('RGBA', (620, 460), (0, 0, 0, 0))
-    td = ImageDraw.Draw(torso, 'RGBA')
-    for r, a in ((240, 14), (170, 22)):
-        td.ellipse([320 - r, 230 - r, 320 + r, 230 + r], fill=(184, 245, 0, a))
-    td.pieslice([40, 100, 600, 680], start=180, end=360, fill=hoodie, outline=outline, width=8)
-    td.rounded_rectangle([190, 68, 460, 180], radius=52, fill=hoodie_hi, outline=outline, width=7)
-    td.line([(285, 165), (275, 320)], fill=(185, 195, 188, 225), width=8)
-    td.line([(365, 165), (375, 312)], fill=(185, 195, 188, 225), width=8)
-    td.rounded_rectangle([266, 308, 286, 338], radius=7, fill=LIME)
-    td.rounded_rectangle([364, 300, 384, 330], radius=7, fill=LIME)
-    td.rounded_rectangle([280, 10, 372, 125], radius=34, fill=skin_shadow, outline=outline, width=7)
-    torso = torso.resize((310, 230), Image.Resampling.LANCZOS)
+    # 1. 3D Torso & Hoodie Volume (620x460 -> 310x230)
+    aura = Image.new('RGBA', (620, 460), (0, 0, 0, 0))
+    ad_bg = ImageDraw.Draw(aura, 'RGBA')
+    ad_bg.ellipse([90, 30, 550, 430], fill=(184, 245, 0, 38))
+    ad_bg.ellipse([160, 80, 580, 440], fill=(56, 189, 248, 28))
+    aura = aura.filter(ImageFilter.GaussianBlur(28))
 
-    # Head sprite states (420x440 -> 210x220): eye blink + 3 audio-reactive mouth visemes
+    torso_fg = Image.new('RGBA', (620, 460), (0, 0, 0, 0))
+    td = ImageDraw.Draw(torso_fg, 'RGBA')
+    td.pieslice([48, 106, 592, 680], start=180, end=360, fill=hoodie)
+    # Soft chest illumination + sculpted shoulder folds
+    td.pieslice([92, 136, 520, 600], start=185, end=345, fill=hoodie_hi)
+    td.rounded_rectangle([188, 66, 462, 186], radius=56, fill=hoodie_hi)
+    td.rounded_rectangle([212, 84, 438, 174], radius=44, fill=(32, 38, 48, 255))
+    # Seamless neck column (shaded by top-to-bottom AO inside collar)
+    td.rounded_rectangle([280, -10, 370, 140], radius=38, fill=skin)
+    neck_sh = Image.new('RGBA', (620, 460), (0, 0, 0, 0))
+    ImageDraw.Draw(neck_sh, 'RGBA').ellipse([272, -16, 378, 72], fill=(120, 74, 52, 135))
+    torso_fg = Image.alpha_composite(torso_fg, neck_sh.filter(ImageFilter.GaussianBlur(12)))
+    td = ImageDraw.Draw(torso_fg, 'RGBA')
+    # Center tech zipper & glowing aglets
+    td.line([(325, 168), (325, 456)], fill=(18, 22, 28, 245), width=8)
+    td.rounded_rectangle([317, 184, 333, 212], radius=5, fill=LIME)
+    td.line([(286, 166), (274, 316)], fill=(205, 214, 210, 235), width=8)
+    td.line([(364, 166), (376, 308)], fill=(205, 214, 210, 235), width=8)
+    td.rounded_rectangle([264, 306, 284, 336], radius=7, fill=LIME)
+    td.rounded_rectangle([366, 298, 386, 328], radius=7, fill=LIME)
+    torso_fg = _apply_3d_volume(torso_fg, key_shift=(-22, -24), rim_color=(184, 245, 0, 130), blur_radius=18.0)
+    torso = Image.alpha_composite(aura, torso_fg).resize((310, 230), Image.Resampling.LANCZOS)
+
+    # 2. 3D Stylized Head Sprites w/ Volumetric Skin, Eyes, Brows & Studio Headset (420x440 -> 210x220)
     heads = {}
     for blink in (False, True):
         for mouth_lvl in (0, 1, 2):
             hd = Image.new('RGBA', (420, 440), (0, 0, 0, 0))
             d = ImageDraw.Draw(hd, 'RGBA')
-            d.ellipse([70, 190, 120, 275], fill=skin_shadow, outline=outline, width=6)
-            d.ellipse([300, 190, 350, 275], fill=skin_shadow, outline=outline, width=6)
-            d.rounded_rectangle([94, 52, 326, 382], radius=110, fill=skin, outline=outline, width=8)
-            d.chord([84, 8, 336, 195], start=170, end=375, fill=hair, outline=outline, width=7)
-            d.polygon([(110, 92), (205, 22), (310, 62), (322, 130), (195, 106)], fill=hair)
-            d.chord([94, 196, 326, 384], start=5, end=175, fill=hair, outline=outline, width=6)
-            d.rounded_rectangle([94, 130, 118, 265], radius=10, fill=hair)
-            d.rounded_rectangle([302, 130, 326, 265], radius=10, fill=hair)
-            d.rounded_rectangle([148, 272, 272, 326], radius=24, fill=skin)
-            d.arc([138, 152, 192, 186], start=195, end=345, fill=hair, width=8)
-            d.arc([228, 152, 282, 186], start=195, end=345, fill=hair, width=8)
 
+            # Back headband arch
+            d.arc([64, 22, 356, 260], start=178, end=362, fill=headset_metal, width=22)
+            d.arc([74, 28, 346, 246], start=192, end=330, fill=(115, 130, 155, 160), width=7)
+
+            # Ears (tucked cleanly behind studio earcups)
+            d.ellipse([76, 186, 124, 268], fill=skin_shadow)
+            d.ellipse([296, 186, 344, 268], fill=skin_shadow)
+
+            # Base volumetric face sphere
+            d.rounded_rectangle([96, 52, 324, 378], radius=112, fill=skin)
+
+            # Soft blurred subsurface shading layer clipped smoothly onto head
+            shade = Image.new('RGBA', (420, 440), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(shade, 'RGBA')
+            sd.ellipse([112, 72, 266, 222], fill=skin_hi)  # Forehead/upper cheek key highlight
+            sd.ellipse([114, 226, 178, 276], fill=blush)   # Warm left cheek subsurface
+            sd.ellipse([242, 226, 306, 276], fill=blush)   # Warm right cheek subsurface
+            sd.chord([96, 210, 324, 384], start=12, end=168, fill=(150, 96, 72, 95))
+            sd.ellipse([196, 206, 222, 260], fill=(255, 226, 204, 115))
+            sd.ellipse([184, 316, 236, 342], fill=(154, 100, 76, 70))  # Soft 3D chin shadow
+            shade = shade.filter(ImageFilter.GaussianBlur(14))
+            shade.putalpha(ImageChops.multiply(shade.getchannel('A'), hd.getchannel('A')))
+            hd = Image.alpha_composite(hd, shade)
+
+            # Sculpted 3D stylized wavy hair crown + groomed beard stubble
+            hair_layer = Image.new('RGBA', (420, 440), (0, 0, 0, 0))
+            hdr = ImageDraw.Draw(hair_layer, 'RGBA')
+            hdr.chord([84, 14, 336, 198], start=170, end=375, fill=hair)
+            hdr.pieslice([104, 48, 250, 148], start=15, end=185, fill=hair)  # Curved front fringe sweep
+            hdr.pieslice([184, 40, 320, 142], start=5, end=175, fill=hair)
+            hdr.chord([96, 202, 324, 380], start=8, end=172, fill=hair)
+            hdr.rounded_rectangle([96, 130, 118, 264], radius=10, fill=hair)
+            hdr.rounded_rectangle([302, 130, 324, 264], radius=10, fill=hair)
+            hdr.arc([132, 34, 276, 108], start=198, end=330, fill=hair_hi, width=10)
+            hair_layer = _apply_3d_volume(hair_layer, key_shift=(-10, -10), rim_color=cyan_rim, blur_radius=8.0)
+            hd = Image.alpha_composite(hd, hair_layer)
+
+            # Clean beard mouth-window cutout
+            d = ImageDraw.Draw(hd, 'RGBA')
+            d.rounded_rectangle([150, 266, 270, 326], radius=26, fill=skin)
+
+            # Expressive 3D eyebrows (lift dynamically on wide open speech)
+            brow_lift = -5 if mouth_lvl == 2 else (-2 if mouth_lvl == 1 else 0)
+            d.arc([136, 148 + brow_lift, 194, 184 + brow_lift], start=195, end=345, fill=hair, width=9)
+            d.arc([226, 148 + brow_lift, 284, 184 + brow_lift], start=195, end=345, fill=hair, width=9)
+
+            # Volumetric glossy 3D eyes with dual catchlights
             for ex in (166, 254):
                 if blink:
-                    d.arc([ex - 18, 186, ex + 18, 206], start=10, end=170, fill=outline, width=6)
+                    d.arc([ex - 20, 186, ex + 20, 208], start=10, end=170, fill=outline, width=6)
                 else:
-                    d.ellipse([ex - 20, 178, ex + 20, 212], fill=(255, 255, 255, 255), outline=outline, width=4)
-                    d.ellipse([ex - 10, 184, ex + 10, 206], fill=(28, 30, 38, 255))
-                    d.ellipse([ex - 3, 188, ex + 4, 195], fill=(255, 255, 255, 255))
+                    d.ellipse([ex - 22, 174, ex + 22, 214], fill=(246, 248, 252, 255), outline=(65, 48, 42, 160), width=3)
+                    d.chord([ex - 22, 174, ex + 22, 196], start=180, end=360, fill=(195, 198, 212, 150))
+                    d.ellipse([ex - 12, 180, ex + 12, 208], fill=(42, 34, 48, 255))
+                    d.ellipse([ex - 7, 185, ex + 7, 203], fill=(16, 18, 24, 255))
+                    d.ellipse([ex - 6, 181, ex + 1, 190], fill=(255, 255, 255, 255))
+                    d.ellipse([ex + 3, 195, ex + 8, 200], fill=(184, 245, 0, 210))
 
-            d.arc([198, 204, 224, 254], start=250, end=85, fill=outline, width=5)
+            # Subtle 3D sculpted nose tip
+            d.arc([198, 206, 224, 254], start=255, end=80, fill=(148, 94, 70, 190), width=5)
 
+            # Audio-reactive 3D mouth visemes
             if mouth_lvl == 0:
-                d.arc([184, 282, 238, 310], start=10, end=170, fill=outline, width=6)
+                d.arc([182, 280, 238, 308], start=12, end=168, fill=(122, 54, 52, 240), width=6)
             elif mouth_lvl == 1:
-                d.chord([180, 276, 242, 316], start=0, end=180, fill=(135, 36, 46, 255), outline=outline, width=5)
-                d.rectangle([192, 290, 230, 298], fill=(255, 255, 255, 255))
+                d.chord([178, 274, 242, 316], start=0, end=180, fill=(116, 28, 38, 255), outline=(146, 68, 66, 210), width=4)
+                d.rounded_rectangle([190, 286, 230, 296], radius=4, fill=(250, 250, 255, 255))
             else:
-                d.ellipse([178, 274, 244, 326], fill=(125, 30, 42, 255), outline=outline, width=5)
-                d.rectangle([190, 284, 232, 296], fill=(255, 255, 255, 255))
+                d.ellipse([176, 272, 244, 326], fill=(104, 22, 32, 255), outline=(146, 68, 66, 210), width=4)
+                d.rounded_rectangle([188, 280, 232, 292], radius=4, fill=(250, 250, 255, 255))
+                d.chord([190, 304, 230, 326], start=180, end=360, fill=(214, 92, 98, 240))
 
+            # Left & Right 3D Studio Earcups with Neon Acid-Lime LED Ring
+            for cx_l, cx_r, led_side in ((52, 106, True), (314, 368, False)):
+                d.rounded_rectangle([cx_l, 168, cx_r, 274], radius=24, fill=headset_cushion)
+                outer_l = cx_l - 8 if led_side else cx_l + 6
+                outer_r = cx_r - 12 if led_side else cx_r + 8
+                d.rounded_rectangle([outer_l, 178, outer_r, 264], radius=20, fill=headset_metal, outline=(95, 108, 128, 200), width=3)
+                ring_x = outer_l + 7 if led_side else outer_l + 9
+                d.arc([ring_x, 192, ring_x + 28, 250], start=0, end=360, fill=LIME, width=4)
+
+            hd = _apply_3d_volume(hd, key_shift=(-14, -18), rim_color=(184, 245, 0, 120), blur_radius=12.0)
             heads[(blink, mouth_lvl)] = hd.resize((210, 220), Image.Resampling.LANCZOS)
 
-    # Articulated Forearm/Hand Gesture Sprite (260x340 -> 130x170)
+    # 3. Articulated 3D-Shaded Forearm/Hand Gesture Sprite (260x340 -> 130x170)
     arm = Image.new('RGBA', (260, 340), (0, 0, 0, 0))
     ad = ImageDraw.Draw(arm, 'RGBA')
     pose = scene_idx % 4
     if pose == 0:
-        ad.line([(165, 315), (102, 165)], fill=hoodie_hi, width=56)
-        ad.ellipse([64, 102, 142, 180], fill=skin, outline=outline, width=6)
-        ad.rounded_rectangle([88, 24, 114, 118], radius=13, fill=skin, outline=outline, width=6)
+        # Open 4-finger presenter wave / explainer palm
+        ad.line([(168, 315), (108, 162)], fill=hoodie_hi, width=56)
+        ad.line([(158, 302), (102, 166)], fill=(78, 92, 114, 150), width=20)
+        ad.rounded_rectangle([62, 100, 140, 180], radius=26, fill=skin)
+        for fx in (67, 86, 105, 123):
+            ad.rounded_rectangle([fx, 36, fx + 15, 112], radius=7, fill=skin)
+        ad.rounded_rectangle([42, 118, 82, 142], radius=10, fill=skin)
     elif pose == 1:
-        ad.line([(168, 315), (110, 155)], fill=hoodie_hi, width=56)
-        ad.rounded_rectangle([62, 95, 142, 178], radius=26, fill=skin, outline=outline, width=6)
-        for fx in (68, 87, 106, 125):
-            ad.rounded_rectangle([fx, 28, fx + 17, 106], radius=8, fill=skin, outline=outline, width=5)
+        # Holographic UI tap w/ glowing lime target rings
+        ad.line([(166, 315), (112, 170)], fill=hoodie_hi, width=56)
+        ad.line([(156, 302), (106, 174)], fill=(78, 92, 114, 150), width=20)
+        ad.ellipse([66, 112, 144, 188], fill=skin)
+        ad.rounded_rectangle([70, 44, 94, 130], radius=12, fill=skin)  # Index finger clearly on left side
+        ad.rounded_rectangle([98, 96, 120, 140], radius=10, fill=skin_shadow)
+        ad.rounded_rectangle([122, 102, 142, 142], radius=10, fill=skin_shadow)
+        ad.ellipse([54, 22, 110, 78], outline=LIME, width=4)
     elif pose == 2:
+        # Precision two-finger code gesture
         ad.line([(155, 315), (138, 170)], fill=hoodie_hi, width=54)
-        ad.rounded_rectangle([96, 104, 172, 172], radius=22, fill=skin, outline=outline, width=6)
-        ad.rounded_rectangle([120, 58, 144, 120], radius=11, fill=skin, outline=outline, width=5)
+        ad.line([(146, 304), (130, 175)], fill=(78, 92, 114, 150), width=18)
+        ad.rounded_rectangle([96, 104, 172, 172], radius=22, fill=skin)
+        ad.rounded_rectangle([104, 52, 126, 118], radius=10, fill=skin)
+        ad.rounded_rectangle([130, 48, 152, 118], radius=10, fill=skin)
     else:
+        # Expressive presenter gesture with neon cyber arc
         ad.line([(175, 315), (84, 195)], fill=hoodie_hi, width=56)
-        ad.ellipse([42, 128, 132, 212], fill=skin, outline=outline, width=6)
-        ad.arc([24, 112, 74, 172], start=110, end=270, fill=LIME, width=5)
+        ad.line([(164, 302), (78, 198)], fill=(78, 92, 114, 150), width=20)
+        ad.ellipse([42, 128, 132, 212], fill=skin)
+        ad.arc([22, 110, 74, 172], start=110, end=270, fill=LIME, width=5)
+    arm = _apply_3d_volume(arm, key_shift=(-12, -14), rim_color=(184, 245, 0, 115), blur_radius=10.0)
     arm_spr = arm.resize((130, 170), Image.Resampling.LANCZOS)
 
     return {'torso': torso, 'heads': heads, 'arm': arm_spr}
@@ -700,8 +836,8 @@ def render_2d_creator_avatar_png(scene_idx: int, speaking: bool, out_png: str) -
     parts = _build_avatar_parts(scene_idx)
     canvas = Image.new('RGBA', (310, 410), (0, 0, 0, 0))
     canvas.alpha_composite(parts['torso'], (0, 180))
-    canvas.alpha_composite(parts['heads'][(False, 1 if speaking else 0)], (55, 0))
-    canvas.alpha_composite(parts['arm'], (0, 118))
+    canvas.alpha_composite(parts['heads'][(False, 1 if speaking else 0)], (55, 8))
+    canvas.alpha_composite(parts['arm'], (0, 122))
     canvas.resize((450, 600), Image.Resampling.LANCZOS).save(out_png, 'PNG')
     return out_png
 
@@ -970,16 +1106,24 @@ def render_dark_ui_ae_scene_mp4(
                 mp = _ease_out_back(_sub_t(t, 0.25, 0.55))
                 _paste_scaled(frame, medallion, 578, 178 + float_y, mp)
 
-            # Articulated, audio-amplitude-synced, blinking 2D avatar at bottom-right
+            # Articulated, audio-amplitude-synced, blinking 3D-shaded creator avatar at bottom-right
             vol = env[f]
             mouth_lvl = 2 if vol > 0.34 else (1 if vol > 0.10 else 0)
             blink = ((t + scene_idx * 0.4) % 2.7) > 2.58
             breath_y = int(3 * math.sin(t * 2.5))
-            arm_y = int(5 * math.sin(t * 3.8))
+            arm_y = int(6 * math.sin(t * 3.8 + vol * 1.4))
+            head_nod = int(-4 * vol + 2 * math.sin(t * 3.1))
+            head_scale = 1.0 + 0.025 * vol
             av_x, av_y = 410, 870 + breath_y
             frame.paste(av_parts['torso'], (av_x, av_y + 180), av_parts['torso'])
             frame.paste(av_parts['arm'], (av_x - 8, av_y + 114 + arm_y), av_parts['arm'])
-            frame.paste(av_parts['heads'][(blink, mouth_lvl)], (av_x + 54, av_y), av_parts['heads'][(blink, mouth_lvl)])
+            _paste_scaled(
+                frame,
+                av_parts['heads'][(blink, mouth_lvl)],
+                av_x + 54 + 105,
+                av_y + 118 + head_nod,
+                head_scale,
+            )
 
             # Active spring-popped kinetic subtitle beat (mid-lower-left)
             for cap_spr, st, en in cap_items:
