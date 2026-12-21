@@ -896,6 +896,8 @@ class ProVideoListCreateView(views.APIView):
         raw_avatar_id = d.get('avatar_id')
         if raw_avatar_id and str(raw_avatar_id).isdigit():
             avatar = CreatorAvatar.objects.filter(pk=int(raw_avatar_id), organization=org).first()
+        elif style == 'talking_avatar':
+            avatar = CreatorAvatar.objects.filter(organization=org).order_by('-created_at').first()
 
         raw_refs = [int(x) for x in (d.get('reference_media_ids') or []) if str(x).isdigit()][:10]
         if avatar:

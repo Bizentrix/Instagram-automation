@@ -321,6 +321,28 @@ def synthesize_twin_voice(org, avatar: CreatorAvatar | None, text: str, out_mp3:
     return None, ''
 
 
+def _gradio_upload_file(host: str, file_path: str, *, hf_token: str = '') -> dict | None:
+    """Upload a local image/audio file cleanly to a Gradio Space `/gradio_api/upload` endpoint."""
+    from .reel_generator import _gradio_headers
+    if not file_path or not os.path.exists(file_path):
+        return None
+    low = file_path.lower()
+    mime = 'audio/mpeg' if low.endswith('.mp3') else ('audio/wav' if low.endswith('.wav') else 'image/jpeg')
+    with open(file_path, 'rb') as fp:
+        up = requests.post(
+            f'{host}/gradio_api/upload',
+            headers=_gradio_headers(hf_token, host),
+            files={'files': (os.path.basename(file_path), fp.read(), mime)},
+            timeout=20,
+        )
+    if up.status_code != 200:
+        return None
+    paths = up.json() or []
+    if not paths:
+        return None
+    return {'path': paths[0], 'meta': {'_type': 'gradio.FileData'}}
+
+
 def generate_lipsync_talking_avatar_video(
     org,
     face_img_path: str,
@@ -337,7 +359,7 @@ def generate_lipsync_talking_avatar_video(
     """
     if not face_img_path or not os.path.exists(face_img_path) or not audio_mp3 or not os.path.exists(audio_mp3):
         return None, ''
-    from .reel_generator import _gradio_headers, _gradio_upload_file
+    from .reel_generator import _extract_gradio_media_url, _gradio_headers
 
     cands = hf_candidates if hf_candidates is not None else (get_hf_candidates(org) if org else [])
     ordered = list(cands) + [(None, '', 'anonymous')]

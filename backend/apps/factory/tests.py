@@ -960,6 +960,20 @@ class ContentFactoryAndApprovalsTests(APITestCase):
         self.assertEqual(job.storyboard.get('person_label'), 'Harsha · Founder & AI Builder')
         self.assertEqual(sorted(job.storyboard.get('reference_media_ids') or []), sorted([face_img.id, cam_vid.id]))
 
+        # Verify generate_lipsync_talking_avatar_video executes without ImportError & falls back cleanly
+        from apps.factory.avatar_twin_service import generate_lipsync_talking_avatar_video
+        with tempfile.TemporaryDirectory() as tmpd:
+            f_img = os.path.join(tmpd, 'face.jpg')
+            a_mp3 = os.path.join(tmpd, 'voice.mp3')
+            o_mp4 = os.path.join(tmpd, 'talk.mp4')
+            with open(f_img, 'wb') as f1, open(a_mp3, 'wb') as f2:
+                f1.write(b'JPEGDATA')
+                f2.write(b'ID3DATA')
+            with patch('apps.factory.avatar_twin_service.requests.post', side_effect=OSError('offline')):
+                lp_path, lp_eng = generate_lipsync_talking_avatar_video(self.org, f_img, a_mp3, o_mp4, hf_candidates=[])
+            self.assertIsNone(lp_path)
+            self.assertEqual(lp_eng, '')
+
         # List and delete endpoints
         lres = self.client.get('/api/factory/avatars/')
         self.assertEqual(lres.status_code, status.HTTP_200_OK)
